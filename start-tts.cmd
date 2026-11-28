@@ -15,7 +15,9 @@ rem ===========================================================================
 setlocal EnableExtensions
 cd /d "%~dp0"
 
+rem GSV_DIR resolution order: env MASHIRO_GSV_DIR > gsv-dir.txt (written by setup wizard) > default
 if defined MASHIRO_GSV_DIR set "GSV_DIR=%MASHIRO_GSV_DIR%"
+if not defined GSV_DIR if exist "%~dp0gsv-dir.txt" set /p GSV_DIR=<"%~dp0gsv-dir.txt"
 if not defined GSV_DIR set "GSV_DIR=D:\GSV\GPT-SoVITS-v2pro-20250604-nvidia50"
 
 set "GSV_PY=%GSV_DIR%\runtime\python.exe"

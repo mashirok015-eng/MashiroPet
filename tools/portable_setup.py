@@ -1,17 +1,14 @@
 # -*- coding: utf-8 -*-
-"""MashiroPet 便携版·首次配置向导（Tkinter，无第三方依赖）。
+"""MashiroPet 首次配置向导（Tkinter，无第三方依赖）。
 
-双击 ``MashiroPetSetup.exe`` 打开。功能：
+设计目标（面向 GitHub 下载用户，零命令行）：
+* 编号步骤从上到下，每步一个大按钮，完成后显示"✅ 已完成"；
+* 第 4 步：语音输出（GPT-SoVITS）—— 选择程序目录、写 ``gsv-dir.txt``、检测 9880；
+* 第 5 步：语音识别（ASR）—— 选 SenseVoice 本地 / faster-whisper 联网 / 先跳过；
+* 底部大按钮「完成，启动桌宠」= 真正开始用（用户不用猜下一步）。
 
-1. 填 **API key**（隐藏输入）+ provider/base_url/model，保存到 exe 同目录 ``config.json``；
-   “测试连接”会向 base_url 发一次 ``GET /models`` 验证 key。
-2. **导入资源包**：选择 ``*.modelpkg.zip`` / ``*.voicepkg.zip`` 一键安装；
-   也可以选择 SenseVoice 的 ``funasr-llamacpp`` 目录复制到 ``resources/asr/``。
-3. **状态检查**：模型服装数 / 语音权重 + 参考音频 / ASR 文件 / GPT-SoVITS 9880 是否在线。
-4. 快捷入口：打开安装指南、GPT-SoVITS 下载页。
-
-约束：只依赖标准库 + 同仓库的 ``tools.packaging``（打包时一并冻结），不 import 应用运行时，
-避免向导被 Qt/OpenGL 依赖拖住。
+也保留无 GUI 自检入口（构建回归用）：
+``MashiroPetSetup.exe --selfcheck <pkg>`` / ``--import-test <pkg>...``（见文件末尾）。
 """
 
 from __future__ import annotations
@@ -33,19 +30,14 @@ try:
 except Exception as exc:                                   # pragma: no cover
     raise SystemExit(f"Tkinter 不可用：{exc}")
 
-APP_TITLE = "MashiroPet 首次配置"
-GSV_RELEASES_URL = "https://github.com/RVC-Boss/GPT-SoVITS/releases"
-GSV_GUIDE_URL = "https://github.com/RVC-Boss/GPT-SoVITS"
-SETTINGS = (
-    ("provider", "服务商", "deepseek", "例如 deepseek / openai / ollama"),
-    ("base_url", "Base URL", "https://api.deepseek.com/v1", "OpenAI 兼容接口地址"),
-    ("model", "模型", "deepseek-chat", "主对话模型"),
-    ("aux_model", "辅助模型", "deepseek-chat", "记忆抽取 / 主动问候（可同主模型）"),
-)
+APP_TITLE = "MashiroPet 设置"
+GSV_DOWNLOAD_URL = "https://github.com/RVC-Boss/GPT-SoVITS/releases"
 
 
+# --------------------------------------------------------------------------- #
+# 路径 / 配置
+# --------------------------------------------------------------------------- #
 def app_root() -> Path:
-    """便携版 = 本 exe 所在目录；源码调试 = 仓库根。"""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parents[1]
@@ -56,12 +48,13 @@ def config_path() -> Path:
     return Path(override) if override else app_root() / "config.json"
 
 
+def gsv_dir_file() -> Path:
+    return app_root() / "gsv-dir.txt"
+
+
 def read_config() -> dict:
-    path = config_path()
-    if not path.is_file():
-        return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(config_path().read_text(encoding="utf-8"))
     except Exception:                                      # noqa: BLE001
         return {}
     return data if isinstance(data, dict) else {}
@@ -76,292 +69,445 @@ def write_config(data: dict) -> Path:
     return path
 
 
-def gsv_online(timeout: float = 0.6) -> bool:
+def merge_config(section: str, values: dict) -> Path:
+    data = read_config()
+    current = data.get(section) if isinstance(data.get(section), dict) else {}
+    current.update(values)
+    data[section] = current
+    return write_config(data)
+
+
+def content_paths() -> dict:
+    resources = app_root() / "resources"
+    return {
+        "resources": resources,
+        "models": resources / "models_patched" / "mashiro",
+        "voices": resources / "tts" / "voices.json",
+        "weights": resources / "tts" / "models" / "mashiro",
+        "asr": resources / "asr" / "funasr-llamacpp",
+    }
+
+
+def count_costumes() -> int:
+    root = content_paths()["models"]
+    if not root.is_dir():
+        return 0
+    total = 0
+    for entry in root.iterdir():
+        if entry.is_dir() and ((entry / "model.json").is_file()
+                               or any(entry.glob("*.model3.json"))):
+            total += 1
+    return total
+
+
+def voice_status() -> tuple[bool, int, int]:
+    paths = content_paths()
+    ok = paths["voices"].is_file()
+    weights = len(list(paths["weights"].glob("*"))) if paths["weights"].is_dir() else 0
+    audio = len(list((paths["resources"] / "audio_reference" / "mashiro").glob("*")))
+    return ok, weights, audio
+
+
+def asr_status() -> bool:
+    return (content_paths()["asr"] / "sensevoice-small-q8.gguf").is_file()
+
+
+def gsv_online() -> bool:
     try:
-        with socket.create_connection(("127.0.0.1", 9880), timeout=timeout):
+        with socket.create_connection(("127.0.0.1", 9880), timeout=0.5):
             return True
     except OSError:
         return False
 
 
-def count_costumes(resources: Path) -> int:
-    root = resources / "models_patched" / "mashiro"
-    if not root.is_dir():
-        return 0
-    count = 0
-    for entry in root.iterdir():
-        if entry.is_dir() and ((entry / "model.json").is_file()
-                               or any(entry.glob("*.model3.json"))):
-            count += 1
-    return count
+def saved_gsv_dir() -> str:
+    try:
+        return gsv_dir_file().read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
+def gsv_dir_ok(path_text: str) -> bool:
+    if not path_text:
+        return False
+    root = Path(path_text)
+    return (root / "runtime" / "python.exe").is_file() and (root / "api_v2.py").is_file()
+
+
+def api_key_configured() -> bool:
+    brain = read_config().get("brain") or {}
+    return bool(str(brain.get("api_key") or "").strip())
+
+
+def asr_backend() -> str:
+    asr = read_config().get("asr") or {}
+    return str(asr.get("backend") or "sensevoice")
+
+
+def _emit(text: str) -> None:
+    if sys.stdout is None:
+        return
+    try:
+        print(text, flush=True)
+    except Exception:                                      # noqa: BLE001
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# UI
+# --------------------------------------------------------------------------- #
 class SetupApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.base = app_root()
-        self.resources = self.base / "resources"
-        self._log_lines: list[str] = []
-        root.title(f"{APP_TITLE} · {self.base}")
-        root.geometry("760x680")
-        root.minsize(680, 600)
+        self._log: list[str] = []
+        root.title(f"{APP_TITLE}（只需设置一次）")
+        root.geometry("800x800")
+        root.minsize(740, 720)
         self._build()
-        self.reload_config()
-        self.refresh_status()
+        self.refresh()
+        self._log_line("设置向导已打开。按 1 → 5 从上到下完成，最后点最下面的绿色按钮。")
 
-    # ------------------------------------------------------------------ UI --
+    # ---------------------------------------------------------------- helpers --
+    def _log_line(self, text: str) -> None:
+        self._log.append(str(text))
+        if len(self._log) > 300:
+            self._log = self._log[-300:]
+        if hasattr(self, "log_text"):
+            self.log_text.configure(state="normal")
+            self.log_text.insert("end", str(text) + "\n")
+            self.log_text.see("end")
+            self.log_text.configure(state="disabled")
+
+    def _bg(self, func) -> None:
+        threading.Thread(target=self._bg_wrap, args=(func,), daemon=True).start()
+
+    def _bg_wrap(self, func) -> None:
+        try:
+            func()
+        except Exception as exc:                          # noqa: BLE001
+            text = f"{type(exc).__name__}: {exc}"
+            self.root.after(0, lambda msg=text: self._log_line(f"❌ {msg}"))
+            self.root.after(0, lambda msg=text: messagebox.showerror(APP_TITLE, msg))
+
+    # --------------------------------------------------------------- sections --
     def _build(self) -> None:
-        outer = ttk.Frame(self.root, padding=10)
+        outer = ttk.Frame(self.root, padding=12)
         outer.pack(fill="both", expand=True)
 
-        api = ttk.LabelFrame(outer, text="1) 填你自己的 LLM API key（本程序不附带 key）", padding=8)
-        api.pack(fill="x")
-        self.vars: dict[str, tk.StringVar] = {}
-        for row, (key, label, default, hint) in enumerate(SETTINGS):
-            ttk.Label(api, text=label, width=12).grid(row=row, column=0, sticky="w", pady=2)
-            var = tk.StringVar(value=default)
-            self.vars[key] = var
-            ttk.Entry(api, textvariable=var, width=48).grid(row=row, column=1, sticky="we", pady=2)
-            ttk.Label(api, text=hint, foreground="#666").grid(row=row, column=2, sticky="w", padx=6)
+        tk.Label(outer, text="MashiroPet 设置（第一次用，照 1→5 做；以后双击“启动桌宠.cmd”）",
+                 font=("Microsoft YaHei", 13, "bold")).pack(fill="x", pady=(0, 8))
 
-        row = len(SETTINGS)
-        ttk.Label(api, text="API Key", width=12).grid(row=row, column=0, sticky="w", pady=2)
+        self._build_api(outer)
+        self._build_model(outer)
+        self._build_voice_pack(outer)
+        self._build_gsv(outer)
+        self._build_asr(outer)
+        self._build_finish(outer)
+        self._build_log(outer)
+
+    def _labelframe(self, parent, text: str) -> ttk.LabelFrame:
+        frame = ttk.LabelFrame(parent, text=text, padding=8)
+        frame.pack(fill="x", pady=5)
+        return frame
+
+    def _build_api(self, parent) -> None:
+        box = self._labelframe(parent, "1. 填你自己的 API Key（必做；本程序不附带 key）")
+        row = ttk.Frame(box)
+        row.pack(fill="x")
+        ttk.Label(row, text="API Key：").pack(side="left")
         self.key_var = tk.StringVar()
-        self.key_entry = ttk.Entry(api, textvariable=self.key_var, width=48, show="*")
-        self.key_entry.grid(row=row, column=1, sticky="we", pady=2)
+        self.key_entry = ttk.Entry(row, textvariable=self.key_var, width=52, show="*")
+        self.key_entry.pack(side="left", padx=4)
         self.show_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(api, text="显示", variable=self.show_var,
-                        command=self._toggle_key).grid(row=row, column=2, sticky="w", padx=6)
+        ttk.Checkbutton(row, text="显示", variable=self.show_var,
+                        command=lambda: self.key_entry.configure(
+                            show="" if self.show_var.get() else "*")).pack(side="left")
+        ttk.Label(box, text="申请：platform.deepseek.com → API keys → 创建，复制 sk-… 粘贴到这里",
+                  foreground="#555").pack(anchor="w", pady=(2, 0))
+        buttons = ttk.Frame(box)
+        buttons.pack(fill="x", pady=(6, 0))
+        ttk.Button(buttons, text="保存并测试", command=self.save_api).pack(side="left")
+        self.api_state = tk.StringVar()
+        ttk.Label(buttons, textvariable=self.api_state).pack(side="left", padx=8)
 
-        buttons = ttk.Frame(api)
-        buttons.grid(row=row + 1, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Button(buttons, text="保存配置", command=self.save).pack(side="left")
-        ttk.Button(buttons, text="测试连接", command=self.test_api).pack(side="left", padx=6)
-        ttk.Button(buttons, text="清空 key", command=lambda: self.key_var.set("")).pack(side="left")
+    def _build_model(self, parent) -> None:
+        box = self._labelframe(parent, "2. 导入模型（必做；下载 mashiro-models-…zip 后选它）")
+        row = ttk.Frame(box)
+        row.pack(fill="x")
+        ttk.Button(row, text="选择模型包并导入…", command=self.import_model).pack(side="left")
+        self.model_state = tk.StringVar()
+        ttk.Label(row, textvariable=self.model_state).pack(side="left", padx=8)
 
-        packs = ttk.LabelFrame(outer, text="2) 导入资源（模型包 / 语音包 / ASR）", padding=8)
-        packs.pack(fill="x", pady=(8, 0))
-        ttk.Button(packs, text="导入模型包(.zip)…", command=self.import_model).pack(side="left")
-        ttk.Button(packs, text="导入语音包(.zip)…", command=self.import_voice).pack(side="left", padx=6)
-        ttk.Button(packs, text="导入 SenseVoice 目录…", command=self.import_asr).pack(side="left")
+    def _build_voice_pack(self, parent) -> None:
+        box = self._labelframe(parent, "3. 导入语音包（想要她出声就导入；下载 mashiro-voice-…zip）")
+        row = ttk.Frame(box)
+        row.pack(fill="x")
+        ttk.Button(row, text="选择语音包并导入…", command=self.import_voice).pack(side="left")
+        self.voicepack_state = tk.StringVar()
+        ttk.Label(row, textvariable=self.voicepack_state).pack(side="left", padx=8)
 
-        status = ttk.LabelFrame(outer, text="3) 环境检查", padding=8)
-        status.pack(fill="x", pady=(8, 0))
-        self.status_text = tk.Text(status, height=7, wrap="none", state="disabled",
-                                   font=("Consolas", 9))
-        self.status_text.pack(fill="x")
-        bar = ttk.Frame(status)
-        bar.pack(fill="x", pady=(4, 0))
-        ttk.Button(bar, text="刷新检查", command=self.refresh_status).pack(side="left")
-        ttk.Button(bar, text="打开安装指南", command=self.open_guide).pack(side="left", padx=6)
-        ttk.Button(bar, text="GPT-SoVITS 下载页", command=self.open_gsv).pack(side="left")
+    def _build_gsv(self, parent) -> None:
+        box = self._labelframe(parent, "4. 语音输出（可选；需要先安装 GPT-SoVITS）")
+        ttk.Label(box, text="① 从官网下载安装 GPT-SoVITS（v2Pro 整合包）→ 解压到一个文件夹").pack(anchor="w")
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=3)
+        ttk.Button(row, text="打开下载页", command=self.open_gsv_page).pack(side="left")
+        ttk.Button(row, text="我已安装，选择 GPT-SoVITS 文件夹…",
+                   command=self.choose_gsv_dir).pack(side="left", padx=6)
+        self.gsv_state = tk.StringVar()
+        ttk.Label(box, textvariable=self.gsv_state, foreground="#555").pack(anchor="w")
+        ttk.Label(box, text="② 选好后：双击“启动语音.cmd”，等窗口出现 9880 后，再启动桌宠",
+                  foreground="#555").pack(anchor="w")
+        ttk.Button(box, text="检查语音服务是否已启动", command=self.check_gsv).pack(anchor="w", pady=(4, 0))
 
-        log_frame = ttk.LabelFrame(outer, text="日志", padding=6)
-        log_frame.pack(fill="both", expand=True, pady=(8, 0))
-        self.log_text = tk.Text(log_frame, height=8, wrap="word", state="disabled",
-                                font=("Consolas", 9))
-        scroll = ttk.Scrollbar(log_frame, command=self.log_text.yview)
+    def _build_asr(self, parent) -> None:
+        box = self._labelframe(parent, "5. 语音识别（可选；想对她说话才需要，二选一）")
+        self.asr_choice = tk.StringVar(value="none")
+        ttk.Radiobutton(box, text="SenseVoice 本地离线（推荐；先点下面按钮导入模型文件）",
+                        variable=self.asr_choice, value="sensevoice",
+                        command=self._asr_choice_changed).pack(anchor="w")
+        row = ttk.Frame(box)
+        row.pack(fill="x", padx=20)
+        ttk.Button(row, text="导入 SenseVoice 文件夹…", command=self.import_asr).pack(side="left")
+        self.asr_state = tk.StringVar()
+        ttk.Label(row, textvariable=self.asr_state).pack(side="left", padx=8)
+        ttk.Radiobutton(box, text="faster-whisper（简单；第一次使用会联网下载，几百 MB）",
+                        variable=self.asr_choice, value="faster-whisper",
+                        command=self._asr_choice_changed).pack(anchor="w")
+        ttk.Radiobutton(box, text="暂时不用语音输入", variable=self.asr_choice, value="none",
+                        command=self._asr_choice_changed).pack(anchor="w")
+        ttk.Button(box, text="保存识别方式", command=self.save_asr).pack(anchor="w", pady=(4, 0))
+
+    def _build_finish(self, parent) -> None:
+        box = ttk.Frame(parent)
+        box.pack(fill="x", pady=10)
+        self.finish_state = tk.StringVar()
+        ttk.Label(box, textvariable=self.finish_state, font=("Microsoft YaHei", 10)).pack(anchor="w")
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=4)
+        self.launch_button = tk.Button(
+            row, text="✅ 完成，启动桌宠", font=("Microsoft YaHei", 12, "bold"),
+            bg="#2e7d32", fg="white", activebackground="#1b5e20", activeforeground="white",
+            padx=18, pady=8, command=self.finish_and_launch)
+        self.launch_button.pack(side="left")
+        ttk.Button(row, text="保存后先关闭", command=self.root.destroy).pack(side="left", padx=10)
+
+    def _build_log(self, parent) -> None:
+        box = self._labelframe(parent, "日志（出问题时把这里的内容发给开发者）")
+        self.log_text = tk.Text(box, height=6, wrap="word", state="disabled", font=("Consolas", 8))
+        scroll = ttk.Scrollbar(box, command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=scroll.set)
         self.log_text.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
-    def _toggle_key(self) -> None:
-        self.key_entry.configure(show="" if self.show_var.get() else "*")
-
-    # -------------------------------------------------------------- helpers --
-    def log(self, message: str) -> None:
-        self._log_lines.append(str(message))
-        if len(self._log_lines) > 500:
-            self._log_lines = self._log_lines[-500:]
-        self.log_text.configure(state="normal")
-        self.log_text.insert("end", str(message) + "\n")
-        self.log_text.see("end")
-        self.log_text.configure(state="disabled")
-        self.root.update_idletasks()
-
-    def set_status(self, lines: list[str]) -> None:
-        self.status_text.configure(state="normal")
-        self.status_text.delete("1.0", "end")
-        self.status_text.insert("end", "\n".join(lines))
-        self.status_text.configure(state="disabled")
-
-    def run_bg(self, func) -> None:
-        threading.Thread(target=self._bg_wrapper, args=(func,), daemon=True).start()
-
-    def _bg_wrapper(self, func) -> None:
-        try:
-            func()
-        except Exception as exc:                            # noqa: BLE001
-            text = f"{type(exc).__name__}: {exc}"
-            self.root.after(0, lambda msg=text: self.log(f"[错误] {msg}"))
-            self.root.after(0, lambda msg=text: messagebox.showerror(APP_TITLE, msg))
-
-    # --------------------------------------------------------------- config --
-    def reload_config(self) -> None:
-        data = read_config()
-        brain = data.get("brain") if isinstance(data.get("brain"), dict) else {}
-        for key, _label, default, _hint in SETTINGS:
-            value = str(brain.get(key) or default)
-            self.vars[key].set(value)
-        self.key_var.set(str(brain.get("api_key") or ""))
-        self.log(f"配置文件：{config_path()}")
-
-    def save(self) -> None:
-        data = read_config()
-        brain = data.get("brain") if isinstance(data.get("brain"), dict) else {}
-        for key, _label, _default, _hint in SETTINGS:
-            brain[key] = self.vars[key].get().strip()
-        brain["api_key"] = self.key_var.get().strip()
-        data["brain"] = brain
-        try:
-            path = write_config(data)
-        except Exception as exc:                            # noqa: BLE001
-            messagebox.showerror(APP_TITLE, f"保存失败：{exc}")
-            return
-        self.log(f"[OK] 已保存：{path}")
-        if brain["api_key"]:
-            self.log("[OK] API key 已写入（不会显示在日志里）")
+    # ----------------------------------------------------------------- steps --
+    def refresh(self) -> None:
+        brain = read_config().get("brain") or {}
+        key = brain.get("api_key")
+        if key:
+            self.key_var.set(str(key))
+        self.api_state.set("✅ 已配置" if key else "尚未填写")
+        model_count = count_costumes()
+        self.model_state.set(f"✅ 已导入（{model_count} 套服装）" if model_count
+                             else "尚未导入")
+        ok, weights, audio = voice_status()
+        self.voicepack_state.set(f"✅ 已导入（权重 {weights}、参考音频 {audio}）" if ok
+                                 else "尚未导入（没有语音也能用，只是不出声）")
+        gsv = saved_gsv_dir()
+        if gsv_online():
+            self.gsv_state.set("✅ 语音服务已启动（9880 在线）")
+        elif gsv_dir_ok(gsv):
+            self.gsv_state.set(f"✅ 已找到 GPT-SoVITS：{gsv}（下一步双击“启动语音.cmd”）")
+        elif gsv:
+            self.gsv_state.set(f"⚠ 这个目录不像 GPT-SoVITS：{gsv}（需要 runtime\\python.exe 和 api_v2.py）")
         else:
-            self.log("[!] API key 还是空的：对话/记忆/主动问候不可用")
-        self.refresh_status()
+            self.gsv_state.set("尚未选择 GPT-SoVITS 文件夹")
+        backend = asr_backend()
+        self.asr_choice.set(backend if backend in ("sensevoice", "faster-whisper") else "none")
+        self.asr_state.set("✅ SenseVoice 文件已导入" if asr_status() else "未导入 SenseVoice 文件")
+        ready = bool(key) and model_count > 0
+        if ready and ok:
+            self.finish_state.set("都准备好了，点下面绿色按钮开始 ↓")
+        elif ready:
+            self.finish_state.set("点下面绿色按钮即可启动（没有语音包则只有文字，可之后再导入）↓")
+        else:
+            self.finish_state.set("还差：① API Key ② 模型包（导入后才能启动）")
+        self.launch_button.configure(state="normal" if ready else "disabled")
 
-    def test_api(self) -> None:
-        base = self.vars["base_url"].get().strip().rstrip("/")
+    def save_api(self) -> None:
         key = self.key_var.get().strip()
         if not key:
-            messagebox.showwarning(APP_TITLE, "请先填 API key")
+            messagebox.showwarning(APP_TITLE, "请先粘贴 API Key")
             return
-        if not base:
-            messagebox.showwarning(APP_TITLE, "请先填 Base URL")
+        merge_config("brain", {"api_key": key})
+        self._log_line("✅ API Key 已保存（不会显示/上传）")
+        self.test_api()
+
+    def test_api(self) -> None:
+        brain = read_config().get("brain") or {}
+        key = brain.get("api_key") or self.key_var.get().strip()
+        base = str(brain.get("base_url") or "https://api.deepseek.com/v1")
+        if not key:
+            self.api_state.set("❌ 还没填 key")
             return
-        self.log(f"[..] 测试连接 {base}/models …")
+        self._log_line(f"正在测试连接：{base} …")
+        self.api_state.set("测试中…")
 
         def worker() -> None:
-            request = urllib.request.Request(
-                f"{base}/models", headers={"Authorization": f"Bearer {key}"})
+            request = urllib.request.Request(f"{base.rstrip('/')}/models",
+                                             headers={"Authorization": f"Bearer {key}"})
             try:
                 with urllib.request.urlopen(request, timeout=20) as response:
-                    body = response.read(400).decode("utf-8", "replace")
-                self.root.after(0, lambda: self.log(f"[OK] 连接成功：{body[:120]}"))
-                self.root.after(0, lambda: messagebox.showinfo(APP_TITLE, "连接成功，API key 可用。"))
+                    response.read(200)
+                self.root.after(0, lambda: self.api_state.set("✅ 连接成功，key 可用"))
+                self.root.after(0, lambda: self._log_line("✅ API 连接成功"))
             except urllib.error.HTTPError as exc:
                 hint = "（key 无效/无权限）" if exc.code in (401, 403) else ""
-                message = f"HTTP {exc.code} {hint}"
-                self.root.after(0, lambda msg=message: self.log(f"[FAIL] {msg}"))
-                self.root.after(0, lambda msg=message: messagebox.showerror(
-                    APP_TITLE, f"连接失败：{msg}"))
+                msg = f"HTTP {exc.code} {hint}"
+                self.root.after(0, lambda m=msg: self.api_state.set(f"❌ {m}"))
+                self.root.after(0, lambda m=msg: self._log_line(f"❌ 连接失败：{m}"))
             except Exception as exc:                        # noqa: BLE001
-                message = f"{type(exc).__name__}: {exc}"
-                self.root.after(0, lambda msg=message: self.log(f"[FAIL] {msg}"))
-                self.root.after(0, lambda msg=message: messagebox.showerror(
-                    APP_TITLE, f"连接失败：{msg}"))
+                msg = f"{type(exc).__name__}: {exc}"
+                self.root.after(0, lambda m=msg: self.api_state.set(f"❌ {m}"))
+                self.root.after(0, lambda m=msg: self._log_line(f"❌ 连接失败：{m}"))
 
-        self.run_bg(worker)
+        self._bg(worker)
 
-    # ---------------------------------------------------------------- packs --
-    def _import_pack(self, kind: str, path: str) -> None:
+    def _install_pack(self, kind: str, path: str) -> None:
         try:
             from tools.packaging import models, voices
         except Exception as exc:                            # noqa: BLE001
-            self.log(f"[错误] 资源导入模块不可用：{exc}")
+            self.root.after(0, lambda m=str(exc): self._log_line(f"❌ 导入模块不可用：{m}"))
             return
-        if not path:
-            return
-        self.log(f"[..] 校验并导入 {kind}：{Path(path).name}")
+        self.root.after(0, lambda: self._log_line(f"正在导入{kind}：{Path(path).name} …"))
         if kind == "模型包":
-            result = models.install_model_package(path, self.resources / "models_patched", log=self.log)
-            self.log(f"[OK] 模型已安装：{result.get('target')}")
+            result = models.install_model_package(
+                path, content_paths()["resources"] / "models_patched", log=None)
+            self.root.after(0, lambda r=result: self._log_line(f"✅ 模型已安装：{r.get('target')}"))
         else:
-            result = voices.install_voice_package(path, app_root=self.base, log=self.log)
-            self.log(f"[OK] 语音已安装：{result.get('voices_file')}")
-        self.root.after(0, self.refresh_status)
+            result = voices.install_voice_package(path, app_root=self.base, log=None)
+            self.root.after(0, lambda r=result: self._log_line(f"✅ 语音已安装：{r.get('voices_file')}"))
+        self.root.after(0, self.refresh)
 
     def import_model(self) -> None:
         path = filedialog.askopenfilename(
-            title="选择模型包（*.modelpkg.zip / *.modelpkg.zst）",
-            filetypes=[("模型包", "*.modelpkg.zip *.modelpkg.zst"), ("所有文件", "*.*")],
-        )
+            title="选择模型包（mashiro-models-xxx.modelpkg.zip）",
+            filetypes=[("模型包", "*.modelpkg.zip *.modelpkg.zst"), ("所有文件", "*.*")])
         if path:
-            self.run_bg(lambda: self._import_pack("模型包", path))
+            self.model_state.set("导入中…")
+            self._bg(lambda: self._install_pack("模型包", path))
 
     def import_voice(self) -> None:
         path = filedialog.askopenfilename(
-            title="选择语音包（*.voicepkg.zip）",
-            filetypes=[("语音包", "*.voicepkg.zip"), ("所有文件", "*.*")],
-        )
+            title="选择语音包（mashiro-voice-xxx.voicepkg.zip）",
+            filetypes=[("语音包", "*.voicepkg.zip"), ("所有文件", "*.*")])
         if path:
-            self.run_bg(lambda: self._import_pack("语音包", path))
+            self.voicepack_state.set("导入中…")
+            self._bg(lambda: self._install_pack("语音包", path))
+
+    def choose_gsv_dir(self) -> None:
+        directory = filedialog.askdirectory(title="选择 GPT-SoVITS 解压出来的文件夹")
+        if not directory:
+            return
+        if not gsv_dir_ok(directory):
+            messagebox.showwarning(
+                APP_TITLE,
+                "这个文件夹里没找到 runtime\\python.exe 和 api_v2.py。\n"
+                "请选择 GPT-SoVITS 的解压根目录（不是子文件夹）。")
+            return
+        gsv_dir_file().write_text(str(Path(directory)), encoding="utf-8")
+        self._log_line(f"✅ 已记住 GPT-SoVITS 路径：{directory}")
+        self.refresh()
+
+    def check_gsv(self) -> None:
+        self.refresh()
+        if gsv_online():
+            messagebox.showinfo(APP_TITLE, "语音服务已启动（9880 在线），可以直接启动桌宠了。")
+        else:
+            messagebox.showinfo(
+                APP_TITLE,
+                "语音服务还没启动。\n请双击程序目录里的“启动语音.cmd”，等窗口显示\n"
+                "TTS api server listening on 127.0.0.1:9880\n然后再启动桌宠。")
+
+    def open_gsv_page(self) -> None:
+        try:
+            import webbrowser
+
+            webbrowser.open(GSV_DOWNLOAD_URL)
+        except Exception:                                   # noqa: BLE001
+            messagebox.showinfo(APP_TITLE, f"请手动打开：\n{GSV_DOWNLOAD_URL}")
 
     def import_asr(self) -> None:
-        directory = filedialog.askdirectory(title="选择 SenseVoice 的 funasr-llamacpp 目录")
+        directory = filedialog.askdirectory(title="选择 SenseVoice 的 funasr-llamacpp 文件夹")
         if not directory:
             return
         src = Path(directory)
 
         def worker() -> None:
-            needed = ["llama-funasr-sensevoice.exe", "sensevoice-small-q8.gguf"]
-            missing = [name for name in needed
-                       if not ((src / name).is_file() or (src.parent / name).is_file())]
-            if missing:
-                self.root.after(0, lambda: self.log(f"[FAIL] 目录里缺：{missing}"))
+            if not (src / "llama-funasr-sensevoice.exe").is_file():
                 self.root.after(0, lambda: messagebox.showerror(
-                    APP_TITLE, f"目录里缺文件：{missing}\n需要 funasr-llamacpp 的 exe + sensevoice gguf。"))
+                    APP_TITLE, "文件夹里没有 llama-funasr-sensevoice.exe。\n"
+                               "请选择下载解压后的 funasr-llamacpp 文件夹。"))
                 return
-            source = src if (src / needed[0]).is_file() else src.parent
-            target = self.resources / "asr" / "funasr-llamacpp"
+            target = content_paths()["asr"]
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(source, target, dirs_exist_ok=True)
-            self.root.after(0, lambda: self.log(f"[OK] ASR 已复制到：{target}"))
-            self.root.after(0, self.refresh_status)
+            shutil.copytree(src, target, dirs_exist_ok=True)
+            self.root.after(0, lambda: self._log_line(f"✅ SenseVoice 已导入：{target}"))
+            self.asr_choice.set("sensevoice")
+            self.save_asr()
+            self.root.after(0, self.refresh)
 
-        self.run_bg(worker)
+        self._bg(worker)
 
-    # --------------------------------------------------------------- status --
-    def refresh_status(self) -> None:
-        brain = read_config().get("brain") or {}
-        api_ok = bool(str(brain.get("api_key") or "").strip())
-        costumes = count_costumes(self.resources)
-        voices_json = self.resources / "tts" / "voices.json"
-        voice_ok = voices_json.is_file()
-        weights_dir = self.resources / "tts" / "models" / "mashiro"
-        weights = len(list(weights_dir.glob("*"))) if weights_dir.is_dir() else 0
-        audio_dir = self.resources / "audio_reference" / "mashiro"
-        audio = len(list(audio_dir.glob("*"))) if audio_dir.is_dir() else 0
-        asr_dir = self.resources / "asr" / "funasr-llamacpp"
-        asr_ok = (asr_dir / "sensevoice-small-q8.gguf").is_file()
-        lines = [
-            f"程序目录      : {self.base}",
-            f"API key       : {'已配置' if api_ok else '空 → 对话/记忆不可用（在上方填写后保存）'}",
-            f"模型（服装数）: {costumes}" + ("" if costumes else "  ← 用“导入模型包”"),
-            f"语音注册表    : {'OK' if voice_ok else '缺 → 用“导入语音包”'}，权重 {weights} 个，参考音频 {audio} 条",
-            f"ASR（SenseVoice）: {'OK' if asr_ok else '缺 → 用“导入 SenseVoice 目录”（或改用 faster-whisper，见指南）'}",
-            f"GPT-SoVITS 9880: {'在线' if gsv_online() else '未启动（语音输出会退化为纯文字；双击 3-start-tts.cmd 或按指南安装）'}",
-        ]
-        self.set_status(lines)
+    def _asr_choice_changed(self) -> None:
+        if self.asr_choice.get() == "sensevoice" and not asr_status():
+            self.asr_state.set("还需导入 SenseVoice 文件")
 
-    # ---------------------------------------------------------------- links --
-    def open_guide(self) -> None:
-        candidates = [self.base / "INSTALL-GUIDE.md", self.base / "使用说明.txt",
-                      self.base / "docs" / "USER-GUIDE.md"]
-        for path in candidates:
-            if path.is_file():
-                try:
-                    os.startfile(path)  # type: ignore[attr-defined]
-                    return
-                except Exception:                           # noqa: BLE001
-                    continue
-        messagebox.showinfo(APP_TITLE, "指南文件不在程序目录；可到 GitHub 仓库 docs/USER-GUIDE.md 查看。")
+    def save_asr(self) -> None:
+        choice = self.asr_choice.get()
+        if choice == "sensevoice":
+            if not asr_status():
+                messagebox.showwarning(APP_TITLE, "先点“导入 SenseVoice 文件夹…”导入文件。")
+                return
+            merge_config("asr", {"enabled": True, "always_listening": True,
+                                 "backend": "sensevoice"})
+            self._log_line("✅ 已设置为：SenseVoice 本地识别")
+        elif choice == "faster-whisper":
+            merge_config("asr", {"enabled": True, "always_listening": True,
+                                 "backend": "faster-whisper"})
+            self._log_line("✅ 已设置为：faster-whisper（第一次说话时会联网下载模型）")
+        else:
+            merge_config("asr", {"enabled": False})
+            self._log_line("已关闭语音识别")
+        self.refresh()
 
-    def open_gsv(self) -> None:
+    def finish_and_launch(self) -> None:
+        if not api_key_configured():
+            messagebox.showwarning(APP_TITLE, "还没填 API Key。")
+            return
+        if count_costumes() <= 0:
+            messagebox.showwarning(APP_TITLE, "还没导入模型包，先完成第 2 步。")
+            return
+        exe = self.base / "MashiroPet.exe"
+        if not exe.is_file():
+            messagebox.showerror(APP_TITLE, f"找不到 {exe}")
+            return
+        use_voice = asr_backend() in ("sensevoice", "faster-whisper")
+        args = ["--ui", "--spawn-pet"] + (["--voice"] if use_voice else [])
         try:
-            import webbrowser
+            subprocess.Popen([str(exe), *args], cwd=str(self.base))  # noqa: S603
+        except Exception as exc:                            # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"启动失败：{exc}")
+            return
+        self._log_line("✅ 已启动桌宠，本窗口可以关闭了。")
+        self.root.after(600, self.root.destroy)
 
-            webbrowser.open(GSV_RELEASES_URL)
-        except Exception:                                   # noqa: BLE001
-            messagebox.showinfo(APP_TITLE, f"打开浏览器失败，请手动访问：\n{GSV_GUIDE_URL}")
 
-
-def _parse_selfcheck_args(argv: list[str], flag: str) -> tuple[list[str], str]:
+# --------------------------------------------------------------------------- #
+# 无 GUI 自检（构建/回归用）
+# --------------------------------------------------------------------------- #
+def _parse_args(argv: list[str], flag: str) -> tuple[list[str], str]:
     rest = [item for item in argv[1:] if item != flag]
     out_path = ""
     if "--out" in rest:
@@ -370,17 +516,6 @@ def _parse_selfcheck_args(argv: list[str], flag: str) -> tuple[list[str], str]:
             out_path = rest[index + 1]
             del rest[index:index + 2]
     return rest, out_path
-
-
-def _emit(text: str) -> None:
-    """windowed exe 下 ``sys.stdout`` 可能是 None；不能直接 print（否则弹错误框）。"""
-    stream = sys.stdout
-    if stream is None:
-        return
-    try:
-        print(text, flush=True)
-    except Exception:                                       # noqa: BLE001
-        pass
 
 
 def _write_result(lines: list[str], out_path: str) -> None:
@@ -394,13 +529,9 @@ def _write_result(lines: list[str], out_path: str) -> None:
 
 
 def run_selfcheck(argv: list[str]) -> int:
-    """无 GUI 自检：校验资源包（按文件名自动区分模型包/语音包）。
-
-    ``MashiroPetSetup.exe --selfcheck <package> [--out result.txt]``
-    """
-    rest, out_path = _parse_selfcheck_args(argv, "--selfcheck")
+    rest, out_path = _parse_args(argv, "--selfcheck")
     if not rest:
-        print("usage: --selfcheck <package> [--out result.txt]")
+        _emit("usage: --selfcheck <package> [--out result.txt]")
         return 2
     lines: list[str] = []
     ok = False
@@ -423,14 +554,9 @@ def run_selfcheck(argv: list[str]) -> int:
 
 
 def run_import_test(argv: list[str]) -> int:
-    """无 GUI 端到端导入自检（模拟向导按钮背后真正的安装逻辑）。
-
-    ``MashiroPetSetup.exe --import-test <modelpkg|voicepkg> [...] [--out result.txt]``
-    直接安装到本 exe 同级的 ``resources/``，用于构建回归（用户不用此参数）。
-    """
-    rest, out_path = _parse_selfcheck_args(argv, "--import-test")
+    rest, out_path = _parse_args(argv, "--import-test")
     if not rest:
-        print("usage: --import-test <package> [<package> ...] [--out result.txt]")
+        _emit("usage: --import-test <package> [...] [--out result.txt]")
         return 2
     lines: list[str] = []
     ok = True
@@ -458,7 +584,7 @@ def run_import_test(argv: list[str]) -> int:
 def main() -> int:
     root = tk.Tk()
     try:
-        root.call("tk", "scaling", 1.2)
+        root.call("tk", "scaling", 1.15)
     except Exception:                                       # noqa: BLE001
         pass
     SetupApp(root)

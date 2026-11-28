@@ -4,8 +4,9 @@
 > 本文只针对本仓库分发的**单角色（仓田真白）**资源；命令都在仓库根目录执行。
 >
 > **不想装 Python / 不想敲命令？** 用便携版 exe：`MashiroPet-1.0.0-win64-portable.zip`
-> 解压后双击 `1-setup.cmd`（向导里填 key、导入模型/语音包）→ `2-start.cmd` 即可，
-> 见 **[`PORTABLE-GUIDE.md`](PORTABLE-GUIDE.md)**。本文余下是源码版流程。
+> 解压后双击 **`1-首次配置.cmd`**（向导 1→5 步：API key、模型/语音包、GSV、ASR）→
+> 点「完成，启动桌宠」；以后双击 **`2-启动桌宠.cmd`**、要语音先双击 **`3-启动语音.cmd`**。
+> 详见包内 **`使用说明.md`** / [`PORTABLE-GUIDE.md`](PORTABLE-GUIDE.md)。本文余下是源码版流程。
 >
 > 项目背景/免责声明见 [`../README.md`](../README.md)；完整配置项见 [`SETUP.md`](SETUP.md)。
 

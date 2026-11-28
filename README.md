@@ -59,8 +59,9 @@
 
 > **从 GitHub 下载的用户**：有两种用法
 > 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.0.0-win64-portable.zip`，
->    解压 → 双击 `1-setup.cmd`（向导填 API key + 导入模型/语音包）→ 双击 `2-start.cmd`；
->    详见 **[`docs/PORTABLE-GUIDE.md`](docs/PORTABLE-GUIDE.md)**。
+>    解压 → 双击 **`1-首次配置.cmd`**（向导 1→5 步：填 API key、导入模型/语音包、GSV、ASR）→
+>    点「✅ 完成，启动桌宠」；以后每次双击 **`2-启动桌宠.cmd`**，要语音先双击 **`3-启动语音.cmd`**。
+>    详见包内 **`使用说明.md`**（或仓库 [`docs/PORTABLE-GUIDE.md`](docs/PORTABLE-GUIDE.md)）。
 > 2. **源码版**：按下面步骤安装，或看 **[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)**。
 >
 > 发布者上传流程见 [`docs/GITHUB-RELEASE-GUIDE.md`](docs/GITHUB-RELEASE-GUIDE.md)。

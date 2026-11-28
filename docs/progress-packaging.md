@@ -368,4 +368,20 @@ MashiroPetSetup.exe --import-test mashiro-models-1.0.0.modelpkg.zip mashiro-voic
 - 包内含 `_internal/schemas/*.schema.json`；不含模型/语音/ASR/config/密钥
 - `packaging/stage_portable.ps1` 已固化"打 zip 后自动校验（7-Zip/python），失败即报错"
 
+### 9.7 向导 UX 重做 + 中文启动器/一页说明（2026-11-28 18:14）
+
+用户反馈：向导填完不知道下一步；说明书英文文件名 + 太长；不应出现 PowerShell。已重做：
+
+- **向导 1→5 步**：1 填 API key（保存并测试）→ 2 导入模型 → 3 导入语音包 →
+  4 **GSV 配置**（打开下载页 / 选择 GPT-SoVITS 文件夹 → 写 `gsv-dir.txt` / 检查 9880）→
+  5 **ASR 配置**（SenseVoice 本地导入 / faster-whisper 一键切换 / 保存）→
+  底部绿色大按钮 **完成，启动桌宠**（直接拉起 `MashiroPet.exe --ui --spawn-pet --voice`）；
+- **启动器中文名**：`1-首次配置.cmd`、`2-启动桌宠.cmd`、`3-启动语音.cmd`；
+- **说明只留一页**：包内 `使用说明.md`（= `docs/PORTABLE-GUIDE.md` 重写版），无 PowerShell、只列操作步骤；
+- **`start-tts.cmd`** 读取向导写的 `gsv-dir.txt`（优先级：环境变量 > 文件 > 默认路径）；
+- **zip UTF-8 文件名**：Windows `tar.exe` 会按本机代码页写中文名（别的机器解压乱码）→ 改用
+  `packaging/make_zip.py`（Python zipfile，UTF-8 标志位），`stage_portable.ps1` 已同步；
+- 验证：新 `MashiroPetSetup.exe --selfcheck` 在冻结模式运行 OK；zip 7-Zip `Everything is Ok`；
+  中文文件名 UTF-8 标志 True；最终 SHA256 `96e7a613ff97d479276d1d366c1aa1989683cef0383aadb464d74519a3fbe415`。
+
 

@@ -73,45 +73,39 @@ foreach ($item in @("_data\logs", "data")) {
 }
 Write-Host "staged resources skeleton"
 
-# 4) docs / license / config template / tts launcher
-Copy-Item -LiteralPath (Join-Path $Root "docs\USER-GUIDE.md") -Destination (Join-Path $StageDir "INSTALL-GUIDE.md") -Force
-Copy-Item -LiteralPath (Join-Path $Root "docs\PORTABLE-GUIDE.md") -Destination (Join-Path $StageDir "PORTABLE-GUIDE.md") -Force
-foreach ($doc in @("LICENSE", "NOTICE.md", "config.example.json", "start-tts.cmd")) {
+# 4) docs / license / config template
+#    Ship only the SHORT user guide (docs/PORTABLE-GUIDE.md -> 使用说明.md).
+Copy-Item -LiteralPath (Join-Path $Root "docs\PORTABLE-GUIDE.md") -Destination (Join-Path $StageDir "使用说明.md") -Force
+foreach ($doc in @("LICENSE", "NOTICE.md", "config.example.json")) {
     $src = Join-Path $Root $doc
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $StageDir -Force }
 }
 Write-Host "staged docs/config"
 
-# 5) launchers
+# 5) launchers (Chinese filenames for clarity; content ASCII)
 $setupCmd = @'
 @echo off
 cd /d "%~dp0"
 if not exist "MashiroPetSetup.exe" (echo [X] MashiroPetSetup.exe not found & pause & exit /b 1)
 start "" "MashiroPetSetup.exe"
 '@
-Set-Content -LiteralPath (Join-Path $StageDir "1-setup.cmd") -Value $setupCmd -Encoding ASCII
+Set-Content -LiteralPath (Join-Path $StageDir "1-首次配置.cmd") -Value $setupCmd -Encoding ASCII
 
 $startCmd = @'
 @echo off
 cd /d "%~dp0"
 if not exist "MashiroPet.exe" (echo [X] MashiroPet.exe not found & pause & exit /b 1)
 if not exist "resources\models_patched\mashiro" (
-    echo [hint] Model pack not imported yet. Run 1-setup.cmd first.
+    echo [hint] Model pack not imported yet. Run 1-she-zhi (first setup) first.
     pause
     exit /b 1
 )
 start "" "MashiroPet.exe" --ui --spawn-pet --voice
 '@
-Set-Content -LiteralPath (Join-Path $StageDir "2-start.cmd") -Value $startCmd -Encoding ASCII
+Set-Content -LiteralPath (Join-Path $StageDir "2-启动桌宠.cmd") -Value $startCmd -Encoding ASCII
 
 if (Test-Path -LiteralPath (Join-Path $Root "start-tts.cmd")) {
-    Copy-Item -LiteralPath (Join-Path $Root "start-tts.cmd") -Destination (Join-Path $StageDir "3-start-tts.cmd") -Force
-}
-
-# user-facing Chinese readme (source file is UTF-8; copied byte-for-byte, never parsed by PS)
-$thisReadme = Join-Path $Root "packaging\portable-readme.txt"
-if (Test-Path -LiteralPath $thisReadme) {
-    Copy-Item -LiteralPath $thisReadme -Destination (Join-Path $StageDir "README-FIRST.txt") -Force
+    Copy-Item -LiteralPath (Join-Path $Root "start-tts.cmd") -Destination (Join-Path $StageDir "3-启动语音.cmd") -Force
 }
 Write-Host "launchers written"
 
@@ -124,13 +118,12 @@ if (-not $NoZip) {
     $zip = Join-Path $outAbs "MashiroPet-$Version-win64-portable.zip"
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     Write-Host "zipping -> $zip ..."
-    Push-Location (Split-Path -Parent $StageDir)
-    try {
-        & tar.exe -a -c -f $zip (Split-Path -Leaf $StageDir)
-        if ($LASTEXITCODE -ne 0) { throw "tar zip failed (exit $LASTEXITCODE)" }
-    } finally {
-        Pop-Location
-    }
+    # Use Python zipfile (UTF-8 entry names). Windows tar.exe writes ANSI names and
+    # breaks Chinese launcher/guide names on other machines.
+    $py = Join-Path $Root ".venv\Scripts\python.exe"
+    if (-not (Test-Path -LiteralPath $py)) { throw "python venv not found: $py" }
+    & $py (Join-Path $Root "packaging\make_zip.py") $StageDir $zip
+    if ($LASTEXITCODE -ne 0) { throw "python zip failed (exit $LASTEXITCODE)" }
     $zipMb = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
     Write-Host "zip done: $zip ($zipMb MB)"
 
