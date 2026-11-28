@@ -95,6 +95,13 @@ $startCmd = @'
 @echo off
 cd /d "%~dp0"
 if not exist "MashiroPet.exe" (echo [X] MashiroPet.exe not found & pause & exit /b 1)
+tasklist /FI "IMAGENAME eq MashiroPet.exe" 2>nul | find /I "MashiroPet.exe" >nul
+if not errorlevel 1 (
+    echo [hint] MashiroPet is ALREADY running. Check the tray icon / taskbar.
+    echo        Quit the old instance first: tray or pet right-click -^> Quit.
+    pause
+    exit /b 2
+)
 if not exist "resources\models_patched\mashiro" (
     echo [hint] Model pack not imported yet. Run 1-she-zhi.cmd (first setup) first.
     pause
@@ -108,10 +115,16 @@ if defined VOICE (
     start "" "MashiroPet.exe" --ui --spawn-pet
 )
 echo.
-echo [ok] launched. If no pet appears within 10 seconds:
-echo    - check the tray / taskbar: an old instance may still be running (quit it first)
-echo    - send the newest _data\logs\run-*.log to the developer
+echo [ok] launching... waiting 5 seconds to confirm.
 timeout /t 5 >nul
+tasklist /FI "IMAGENAME eq MashiroPet.exe" 2>nul | find /I "MashiroPet.exe" >nul
+if errorlevel 1 (
+    echo [X] MashiroPet did not start. Send the newest _data\logs\run-*.log to the developer.
+    pause
+    exit /b 3
+)
+echo [ok] running. If no pet is visible, check the tray icon / taskbar.
+timeout /t 3 >nul
 '@
 Set-Content -LiteralPath (Join-Path $StageDir "2-启动桌宠.cmd") -Value $startCmd -Encoding ASCII
 

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -54,6 +55,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -235,6 +237,74 @@ def _apply_light_palette(widget: QWidget) -> None:
 # --------------------------------------------------------------------------- #
 # 记忆库窗
 # --------------------------------------------------------------------------- #
+class UserProfileDialog(QDialog):
+    """让她记住你：编辑 ``resources/characters/<角色>/用户信息.md``。
+
+    保存后由 persona 加载器按 mtime 热加载（下一轮对话生效），属于**全局人设**，
+    不占记忆库、不受 5 轮抽取节流影响。
+    """
+
+    def __init__(
+        self,
+        profile_path: Path,
+        template_path: Optional[Path] = None,
+        *,
+        display_name: str = "仓田真白",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.profile_path = Path(profile_path)
+        self.setWindowTitle(f"让她记住你 · {display_name}")
+        self.setModal(True)
+        self.resize(600, 460)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(8)
+        tip = QLabel(
+            "在这里写关于你的信息（称呼/身份/喜好/相处习惯）。\n"
+            "保存后会自动追加到人设末尾，**每次对话都会带上**（下一轮生效，无需重启）。"
+        )
+        tip.setWordWrap(True)
+        layout.addWidget(tip)
+        self.editor = QTextEdit()
+        self.editor.setPlaceholderText("例如：\n叫我小张。我是上班族，晚上写代码时容易忘记喝水。")
+        text = ""
+        if self.profile_path.is_file():
+            try:
+                text = self.profile_path.read_text(encoding="utf-8")
+            except OSError:
+                text = ""
+        elif template_path is not None and Path(template_path).is_file():
+            try:
+                text = Path(template_path).read_text(encoding="utf-8")
+            except OSError:
+                text = ""
+        self.editor.setPlainText(text)
+        layout.addWidget(self.editor, 1)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("取消")
+        save = QPushButton("保存（让她记住）")
+        save.setObjectName("MemoryPrimary")
+        buttons.addWidget(cancel)
+        buttons.addWidget(save)
+        layout.addLayout(buttons)
+        cancel.clicked.connect(self.reject)
+        save.clicked.connect(self._save)
+
+    def _save(self) -> None:
+        text = self.editor.toPlainText().strip()
+        try:
+            if text:
+                self.profile_path.parent.mkdir(parents=True, exist_ok=True)
+                self.profile_path.write_text(text + "\n", encoding="utf-8")
+            elif self.profile_path.exists():
+                self.profile_path.unlink()
+        except OSError as exc:
+            QMessageBox.warning(self, "保存失败", f"{self.profile_path}\n{exc}")
+            return
+        self.accept()
+
+
 class MemoryWindow(QDialog):
     """记忆库窗（**v2 可编辑** 非模态单例）。用法::
 
@@ -357,14 +427,33 @@ class MemoryWindow(QDialog):
         self.audit_button = QPushButton("查看审计")
         self.audit_button.setObjectName("MemoryToolbar")
         self.audit_button.setToolTip("查看最近写操作审计（_data/memory-audit.jsonl，只读）")
-        for button in (self.add_button, self.export_button, self.import_button, self.audit_button):
+        self.profile_button = QPushButton("我的信息…")
+        self.profile_button.setObjectName("MemoryToolbar")
+        self.profile_button.setToolTip(
+            "填写关于你的信息（称呼/喜好/习惯）：追加到人设末尾，每次对话全局生效，"
+            "不受记忆条数上限影响")
+        for button in (self.add_button, self.export_button, self.import_button,
+                       self.audit_button, self.profile_button):
             bar.addWidget(button)
         bar.addStretch(1)
         self.add_button.clicked.connect(self._on_add_clicked)
         self.export_button.clicked.connect(self._on_export_clicked)
         self.import_button.clicked.connect(self._on_import_clicked)
         self.audit_button.clicked.connect(self._on_audit_clicked)
+        self.profile_button.clicked.connect(self._on_profile_clicked)
         return bar
+
+    def _on_profile_clicked(self) -> None:
+        from shared import paths as shared_paths
+
+        base = shared_paths.resources_dir() / "characters"
+        profile = base / self.display_name / "用户信息.md"
+        template = base / "用户信息.example.txt"
+        dialog = UserProfileDialog(profile, template if template.is_file() else None,
+                                   display_name=self.display_name, parent=self)
+        if dialog.exec() == QDialog.Accepted:
+            log.info("[memory] 用户信息已保存：%s（下一轮对话人设热加载生效）", profile)
+            self._set_status("已保存「我的信息」：下一轮对话即生效（全局人设，不受记忆上限影响）")
 
 
     # -- 左栏：搜索 / 筛选 / 列表 / 空态 / 分页 ---------------------------
