@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,8 +55,16 @@ class PackageError(Exception):
     """打包 / 校验 / 安装失败（消息直接面向用户）。"""
 
 
-#: 仓库根（``tools/packaging/jsonio.py`` → 上三层）
-REPO_ROOT = Path(__file__).resolve().parents[2]
+#: 打包资源的根：源码=仓库根；PyInstaller=``_MEIPASS``（随 exe 一起打进去的
+#: ``schemas/`` 等只读资源）。冻结时必须用 _MEIPASS，否则去找 ``_internal`` 下的上一级。
+def _bundle_root() -> Path:
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parents[2]
+
+
+REPO_ROOT = _bundle_root()
 SCHEMAS_DIR = REPO_ROOT / "schemas"
 
 FILE_CHUNK = 1 << 20                       # 1 MiB

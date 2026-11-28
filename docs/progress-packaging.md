@@ -332,4 +332,40 @@ pack cli tests:    ALL PASS      ( 7 项)
 2. 真机验收：用户双击便携版全流程（向导导入 → 语音/ASR → 双开被挡）；
 3. 杀软误报/签名：未签名 exe 可能触发 SmartScreen，已知可接受；后续可选签名。
 
+### 9.6 便携版 v1.0.0 修复记录（2026-11-28 17:35 重建）
+
+用户按"GitHub 下载解压"流程测试，向导导入模型包时报：
+
+```
+PackageError: 模型包校验失败：文件不存在 ...\_internal\schemas\model-package.schema.json
+```
+
+**根因**：配置向导复用 `tools.packaging` 做校验，但 ① `jsonio.REPOSCHEMAS_DIR` 用 `Path(__file__).parents[2]`
+在冻结后指向 `_internal`，② PyInstaller spec 没打包 `schemas/`。
+
+**修复**：
+
+| 文件 | 修复 |
+|---|---|
+| `tools/packaging/jsonio.py` | `REPO_ROOT` 冻结感知：`sys._MEIPASS`（随包资源根）；源码仍仓库根 |
+| `tools/packaging/portable.py`（spec 生成） | `datas` 增加 `schemas/ → _internal/schemas` |
+| `tools/portable_setup.py` | 新增无 GUI 自检：`--selfcheck <pkg>`（校验模型/语音包）、`--import-test <pkg...>`（真实安装回归）；windowed exe 下 stdout 为 None 时不再 `print` 崩溃 |
+
+**验证（冻结 exe，非源码）**：
+
+```
+MashiroPetSetup.exe --import-test mashiro-models-1.0.0.modelpkg.zip mashiro-voice-1.0.0.voicepkg.zip
+[OK] model -> ...\resources\models_patched\mashiro
+[OK] voice -> ...\resources\tts\voices.json
+→ 模型 59 套、语音权重 2 个、voices.json 均落盘
+```
+
+**最终便携包**（重新生成并要求 7-Zip 校验通过后才交付）：
+
+- `dist/release/MashiroPet-1.0.0-win64-portable.zip`，176.9 MiB
+- 7-Zip：`Everything is Ok`（Folders:239 / Files:1643）
+- SHA256：`f4119a7e89e660ab4695b6c62979b11126b1bc801a77842943ded72c752ee13a`
+- 包内含 `_internal/schemas/*.schema.json`；不含模型/语音/ASR/config/密钥
+- `packaging/stage_portable.ps1` 已固化"打 zip 后自动校验（7-Zip/python），失败即报错"
+
 

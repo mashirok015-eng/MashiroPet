@@ -231,10 +231,12 @@ ROOT = Path(r"{repo}")
 sys.path.insert(0, str(ROOT))
 RENDER = ROOT / "pet" / "render"
 
-# Lua 引擎（只读随包数据）必须进 _MEIPASS；模型/语音/配置不打包（外置）
+# Lua 引擎（只读随包数据）必须进 _MEIPASS；schemas 供配置向导校验资源包；
+# 模型/语音/配置不打包（外置）
 datas = [
     (str(ROOT / "pet" / "third_party" / "live2d-v2-lua"), "pet/third_party/live2d-v2-lua"),
     (str(ROOT / "pet" / "render" / "custom_hit_area_state.lua"), "pet/render"),
+    (str(ROOT / "schemas"), "schemas"),
 ]
 try:
     datas += collect_data_files("sounddevice")   # PortAudio DLL

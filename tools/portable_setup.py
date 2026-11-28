@@ -361,6 +361,100 @@ class SetupApp:
             messagebox.showinfo(APP_TITLE, f"打开浏览器失败，请手动访问：\n{GSV_GUIDE_URL}")
 
 
+def _parse_selfcheck_args(argv: list[str], flag: str) -> tuple[list[str], str]:
+    rest = [item for item in argv[1:] if item != flag]
+    out_path = ""
+    if "--out" in rest:
+        index = rest.index("--out")
+        if index + 1 < len(rest):
+            out_path = rest[index + 1]
+            del rest[index:index + 2]
+    return rest, out_path
+
+
+def _emit(text: str) -> None:
+    """windowed exe 下 ``sys.stdout`` 可能是 None；不能直接 print（否则弹错误框）。"""
+    stream = sys.stdout
+    if stream is None:
+        return
+    try:
+        print(text, flush=True)
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+def _write_result(lines: list[str], out_path: str) -> None:
+    text = "\n".join(lines)
+    if out_path:
+        try:
+            Path(out_path).write_text(text + "\n", encoding="utf-8")
+        except OSError as exc:
+            _emit(f"[WARN] cannot write {out_path}: {exc}")
+    _emit(text)
+
+
+def run_selfcheck(argv: list[str]) -> int:
+    """无 GUI 自检：校验资源包（按文件名自动区分模型包/语音包）。
+
+    ``MashiroPetSetup.exe --selfcheck <package> [--out result.txt]``
+    """
+    rest, out_path = _parse_selfcheck_args(argv, "--selfcheck")
+    if not rest:
+        print("usage: --selfcheck <package> [--out result.txt]")
+        return 2
+    lines: list[str] = []
+    ok = False
+    try:
+        from tools.packaging import models, voices
+
+        package = rest[0]
+        if "voicepkg" in Path(package).name.lower():
+            report = voices.verify_voice_package(package)
+        else:
+            report = models.verify_model_package(package)
+        lines.append(report.summary())
+        lines.extend(f"[error] {item}" for item in report.errors)
+        lines.extend(f"[warn] {item}" for item in report.warnings)
+        ok = bool(report.ok)
+    except Exception as exc:                                # noqa: BLE001
+        lines.append(f"[EXC] {type(exc).__name__}: {exc}")
+    _write_result(lines, out_path)
+    return 0 if ok else 1
+
+
+def run_import_test(argv: list[str]) -> int:
+    """无 GUI 端到端导入自检（模拟向导按钮背后真正的安装逻辑）。
+
+    ``MashiroPetSetup.exe --import-test <modelpkg|voicepkg> [...] [--out result.txt]``
+    直接安装到本 exe 同级的 ``resources/``，用于构建回归（用户不用此参数）。
+    """
+    rest, out_path = _parse_selfcheck_args(argv, "--import-test")
+    if not rest:
+        print("usage: --import-test <package> [<package> ...] [--out result.txt]")
+        return 2
+    lines: list[str] = []
+    ok = True
+    try:
+        from tools.packaging import models, voices
+
+        for package in rest:
+            name = Path(package).name
+            lines.append(f"[..] import {name}")
+            if "voicepkg" in name.lower():
+                result = voices.install_voice_package(package, app_root=app_root())
+                lines.append(f"[OK] voice -> {result.get('voices_file')}")
+            else:
+                result = models.install_model_package(
+                    package, app_root() / "resources" / "models_patched")
+                lines.append(f"[OK] model -> {result.get('target')}")
+            lines.extend(f"[warn] {item}" for item in result.get("warnings") or [])
+    except Exception as exc:                                # noqa: BLE001
+        ok = False
+        lines.append(f"[EXC] {type(exc).__name__}: {exc}")
+    _write_result(lines, out_path)
+    return 0 if ok else 1
+
+
 def main() -> int:
     root = tk.Tk()
     try:
@@ -373,4 +467,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if "--selfcheck" in sys.argv:
+        raise SystemExit(run_selfcheck(sys.argv))
+    if "--import-test" in sys.argv:
+        raise SystemExit(run_import_test(sys.argv))
     raise SystemExit(main())
