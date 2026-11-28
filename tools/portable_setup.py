@@ -33,6 +33,14 @@ except Exception as exc:                                   # pragma: no cover
 APP_TITLE = "MashiroPet 设置"
 GSV_DOWNLOAD_URL = "https://github.com/RVC-Boss/GPT-SoVITS/releases"
 
+#: 第一步必须写全的默认 LLM 配置（只写 api_key 会导致日志里 "模型未配置，缺 base_url/model"）
+BRAIN_DEFAULTS = {
+    "provider": "deepseek",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-chat",
+    "aux_model": "deepseek-chat",
+}
+
 
 # --------------------------------------------------------------------------- #
 # 路径 / 配置
@@ -144,6 +152,15 @@ def asr_backend() -> str:
     return str(asr.get("backend") or "sensevoice")
 
 
+def asr_marker() -> Path:
+    """向导保存"启用语音输入"时写这个标记；启动脚本据此决定要不要带 --voice。"""
+    return app_root() / "asr-enabled.txt"
+
+
+def asr_enabled() -> bool:
+    return asr_marker().is_file()
+
+
 def _emit(text: str) -> None:
     if sys.stdout is None:
         return
@@ -196,7 +213,10 @@ class SetupApp:
         outer.pack(fill="both", expand=True)
 
         tk.Label(outer, text="MashiroPet 设置（第一次用，照 1→5 做；以后双击“启动桌宠.cmd”）",
-                 font=("Microsoft YaHei", 13, "bold")).pack(fill="x", pady=(0, 8))
+                 font=("Microsoft YaHei", 13, "bold")).pack(fill="x", pady=(0, 4))
+        tk.Label(outer, text="文件说明：MashiroPet.exe＝主程序；MashiroPetPet.exe＝渲染子进程（不用点）；"
+                             "MashiroPetSetup.exe＝本设置窗口。平时只需要双击 cmd 文件。",
+                 foreground="#666", wraplength=750, justify="left").pack(fill="x", pady=(0, 6))
 
         self._build_api(outer)
         self._build_model(outer)
@@ -241,6 +261,9 @@ class SetupApp:
 
     def _build_voice_pack(self, parent) -> None:
         box = self._labelframe(parent, "3. 导入语音包（想要她出声就导入；下载 mashiro-voice-…zip）")
+        ttk.Label(box, text="导入后：真白的语音权重和参考音频会自动放好，GPT-SoVITS 启动时自动加载，"
+                            "不用手动复制任何文件。",
+                  foreground="#555").pack(anchor="w")
         row = ttk.Frame(box)
         row.pack(fill="x")
         ttk.Button(row, text="选择语音包并导入…", command=self.import_voice).pack(side="left")
@@ -249,12 +272,21 @@ class SetupApp:
 
     def _build_gsv(self, parent) -> None:
         box = self._labelframe(parent, "4. 语音输出（可选；需要先安装 GPT-SoVITS）")
+        ttk.Label(box, text="GPT-SoVITS 只是“发声引擎”；真白的声音来自第 3 步导入的语音包。",
+                  foreground="#555").pack(anchor="w")
         ttk.Label(box, text="① 从官网下载安装 GPT-SoVITS（v2Pro 整合包）→ 解压到一个文件夹").pack(anchor="w")
+        link_row = ttk.Frame(box)
+        link_row.pack(fill="x", pady=3)
+        ttk.Label(link_row, text="下载链接：").pack(side="left")
+        url_entry = ttk.Entry(link_row, width=56)
+        url_entry.insert(0, GSV_DOWNLOAD_URL)
+        url_entry.configure(state="readonly")
+        url_entry.pack(side="left", fill="x", expand=True)
+        ttk.Button(link_row, text="复制链接", command=self.open_gsv_page).pack(side="left", padx=4)
         row = ttk.Frame(box)
         row.pack(fill="x", pady=3)
-        ttk.Button(row, text="打开下载页", command=self.open_gsv_page).pack(side="left")
         ttk.Button(row, text="我已安装，选择 GPT-SoVITS 文件夹…",
-                   command=self.choose_gsv_dir).pack(side="left", padx=6)
+                   command=self.choose_gsv_dir).pack(side="left")
         self.gsv_state = tk.StringVar()
         ttk.Label(box, textvariable=self.gsv_state, foreground="#555").pack(anchor="w")
         ttk.Label(box, text="② 选好后：双击“启动语音.cmd”，等窗口出现 9880 后，再启动桌宠",
@@ -324,7 +356,11 @@ class SetupApp:
         else:
             self.gsv_state.set("尚未选择 GPT-SoVITS 文件夹")
         backend = asr_backend()
-        self.asr_choice.set(backend if backend in ("sensevoice", "faster-whisper") else "none")
+        if asr_enabled():
+            self.asr_choice.set(backend if backend in ("sensevoice", "faster-whisper")
+                                else "sensevoice")
+        else:
+            self.asr_choice.set("none")
         self.asr_state.set("✅ SenseVoice 文件已导入" if asr_status() else "未导入 SenseVoice 文件")
         ready = bool(key) and model_count > 0
         if ready and ok:
@@ -340,8 +376,15 @@ class SetupApp:
         if not key:
             messagebox.showwarning(APP_TITLE, "请先粘贴 API Key")
             return
-        merge_config("brain", {"api_key": key})
-        self._log_line("✅ API Key 已保存（不会显示/上传）")
+        # 关键：base_url/model 必须一起写，否则主程序会报 "模型未配置"
+        values = dict(BRAIN_DEFAULTS)
+        values["api_key"] = key
+        brain = read_config().get("brain") or {}
+        for name in BRAIN_DEFAULTS:
+            if str(brain.get(name) or "").strip():
+                values[name] = str(brain[name])
+        merge_config("brain", values)
+        self._log_line("✅ API Key 与接口地址/模型已保存（不会显示/上传）")
         self.test_api()
 
     def test_api(self) -> None:
@@ -431,12 +474,17 @@ class SetupApp:
                 "TTS api server listening on 127.0.0.1:9880\n然后再启动桌宠。")
 
     def open_gsv_page(self) -> None:
+        """复制下载链接到剪贴板（不尝试拉起浏览器，避免无默认浏览器时没反应）。"""
         try:
-            import webbrowser
-
-            webbrowser.open(GSV_DOWNLOAD_URL)
-        except Exception:                                   # noqa: BLE001
-            messagebox.showinfo(APP_TITLE, f"请手动打开：\n{GSV_DOWNLOAD_URL}")
+            self.root.clipboard_clear()
+            self.root.clipboard_append(GSV_DOWNLOAD_URL)
+            self.root.update_idletasks()
+        except Exception:                               # noqa: BLE001
+            pass
+        messagebox.showinfo(
+            APP_TITLE,
+            f"下载链接已复制到剪贴板：\n{GSV_DOWNLOAD_URL}\n\n"
+            "请粘贴到浏览器地址栏打开（选 v2Pro 整合包）。")
 
     def import_asr(self) -> None:
         directory = filedialog.askdirectory(title="选择 SenseVoice 的 funasr-llamacpp 文件夹")
@@ -472,14 +520,18 @@ class SetupApp:
                 return
             merge_config("asr", {"enabled": True, "always_listening": True,
                                  "backend": "sensevoice"})
-            self._log_line("✅ 已设置为：SenseVoice 本地识别")
+            asr_marker().write_text("sensevoice", encoding="utf-8")
+            self._log_line("✅ 已设置为：SenseVoice 本地识别（启动时会带语音输入）")
         elif choice == "faster-whisper":
             merge_config("asr", {"enabled": True, "always_listening": True,
                                  "backend": "faster-whisper"})
+            asr_marker().write_text("faster-whisper", encoding="utf-8")
             self._log_line("✅ 已设置为：faster-whisper（第一次说话时会联网下载模型）")
         else:
             merge_config("asr", {"enabled": False})
-            self._log_line("已关闭语音识别")
+            if asr_marker().is_file():
+                asr_marker().unlink()
+            self._log_line("已关闭语音识别（启动时不会占用麦克风）")
         self.refresh()
 
     def finish_and_launch(self) -> None:
@@ -493,7 +545,8 @@ class SetupApp:
         if not exe.is_file():
             messagebox.showerror(APP_TITLE, f"找不到 {exe}")
             return
-        use_voice = asr_backend() in ("sensevoice", "faster-whisper")
+        # 只有向导里保存过 ASR 配置才带 --voice；否则不抢麦克风
+        use_voice = asr_enabled()
         args = ["--ui", "--spawn-pet"] + (["--voice"] if use_voice else [])
         try:
             subprocess.Popen([str(exe), *args], cwd=str(self.base))  # noqa: S603

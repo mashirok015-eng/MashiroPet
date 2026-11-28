@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
   Stage a PyInstaller onedir build into a GitHub-Release-ready portable folder + zip.
@@ -96,11 +96,22 @@ $startCmd = @'
 cd /d "%~dp0"
 if not exist "MashiroPet.exe" (echo [X] MashiroPet.exe not found & pause & exit /b 1)
 if not exist "resources\models_patched\mashiro" (
-    echo [hint] Model pack not imported yet. Run 1-she-zhi (first setup) first.
+    echo [hint] Model pack not imported yet. Run 1-she-zhi.cmd (first setup) first.
     pause
     exit /b 1
 )
-start "" "MashiroPet.exe" --ui --spawn-pet --voice
+set "VOICE="
+if exist "asr-enabled.txt" set "VOICE=--voice"
+if defined VOICE (
+    start "" "MashiroPet.exe" --ui --spawn-pet --voice
+) else (
+    start "" "MashiroPet.exe" --ui --spawn-pet
+)
+echo.
+echo [ok] launched. If no pet appears within 10 seconds:
+echo    - check the tray / taskbar: an old instance may still be running (quit it first)
+echo    - send the newest _data\logs\run-*.log to the developer
+timeout /t 5 >nul
 '@
 Set-Content -LiteralPath (Join-Path $StageDir "2-启动桌宠.cmd") -Value $startCmd -Encoding ASCII
 

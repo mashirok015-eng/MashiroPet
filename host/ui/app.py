@@ -223,6 +223,7 @@ class UiIntegration(Integration):
                 "reply": str(result.get("text") or ""),
                 "source": str(source),
                 "outcome": str(result.get("outcome") or ""),
+                "error": str(result.get("error") or ""),
                 "actions": list(result.get("actions") or []),
                 "interrupted": bool(result.get("interrupted")),
             })
@@ -933,9 +934,16 @@ class UiBridge:
         elif kind == "turn_done":
             self._turn_done_count += 1
             outcome = str(event.get("outcome") or "")
+            error = str(event.get("error") or "").strip()
             actions = list(event.get("actions") or [])
             # task-20：先按**权威最终文本**校正流式正文（气泡/DB 同源），再考虑系统行
             self._finish_stream(str(event.get("reply") or ""))
+            if outcome == "error":
+                # 之前只在日志里报错，聊天窗看起来"没反应"；这里明确告诉用户下一步怎么做。
+                detail = error or "未知错误"
+                hint = "请打开 1-首次配置.cmd，在第 1 步重新填写 API Key 并点“保存并测试”。"
+                self.chat.append_system(f"这次没有回复：{detail}\n{hint}")
+                log.warning("[ui] 回合失败已提示用户：%s", detail)
             if bool(self.cfg.get("ui.debug_turn_notes", False)):
                 if event.get("interrupted"):
                     note = "（被打断）"
