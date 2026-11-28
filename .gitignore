@@ -25,6 +25,7 @@ resources/tts/voices.json
 # ---- temp probes / render outputs ----
 *.png
 render_probe.png
+dist/
 .s2-tmp/
 _s*-tmp/
 pyprobe2-*/

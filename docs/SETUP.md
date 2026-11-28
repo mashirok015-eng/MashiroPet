@@ -423,3 +423,77 @@ run.cmd --ui --spawn-pet --voice     # 对她说话，聊天窗应出现「你�
 - 备份：复制 `config.json`、`data/mashiro.db`、`resources/models_patched/`、`resources/tts/voices.json`、`resources/audio_reference/`。
 - 迁移：在新机器安装 Python → 复制本目录 → `setup.cmd` → 恢复上述配置/数据 → 按需启动 TTS/ASR。
 - 卸载：关闭进程 → 删除项目目录（`.venv`、`_data` 都在目录内）；GPT-SoVITS 独立安装需单独删除。
+
+---
+
+## 15. 打包与分发（模型包 / 语音包）
+
+> **普通用户**：直接用 GitHub Release 的模型包/语音包 + **[`USER-GUIDE.md`](USER-GUIDE.md)** 的导入步骤，
+> 不需要看本节。本节是打包者/维护者用的构建与校验命令。
+
+> 素材不随仓库分发，但可以打成**带清单和 sha256 校验**的包在机器之间搬运。
+> 完整设计/校验口径/待拍板事项见 [`design-packaging.md`](design-packaging.md)。
+
+### 15.1 模型包
+
+```powershell
+# 1) 构建：源目录 = <models_dir>/<character>/（每套服装含 model.json / *.model3.json）
+.venv\Scripts\python.exe tools\pack.py model build --src resources\models_patched\mashiro `
+    --format both --out dist
+#   → dist\mashiro-models-1.0.0.modelpkg.zip  （可解压检查）
+#   → dist\mashiro-models-1.0.0.modelpkg.zst  （运行时格式，推荐分发）
+#   → dist\mashiro-models-1.0.0.manifest.json （清单，便于人工核对）
+
+# 2) 校验（结构 + 哈希 + 模型引用深检）
+.venv\Scripts\python.exe tools\pack.py model verify dist\mashiro-models-1.0.0.modelpkg.zip
+
+# 3) 安装到本机 models_dir
+.venv\Scripts\python.exe tools\pack.py model install dist\mashiro-models-1.0.0.modelpkg.zip `
+    --dest resources\models_patched
+#   ZIP → resources\models_patched\<character>\<costume>\...
+#   ZST → resources\models_patched\<character>.zst（目录存在时目录优先；安装 .zst 前先删目录）
+```
+
+- junction / symlink 服装会被拒绝打包（README 说的 junction 债必须换成真实目录）。
+- `--only casual winter` 只打指定服装；`--source-date-epoch <秒>` 可复现同字节包。
+- 覆盖已有安装需 `--force`（先 staging 自检再换名；旧目录可 `--keep-old` 保留）。
+- 安装记录：`<models_dir>\.mashiropet\<character>.json`（运行时忽略）。
+
+### 15.2 语音包
+
+```powershell
+# 1) 构建：从 voices.json 的一个音色（默认 default_voice）
+.venv\Scripts\python.exe tools\pack.py voice build --voice-id mashiro --out dist
+#   要连 GPT/SoVITS 权重一起打包（几百 MB、版权自备）才加 --include-weights
+
+# 2) 校验
+.venv\Scripts\python.exe tools\pack.py voice verify dist\mashiro-voice-1.0.0.voicepkg.zip
+
+# 3) 安装：音频 → resources\audio_reference\<voice_id>\；合并 voices.json（写前备份 _data\backups\）
+.venv\Scripts\python.exe tools\pack.py voice install dist\mashiro-voice-1.0.0.voicepkg.zip --set-default
+
+# 4) 自检已安装音色
+.venv\Scripts\python.exe tools\pack.py voice audit --voice-id mashiro
+```
+
+- 默认不打包 GPT/SoVITS 权重（清单里 `gpt_weights/sovits_weights=null`），安装后把权重放好并填回
+  `voices.json` 即可（或构建时 `--include-weights`）。
+- 已有同 id 音色且内容不同时默认拒绝，`--force` 才覆盖（避免静默改掉你调好的 prompt/params）。
+- 写进 `voices.json` 的路径是**相对项目根**的，换机器不用改绝对路径。
+
+### 15.3 测试
+
+```powershell
+.venv\Scripts\python.exe -X utf8 tests\test_pack_schema.py
+.venv\Scripts\python.exe -X utf8 tests\test_pack_model.py
+.venv\Scripts\python.exe -X utf8 tests\test_pack_voice.py
+.venv\Scripts\python.exe -X utf8 tests\test_pack_cli.py
+```
+
+### 15.4 便携版（可选，尚未实施）
+
+```powershell
+.venv\Scripts\python.exe tools\pack.py portable check   # 预检 + 列出必须先改的 4 处 blocker
+.venv\Scripts\python.exe tools\pack.py portable plan    # 构建/验收步骤
+```
+

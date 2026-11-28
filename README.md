@@ -57,6 +57,9 @@
 
 ## 快速开始
 
+> **从 GitHub 下载的用户**：请先看 **[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)**（模型包/语音包导入、TTS/ASR 配置、验收与排障，一条龙）。
+> 下面的步骤是源码开发的完整流程。
+
 ```powershell
 # 1) 克隆或解压仓库，进入目录
 cd <MashiroPet 所在目录>
@@ -170,7 +173,8 @@ notepad resources\characters\仓田真白\用户信息.md
 | `shared/` | 跨进程共享：`contracts.py`（契约 v3）、`bus.py`（WS/TCP 总线）、`config.py`（默认配置）、`paths.py` |
 | `resources/` | 人设档（`characters/`）、动作词表（`motion_glossary.json`、`outfit.json`）、主动问候规则（`proactive/rules.json`）、感知进程映射（`senses/app_map.json`）、TTS 配置模板（`tts/`） |
 | `tests/` | 单元/集成测试（契约、总线、渲染、动作、记忆、语音、UI…），`m0_smoke.py` 端到端冒烟 |
-| `tools/` | 辅助脚本：`probe_env.py`（环境探针）、`live_server.py`（日志看板）、`run_all_tests.py`（一键回归）、`asr_ab.py`（ASR 对比）、`senses_watch.py`（感知观察）、`inventory_model_assets.py`（模型清单）、`set_llm.py` |
+| `tools/` | 辅助脚本：`probe_env.py`（环境探针）、`pack.py`（模型包/语音包 build-install-verify）、`live_server.py`（日志看板）、`run_all_tests.py`（一键回归）、`asr_ab.py`（ASR 对比）、`senses_watch.py`（感知观察）、`inventory_model_assets.py`（模型清单）、`set_llm.py` |
+| `schemas/` | 清单契约：`model-package.schema.json` / `voice-package.schema.json`（打包工具校验用） |
 | `docs/` | 架构/契约/任务/交接/验收文档；`docs/SETUP.md` 是完整配置指南 |
 | `run.cmd` / `run-voice.cmd` | 启动器（`run-voice.cmd` = 带语音输入）；首次运行会从 example 生成 config.json |
 | `start-tts.cmd` | 启动 GPT-SoVITS api_v2（端口 9880） |
@@ -179,6 +183,33 @@ notepad resources\characters\仓田真白\用户信息.md
 | `NOTICE.md` / `LICENSE` | 版权与许可说明 |
 | `config.example.json` | 配置模板（复制为 `config.json` 使用） |
 | `_data/` / `data/` / `logs/` | 运行时数据（日志、SQLite、缓存），已 gitignore |
+
+---
+
+## 打包与分发（模型包 / 语音包）
+
+> **普通用户不需要构建包**：GitHub Release 已提供本仓库单角色（仓田真白）的模型包/语音包，
+> 按 **[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)** 导入即可。下面命令是给打包者的。
+
+素材不随仓库分发，但可以用 `tools/pack.py` 打成**可校验的包**在机器之间搬运
+（设计见 [`docs/design-packaging.md`](docs/design-packaging.md)）：
+
+```powershell
+# 模型包：<models_dir>/mashiro/* → dist/*.modelpkg.zip|.zst
+.venv\Scripts\python.exe tools\pack.py model build --src resources\models_patched\mashiro --format both
+.venv\Scripts\python.exe tools\pack.py model verify  dist\mashiro-models-1.0.0.modelpkg.zip
+.venv\Scripts\python.exe tools\pack.py model install dist\mashiro-models-1.0.0.modelpkg.zst --dest resources\models_patched
+
+# 语音包：voices.json 的一个音色（+ 参考音频，可选权重）→ dist/*.voicepkg.zip
+.venv\Scripts\python.exe tools\pack.py voice build   --voice-id mashiro
+.venv\Scripts\python.exe tools\pack.py voice verify  dist\mashiro-voice-1.0.0.voicepkg.zip
+.venv\Scripts\python.exe tools\pack.py voice install dist\mashiro-voice-1.0.0.voicepkg.zip --set-default
+```
+
+- 包内含**你自备的版权素材**，只适合个人同人使用；`dist/` 已 gitignore，不会提交。
+- `.zst` 模型包与运行时同构，安装后 `models.models_dir` 直接识别，无需解包。
+- 语音包默认不含 GPT/SoVITS 权重（`--include-weights` 才带）；安装会合并 `voices.json` 并备份到 `_data/backups/`。
+- 详细命令/校验口径/待拍板事项见 [`docs/design-packaging.md`](docs/design-packaging.md)。
 
 ---
 
@@ -242,7 +273,9 @@ run.cmd --no-tts
 
 > 说明：`docs/` 中部分历史文档（`progress-*/HANDOFF/directive-*` 等）记录的是开发过程，里面的 `D:\mashiro dsh` 是开发机旧路径；**安装与配置请以本 README 和 `docs/SETUP.md` 为准**。
 
-- [`docs/SETUP.md`](docs/SETUP.md) — 完整安装与逐功能配置指南（**推荐先读**）
+- [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md) — **GitHub 下载用户安装/导入指南（先看这个）**
+- [`docs/SETUP.md`](docs/SETUP.md) — 完整安装与逐功能配置指南
+- [`docs/design-packaging.md`](docs/design-packaging.md) — 打包 / 模型包 / 语音包设计（V1 工具 + V2 便携版预研）
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — 架构设计
 - [`docs/contracts.md`](docs/contracts.md) — 进程间契约 v3
 - [`docs/HANDOFF.md`](docs/HANDOFF.md) — 开发历史与交接

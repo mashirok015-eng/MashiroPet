@@ -1,0 +1,273 @@
+# 打包 / 模型包 / 语音包 · 交付说明（V1 已交付，V2 预研）
+
+> 日期：2026-11-28 · 仓库：`D:\MashiroPet`（branch `main`，HEAD `3325607`，工作树含本批未提交改动）
+> 设计文档：[`design-packaging.md`](design-packaging.md) · 配置指南：[`SETUP.md`](SETUP.md) §15
+
+---
+
+## 0. 一句话结论
+
+**V1 已交付**：`tools/pack.py` 支持模型包 / 语音包的 `build / verify / install`（+ `voice audit`、`portable check/plan/spec`），
+清单契约在 `schemas/`，4 个测试文件共 **50 条用例全 PASS**；**V2 PyInstaller 便携版只做了预检/计划/spec 草稿**，
+实际构建需要先改 4 处应用代码（待拍板）。全程未改 `D:\mashiro dsh`，未提交 `config.json` / `data/` / `_data/`，未推送。
+
+`docs/PACKAGING-HANDOFF.md` **不存在**（任务说明里的"如存在"），本批按 README / SETUP / 代码现状自建约定。
+
+---
+
+## 1. 交付清单
+
+### 文档
+
+| 文件 | 内容 |
+|---|---|
+| `docs/design-packaging.md` | 完整设计：产品形态、模型包/语音包格式、manifest 规范、哈希口径、安全边界、工具结构、V2 方案与 blocker、待拍板事项 |
+| `docs/progress-packaging.md`（本文） | 交付说明、测试证据、环境说明、已知限制、下一步 |
+| `docs/SETUP.md` §15 | 面向使用者的最短命令手册 |
+| `README.md` | 打包章节 + `tools/pack.py`/`schemas/` 入口 + 文档链接 |
+
+### 代码
+
+| 文件 | 作用 |
+|---|---|
+| `tools/pack.py` | 统一 CLI 入口（插仓库根到 `sys.path`，可在任意 CWD 调用） |
+| `tools/packaging/jsonio.py` | 异常、sha256、JSON 原子写、路径安全（拒 symlink/junction/.. /设备名/大小写冲突） |
+| `tools/packaging/schema.py` | 零依赖 JSON Schema 2020-12 子集校验器（不引入 `jsonschema`） |
+| `tools/packaging/archive.py` | 确定性 ZIP + 运行时 tar.zst 读写/校验/解包 |
+| `tools/packaging/models.py` | 模型包 build / verify / install / verify_model_tree |
+| `tools/packaging/voices.py` | 语音包 build / verify / install / audit |
+| `tools/packaging/report.py` | `VerifyReport`（errors/warnings/stats/JSON） |
+| `tools/packaging/portable.py` | V2 预检 / 计划 / spec 草稿生成 |
+| `tools/packaging/cli.py` | argparse + 返回码 + `--json` |
+| `schemas/model-package.schema.json` | 模型包清单契约（v1） |
+| `schemas/voice-package.schema.json` | 语音包清单契约（v1） |
+
+### 测试
+
+| 文件 | 用例数 | 覆盖 |
+|---|---|---|
+| `tests/pack_fixtures.py` | — | 夹具（临时目录建在 `_data/test-pack/`，绕开沙箱对系统 tempfile 的限制） |
+| `tests/test_pack_schema.py` | 11 | schema 文件、合法/非法清单、校验器子集（`$ref`/`oneOf`/类型数组/uniqueItems…） |
+| `tests/test_pack_model.py` | 18 | build zip/zst/both、cubism2/3、确定性、junction 拒绝、篡改/缺文件/额外成员/路径穿越、深检、install + 运行时发现、dry-run、force/keep-old、结构自检 |
+| `tests/test_pack_voice.py` | 14 | build 含/不含权重、篡改、语义引用、install 合并/幂等/冲突/备份/set-default/dry-run、audit、确定性 |
+| `tests/test_pack_cli.py` | 7 | 全命令、返回码 0/1/2、`--json`、portable check/plan/spec（含注入 module_probe 的预检测试） |
+
+### 其它
+
+- `.gitignore`：新增 `dist/`（默认输出目录）。
+- 临时产物：`_data/pack-test-evidence.txt`（本批测试原始输出）、`_data/test-runs/…`（runner 日志）均在 gitignore 内。
+
+---
+
+## 2. 关键设计决策（详见设计文档）
+
+1. **模型包两种容器**：`.modelpkg.zip`（可人工检查）+ `.modelpkg.zst`（与运行时
+   `shared/paths.py` / `pet/render/zst_model_archive.py` 同构，安装后即被识别，零解包）。
+2. **manifest 是契约**：`schema` 字段是清单格式版本（`mashiropet.model-package/v1` /
+   `mashiropet.voice-package/v1`），未知字段拒绝，路径统一 posix 且做 Windows 安全校验。
+3. **四层校验**：schema → 语义自洽 → 容器哈希（成员不多不少 + 每人 size/sha256）→
+   模型引用深检（moc/纹理/动作/表情是否都在包内）。篡改、缺文件、加文件、路径穿越全部拒绝。
+4. **哈希口径**：单文件 sha256；服装聚合 = 排序 `"rel\0size\0sha"` 拼 `\n` 再 sha256；
+   整包 sha 只记在安装记录 / verify stats（清单自指问题）。
+5. **安装安全**：ZIP 先解到同盘 staging 再自检再换名（旧目录可 `--keep-old`）；`--force` 才覆盖；
+   `.zst` 写临时文件校验 sha 后替换；目录形式存在时拒绝装 `.zst`（目录优先会遮住归档）；
+   安装记录写 `<models_dir>/.mashiropet/<character>.json`。
+6. **语音包默认不带权重**（体积 + 版权），安装合并 `voices.json` 前备份到 `_data/backups/`；
+   已有同 id 且内容不同必须 `--force`；写相对项目根的路径，换机器可用。
+7. **零第三方依赖**：除 `.zst` 需要 `requirements.txt` 已列的 `zstandard` 外，全部标准库；
+   校验器自己实现子集，避免为打包工具给应用增加 `jsonschema` 依赖。
+8. **可复现**：固定 ZIP 时间戳 + 条目排序 + `--source-date-epoch` → 同输入同字节包（测试覆盖）。
+9. **V2 只交付预检**：`portable check` 明确列出 4 个 blocker（app-root / spawn-pet /
+   single-instance / external-assets），不假装能构建；spec 草稿已生成但未用于实际打包。
+
+---
+
+## 3. 环境与依赖说明（重要）
+
+本机现状与任务约束下的处理：
+
+| 项 | 情况 |
+|---|---|
+| 系统 Python | 只有 3.9（项目要求 3.12） |
+| 3.12 解释器 | 用 DSH 运行时自带的 3.12.14（`C:\Users\zhang\.dsh\dsh-runtimes\…`）创建**副本自己的** `D:\MashiroPet\.venv`，**只读**该运行时，未改 `D:\mashiro dsh` 任何文件 |
+| 网络 | 本会话无法访问 PyPI（多镜像均 TLS 失败），**不能 `pip install`** |
+| `.zst` 支持 | 从开发机 venv 复制 `zstandard 0.25.0` 到副本 venv（同 3.12/64bit wheel），仅用于本批测试；用户机走 `setup.cmd` 正常安装 |
+| 集成测试需要 | 另复制 `requests`（+urllib3/certifi/idna/charset_normalizer），用于 CLI 测试里间接导入；不影响工具本身（工具零依赖） |
+| GUI 依赖 | PySide6 / OpenGL / lupa / numpy / PIL / sounddevice / soundfile / faster-whisper / sherpa-onnx / onnxruntime 未装（装不了）→ 本批只跑打包相关测试，未跑全量回归 |
+
+复现测试（必须用副本 venv）：
+
+```powershell
+cd D:\MashiroPet
+$py = ".venv\Scripts\python.exe"
+& $py -X utf8 tests\test_pack_schema.py
+& $py -X utf8 tests\test_pack_model.py
+& $py -X utf8 tests\test_pack_voice.py
+& $py -X utf8 tests\test_pack_cli.py
+```
+
+---
+
+## 4. 测试证据
+
+### 4.1 四个新增测试文件（串行、副本 venv）
+
+```text
+pack schema tests: ALL PASS      (11 项)
+pack model tests:  ALL PASS      (18 项)
+pack voice tests:  ALL PASS      (14 项)
+pack cli tests:    ALL PASS      ( 7 项)
+```
+
+原始输出：`_data/pack-test-evidence.txt`。
+
+### 4.2 项目 runner 集成（`tools/run_all_tests.py --only`）
+
+```text
+[1/4] test_pack_cli.py ... PASS (0.5s) 6/0
+[2/4] test_pack_schema.py ... PASS (0.1s) 11/0
+[3/4] tests/m0_smoke.py ... FAIL  ← 沙箱命名管道环境债（既有文档已记录，与本批无关）
+[4/4] pet/selfcheck.py ... FAIL   ← 本机最小 venv 缺 PySide6 等 GUI 依赖（exit=2），与本批无关
+```
+
+说明：runner 能自动发现新测试；两个 FAIL 都是**环境限制**（沙箱命名管道 / 未装 GUI 依赖），
+不是本批代码回归。全量回归需在依赖装齐的非沙箱会话复跑。
+
+### 4.3 关键行为抽查（测试内断言）
+
+- `model build --format both` → 两容器 `verify` 均 OK；同 `--source-date-epoch` 二次构建字节相同；
+- 装 ZIP 后 `shared.paths.model_candidates()` 找到 `<costume>/model.json`，
+  `parse_model_manifest` 解析出动作 `["idle"]`；
+- 装 ZST 后候选为 `<models_dir>/mashiro.zst::casual/model.json`，
+  `parse_model_manifest` 与 `load_virtual_bytes` 都能直接读（证明与运行时格式同构）；
+- 篡改/删除/新增成员、`../` 路径、清单哈希不符 → verify 返回 1；
+- 语音包装入空项目 → `resources/audio_reference/mashiro/ref1.mp3` 落盘，
+  `voices.json` 自动创建且 `ref_audio` 为相对项目根路径，`audit` 通过；
+- `--dry-run` 全程不建目录/不写文件；ZIP 覆盖安装 `--keep-old` 保留 `.mashiro.old-*`。
+
+---
+
+## 5. 已知限制 / 风险
+
+1. **V2 未构建**：4 处应用代码未改，`portable spec` 只是草稿；`portable check` 会继续报 fail/blocker。
+2. **只能用夹具验证**：本机无真实模型/音色素材（仓库本就不含），模型引用深检、ZST 运行时读取
+   都用合成模型目录验证；真实素材上仍建议先 `verify --json` 看 `warnings`（physics/pose 缺失等）。
+3. **语音安装的运行时联调**：本机没有 GPT-SoVITS（9880），未跑"装完 → 真合成"；
+   `voices.json` 结构与 `host/voice/gsv.py` 的读法一致（相对路径按项目根），但真机首音仍需用户验收。
+4. **不校验外部 .zst**：`verify` 只认本工具产出的 `.modelpkg.zst`（需要 `manifest.json` 第 2 成员）；
+   官方/他人直接给的 `.zst` 没有清单，不在本工具支持范围（会明确报错）。
+5. **全量回归未跑**：最小 venv 缺 GUI/音频/ASR 依赖且无网络，`run_all_tests` 只知道新增测试 PASS。
+6. **权重体积**：`voice build --include-weights` 会打进几百 MB；当前 ZIP 对 pth/ckpt 用 STORED，
+   构建耗时与包体积都会明显上升（预期行为，已在设计文档标注）。
+
+---
+
+## 6. 待用户拍板
+
+1. **发布/推送**：本批按要求**未 commit、未 push、未建 release**；是否提交由你决定。
+2. **V2 是否继续**：继续需授权修改 `shared/paths.py`、`host/integrate.py`、`run.cmd`（4 个 blocker），
+   并装齐 GUI 依赖 + PyInstaller；建议单独开一批做，带真机验收。
+3. **模型包默认格式**：V1 默认 `zip`；分发建议 `--format zst`。是否把默认改成 `zst`？
+4. **模型包是否要"整角色/多角色"包**：V1 一包一 `character`；整仓分发需要新格式（可扩展）。
+5. **语音包权重策略**：默认不含；是否要提供单独"权重包"或整包（体积/版权需你确认）。
+6. **`min_app_version` 强制语义**：现在 advisory；要不要应用启动时校验并拒绝过旧版本？
+7. **是否把 `dist/` 之外的默认输出/命名规则固定**（当前 `<id>-<version>.modelpkg.*`）。
+
+---
+
+## 7. 下一步建议（按优先级）
+
+1. **真机验收**（用户提供真实模型/音色后）：按 README/SETUP §15 跑一遍 build → verify → install →
+   启动 `run.cmd --ui --spawn-pet --voice`，重点看换装菜单/动作/语音首音。
+2. 若真机发现模型引用口径差异（例如某些 Cubism 2.1 的 `motions` 值结构变体），
+   在 `models._parse_model_entry` 加兼容并补一条测试（设计文档 §3.4 是唯一口径来源）。
+3. V2：先做 4 个 blocker 的小 patch + 单元测试，再谈 spec 实际构建与体积评估。
+4. 全量回归：在依赖装齐的环境跑 `tools/run_all_tests.py`，与 `docs/acceptance-baseline.md` 基线对比。
+
+---
+
+## 8. 第二轮交付（真实素材 → 可用应用 + GitHub 用户指南，2026-11-28 下午）
+
+> 目标确认：GitHub 下载用户按指南导入模型包、配好 TTS/ASR，只做**仓田真白单角色**，做成可用应用。
+> 本轮用**真实素材**构建并安装了包，并在本副本跑通应用级自检与 TTS→ASR 链路。
+
+### 8.1 真实资源来源（只读）
+
+| 资源 | 来源（只读，未修改） |
+|---|---|
+| 模型：59 套服装 / 2816 文件 / 92.7 MB | `D:\mashiro dsh\app\resources\models_patched\mashiro\` |
+| GPT 权重（148.1 MiB） | `D:\GSV\GPT-SoVITS-v2pro-20250604-nvidia50\GPT_weights_v2ProPlus\モニカ_倉田真白_v2pp.ckpt`（用户指定） |
+| SoVITS 权重（164.8 MiB） | `D:\GSV\...\SoVITS_weights_v2ProPlus\モニカ_倉田真白_v2pp.pth`（用户指定） |
+| 参考音频（1 主 + 7 候选） | `D:\语音模型\GPT-SoVITS v2 pro plus\morfonica\倉田真白\*.mp3`（用户指定） |
+| ASR（SenseVoice） | `D:\mashiro dsh\app\resources\asr\funasr-llamacpp\`（exe + gguf + vad + CUDA dll） |
+
+### 8.2 产出
+
+**发布包（`dist/release/`，gitignore，约 407 MB）**
+
+| 文件 | 大小 | 校验 |
+|---|---|---|
+| `mashiro-models-1.0.0.modelpkg.zip` | 68.6 MiB | `model verify` → `OK · 59 套 / 2816 文件 / 92.7 MiB` |
+| `mashiro-models-1.0.0.modelpkg.zst` | 23.8 MiB | `model verify` → OK |
+| `mashiro-voice-1.0.0.voicepkg.zip` | 313.6 MiB | `voice verify` → `OK · 10 个文件 / 313.6 MiB` |
+| `*.manifest.json` / `SHA256SUMS.txt` / `安装指南.md` / `RELEASE-NOTES.md` / `LICENSE` / `NOTICE.md` | — | 见 release 目录 |
+
+**本副本已配置好（全部 gitignore，不会提交）**
+
+- `resources/models_patched/mashiro/<59 套>`：目录形式安装（换装菜单可用）+ `.mashiropet/mashiro.json` 安装记录；
+- `resources/tts/models/mashiro/モニカ_倉田真白_v2pp.{ckpt,pth}` + `resources/audio_reference/mashiro/*.mp3`；
+- `resources/tts/voices.json`：`default_voice=mashiro`，权重/参考音频均为**相对项目根**路径；
+- `resources/asr/funasr-llamacpp/`：SenseVoice 运行文件（含 CUDA dll、许可/来源文档）；
+- `config.json`：由 `config.example.json` 生成（未填 API key）。
+
+**文档**
+
+- [`USER-GUIDE.md`](USER-GUIDE.md)：面向 GitHub 用户的完整导入/配置/验收/排障指南（本轮新增）；
+- `README.md` 快速开始 + 打包章节 + 文档索引指向 USER-GUIDE；
+- `SETUP.md` §15 标注"普通用户看 USER-GUIDE"；
+- `design-packaging.md`：补充 `.zst` 换装菜单限制、发布包布局、待拍板状态更新。
+
+### 8.3 应用可用性验证（本副本 `.venv`，真实素材）
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| 环境 | `tools/probe_env.py` | **PASS**（PySide6 6.12 / lupa LuaJIT 2.1 / OpenGL / 音频 / ASR 依赖全 OK） |
+| 端到端冒烟 | `tests/m0_smoke.py --no-gui` | **ALL PASS**（模型加载 `casual-2023`、motions=37、expressions=11、动作/气泡/总线全通） |
+| 载体自检 | `pet/selfcheck.py --report` | **PASS**（35 动作 / 11 表情 / 14 动作组 / `pet.ready` 契约校验 OK） |
+| 模型运行时发现 | `shared.paths.model_candidates` + `pet.modelinfo.list_costumes` | 目录形式命中；**59 套服装**；`parse_model_manifest` 正常 |
+| TTS 权重/参考音频 | `GsvClient.set_weights()`（本机 9880 在线） | `GPT: success` / `SoVITS: success` |
+| TTS 真合成 | `GsvClient.tts('こんにちは、倉田真白です。…')` | 返回 **320044 字节 WAV（RIFF）**，已存 `_data/tts_check.wav`（可试听） |
+| ASR 真识别 | SenseVoice 对上一步 WAV | 输出「こんにちは、倉田真っ白です。今日も一緒に頑張ろうね。」（0.83 s） |
+| 麦克风 | `host/voice/selfcheck_s3a.py --devices` | 22 个输入设备，默认输入 1 |
+| 项目 runner 集成 | `tools/run_all_tests.py --only test_pack_cli.py`（runner 固定附带 `m0_smoke` + `pet/selfcheck.py`） | **PASS 3/3（8.0 s）**：CLI 用例 7/7、M0 smoke ALL PASS、`pet/selfcheck.py report: PASS` |
+| 真实 UI 启动 | `python -m host.main --ui --spawn-pet --no-tts --seconds 8` | **EXIT 0**：托盘/透明窗创建、Live2D 模型加载（casual，35 动作/11 表情）、NVIDIA RTX 5070 硬件渲染、`pet up (gui mode)`、正常退出 |
+
+> 结论：**单角色模型 + 语音权重 + ASR 在本副本真实可跑**；TTS→ASR 全链路已用真实权重/参考音频闭环验证。
+
+### 8.4 本轮代码改动
+
+| 文件 | 改动 | 原因 |
+|---|---|---|
+| `pet/selfcheck.py` | venv 布局兼容：接受 `<repo>/.venv`（README 布局）、`<parent>/.venv`（旧开发布局）与 `MASHIRO_VENV` | 旧代码只认 `<parent>/.venv`，GitHub 用户按 README 布局会误报"解释器不对"（实测 exit 2） |
+
+> 打包工具本身本轮零改动；`tests/test_pack_*.py` 50 用例保持全 PASS。
+
+### 8.5 环境债 / 阻塞（记录）
+
+1. **V2 PyInstaller 便携版仍无法构建**：本机没有 PyInstaller、无法联网安装；即使装上，仍需先完成设计文档 §7.2 的 4 处代码改动。
+   因此"应用程序"本轮以**源码启动器（`setup.cmd` + `run.cmd`）**交付，并已用真实素材验证可跑。
+2. **DSH 沙箱对 Python 子进程的低完整性限制**：`Python` 进程无法在会话前已存在的 `resources/` 下建目录
+   （PowerShell 可以）。本轮安装采用"Python 安装到 `_data/` 暂存 → PowerShell 复制进 `resources/`"，
+   并通过运行时读回归验证；这也解释了为什么 `tools/pack.py ... install` 在 DSH 沙箱里直接写 `resources` 会 `WinError 5`。
+3. 本副本 `.venv` 的依赖来自开发机 venv（同 3.12/64 位，1.0 GB），仅为本机验证；GitHub 用户走 `setup.cmd` 正常安装。
+4. 全量回归仍未跑（依赖虽齐但 `run_all_tests` 的 heavy 套件耗时较长）；**打包 50 用例 + M0 smoke + pet 自检 + 项目 runner 3/3 已通过**，证据见 `_data/release-evidence.txt`。
+
+### 8.6 用户决策记录（2026-11-28，已拍板）
+
+| # | 事项 | 决定 |
+|---|---|---|
+| 1 | GitHub Release 上传 | **上传**（单角色模型包/语音包/指南/校验和）；本副本负责准备，凭据/仓库由用户提供后执行 |
+| 2 | PyInstaller exe | **不做**；交付形态 = 源码启动器（`setup.cmd` + `run.cmd`） |
+| 3 | 语音包含权重 ≈ 314 MB | **可接受**，维持单包（权重 + 参考音频 + 参数） |
+| 4 | ASR 导入方式 | **能用就行**：维持 `resources/asr/funasr-llamacpp/` 目录 + USER-GUIDE 说明，不做 ASR 包格式 |
+

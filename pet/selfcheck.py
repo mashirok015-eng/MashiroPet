@@ -2,11 +2,10 @@
 
 用法::
 
-    cd app
-    ..\\.venv\\Scripts\\python.exe pet/selfcheck.py --report
-    ..\\.venv\\Scripts\\python.exe pet/selfcheck.py --report --character mana --costume casual_spring_01
-    ..\\.venv\\Scripts\\python.exe pet/selfcheck.py --profile      # 需要 PySide6，当前未接
-    ..\\.venv\\Scripts\\python.exe pet/selfcheck.py --soak 30min   # 需要 PySide6，当前未接
+    .venv\\Scripts\\python.exe pet/selfcheck.py --report
+    .venv\\Scripts\\python.exe pet/selfcheck.py --report --character mana --costume casual_spring_01
+    .venv\\Scripts\\python.exe pet/selfcheck.py --profile      # 需要 PySide6，当前未接
+    .venv\\Scripts\\python.exe pet/selfcheck.py --soak 30min   # 需要 PySide6，当前未接
 
 设计原则
 --------
@@ -23,12 +22,21 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = APP_ROOT.parent
-EXPECTED_VENV = PROJECT_ROOT / ".venv"
+#: 兼容两种仓库布局：
+#: * GitHub/README 布局 —— ``<repo>/.venv``（``setup.cmd`` 创建，本仓库默认）；
+#: * 旧开发布局 —— ``<parent>/.venv`` + ``<parent>/app``（S2 时期）；
+#: * 显式 ``MASHIRO_VENV`` 环境变量优先。
+_VENV_CANDIDATES: list[Path] = []
+_env_venv = os.environ.get("MASHIRO_VENV")
+if _env_venv:
+    _VENV_CANDIDATES.append(Path(_env_venv))
+_VENV_CANDIDATES.extend([APP_ROOT / ".venv", PROJECT_ROOT / ".venv"])
 
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
@@ -54,17 +62,26 @@ def _force_utf8_stdio() -> None:
 
 def _assert_venv() -> None:
     exe = Path(sys.executable).resolve()
-    venv = EXPECTED_VENV.resolve()
-    try:
-        exe.relative_to(venv)
-    except ValueError:
-        sys.stderr.write(
-            "[selfcheck] 解释器不对：\n"
-            f"  当前   : {exe}\n"
-            f"  必须是 : {venv}\\Scripts\\python.exe\n"
-            "  重跑   : cd app && ..\\.venv\\Scripts\\python.exe pet/selfcheck.py --report\n"
-        )
-        raise SystemExit(2) from None
+    tried: list[Path] = []
+    for candidate in _VENV_CANDIDATES:
+        try:
+            venv = candidate.resolve()
+        except OSError:                                  # pragma: no cover - 坏链接
+            continue
+        tried.append(venv)
+        try:
+            exe.relative_to(venv)
+        except ValueError:
+            continue
+        return
+    listing = " / ".join(f"{path}\\Scripts\\python.exe" for path in tried) or "(无候选)"
+    sys.stderr.write(
+        "[selfcheck] 解释器不对：\n"
+        f"  当前   : {exe}\n"
+        f"  必须是 : {listing}\n"
+        "  重跑   : .venv\\Scripts\\python.exe pet/selfcheck.py --report\n"
+    )
+    raise SystemExit(2) from None
 
 
 _force_utf8_stdio()
