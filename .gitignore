@@ -1,0 +1,34 @@
+# ---- runtime / logs / temp ----
+logs/
+_data/
+data/
+*.log
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# ---- local config (API key / machine paths) ----
+# ship config.example.json instead
+config.json
+config.json.lock
+resources/proactive/rules.test.json
+
+# ---- model / voice / large assets (NOT distributed, bring your own) ----
+resources/models/
+resources/models_patched/
+resources/asr/
+resources/tts/models/
+resources/audio_reference/
+resources/tts/voices.json
+
+# ---- temp probes / render outputs ----
+*.png
+render_probe.png
+.s2-tmp/
+_s*-tmp/
+pyprobe2-*/
+s6-ui-test-*/
+
+# ---- docs snapshots ----
+docs/.watch-last.md

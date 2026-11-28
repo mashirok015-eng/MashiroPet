@@ -1,0 +1,100 @@
+[
+  {
+    "id": "morning",
+    "kind": "morning",
+    "when": {
+      "time": ["08:00", "10:00"],
+      "days": ["mon", "tue", "wed", "thu", "fri"]
+    },
+    "active_window": null,
+    "interval_min": 1440,
+    "daily": 1,
+    "cooldown_min": 720,
+    "tone": "轻轻确认今天要做什么，语气是早安式的自然问候，不说教",
+    "urgency": "low"
+  },
+  {
+    "id": "water",
+    "kind": "water",
+    "when": {
+      "states": ["coding", "work", "gaming"],
+      "min_duration_min": 45
+    },
+    "active_window": ["09:00", "22:00"],
+    "interval_min": 90,
+    "daily": 3,
+    "cooldown_min": 90,
+    "tone": "轻声提醒喝水，一句话就好，不说教也不命令",
+    "urgency": "normal"
+  },
+  {
+    "id": "sedentary",
+    "kind": "sedentary",
+    "when": {
+      "states": ["coding", "work"],
+      "min_duration_min": 90
+    },
+    "active_window": ["09:00", "22:00"],
+    "interval_min": 60,
+    "daily": 2,
+    "cooldown_min": 60,
+    "tone": "温柔提醒起来动动、护一下肩颈和眼睛，不要像健康播报",
+    "urgency": "normal"
+  },
+  {
+    "id": "late_night",
+    "kind": "late_night",
+    "when": {
+      "states": ["gaming", "media", "coding"],
+      "time": ["23:00", "06:00"],
+      "min_duration_min": 30
+    },
+    "active_window": null,
+    "interval_min": 30,
+    "daily": 2,
+    "cooldown_min": 30,
+    "tone": "关心但不指责，明确劝睡；不说『你怎么又熬夜』这种话",
+    "urgency": "high",
+    "late_night_exempt": true
+  },
+  {
+    "id": "bedtime",
+    "kind": "bedtime",
+    "when": {
+      "time": ["00:00", "01:30"],
+      "states": ["gaming", "media"]
+    },
+    "active_window": null,
+    "interval_min": 1440,
+    "daily": 1,
+    "cooldown_min": 720,
+    "tone": "催促睡觉但不命令，可以带一点困倦的撒娇感",
+    "urgency": "high"
+  },
+  {
+    "id": "startup",
+    "kind": "startup",
+    "when": {
+      "greeting": "startup"
+    },
+    "active_window": null,
+    "interval_min": 1440,
+    "daily": 1,
+    "cooldown_min": 720,
+    "tone": "轻轻打个招呼就好，自然、不要求回应，也不要提问",
+    "urgency": "low"
+  },
+  {
+    "id": "return",
+    "kind": "return",
+    "when": {
+      "greeting": "return"
+    },
+    "active_window": null,
+    "interval_min": 60,
+    "daily": 3,
+    "cooldown_min": 60,
+    "tone": "欢迎回来式的轻问候，自然、不追问你去做什么、不要求回应",
+    "urgency": "low"
+  }
+]

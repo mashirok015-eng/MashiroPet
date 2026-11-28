@@ -1,0 +1,275 @@
+"""输出后处理 + 输出侧护栏。
+
+**不做 80 字硬截断**（S4 硬红线）。篇幅由人设的软上限与 ``max_tokens`` 管；
+这里只负责把「不该出现的写法」清干净，让台词能直接上气泡、直接喂 TTS。
+
+清什么（照参照 bot 的 ``_BRACKET_RE`` / ``_MARKUP_RE`` 扩一点）
+--------------------------------------------------------------
+* ``（动作）`` ``(动作)`` ``*动作*`` ``【旁白】``  —— 人设明令禁止的括号描写；
+* markdown：``**粗体**``、```代码```、``# 标题``、行首列表、``[文字](链接)``；
+* 句首前缀：``真白：`` / ``仓田真白:``（模型爱替自己报幕）；
+* emoji 与装饰符号（TTS 念不出来，气泡里也显得乱）。
+
+不清什么
+--------
+* 省略号 ``……`` —— 那是人设的辨识度（§10.6 双轨策略）。
+  只把 **超长连缀** ``…………``/``………`` 收敛成 ``……``，不删省略号本身。
+* 语气词（"呜""唔""诶""呐"）—— 保留。
+
+**会收敛的（2026-11-17 用户实机反馈"结巴和口癖很严重"后加的）**
+---------------------------------------------------------------
+* 「开头音节重复」的结巴写法：``那、那个`` → ``那个``；``我、我`` → ``我``；
+  ``嗯、嗯……`` → ``嗯……``；``呜呜、呜呜`` → ``呜呜``。
+  人设里"紧张时偶发一次"是**内容层**的许可，而"每句都 X、X"是**形式层**的失控；
+  这一层只收敛形式，不动人设、不动语气。
+  为什么必须在输出层做：只改人设提示词不可靠（模型会照着人设表逐条模仿），
+  而重复音节是**确定性可判**的，用正则收敛零误伤。
+* 标点后的孤立填充句 —— ``。那个……`` / ``，那个…`` 连填充词带省略号整段去掉
+  （2026-11-17 真机残留：分句后多出一个 2 字的「那个……」独立句 → 语音里一次卡顿）。
+* 动作标签 —— 它们在此之前已被 :mod:`host.brain.actions` 抽走存进 ``actions``，
+  这里再 strip 一次只是兜底（保证标签不会混进台词）。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Iterable, List, Optional
+
+from .actions import ACTION_PATTERN, strip_action_tags
+
+#: 括号/星号/方括号里的「描写」；限制长度，避免把正常的一整句括号里的话吃掉
+BRACKET_RE = re.compile(
+    r"[（(][^（）()]{0,60}[）)]"
+    r"|\*[^*\n]{0,40}\*"
+    r"|【[^【】]{1,20}】"
+)
+
+_MARKUP_RES = (
+    re.compile(r"```[a-zA-Z0-9_+.\-]*\s*\n?(.*?)```", re.DOTALL),   # 代码块 → 只留内容
+    re.compile(r"`([^`\n]*)`"),                                    # 行内代码 → 只留内容
+    re.compile(r"!\[[^\]]*\]\([^)]*\)"),                           # 图片
+    re.compile(r"\[([^\]\n]+)\]\([^)]*\)"),                        # 链接 → 只留文字
+    re.compile(r"\*\*([^*\n]+)\*\*"),
+    re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)"),
+    re.compile(r"__([^_\n]+)__"),
+    re.compile(r"^[ \t]{0,3}#{1,6}[ \t]*", re.MULTILINE),          # 标题
+    re.compile(r"^[ \t]{0,3}[>＞][ \t]*", re.MULTILINE),           # 引用
+    re.compile(r"^[ \t]{0,3}(?:[-*•·]|\d+[.)])[ \t]+", re.MULTILINE),   # 列表
+)
+
+#: 残留的方括号（模型给了中文标签 ``[微笑]`` 或编造标签时的样子）
+SQUARE_RE = re.compile(r"\[[^\[\]\n]{1,24}\]")
+_INVALID_TAG_TOKEN_RE = re.compile(r"^[^\s]{1,24}$")
+
+
+def find_invalid_brackets(text: str) -> List[str]:
+    """找出「模型想当动作标签、但不是合法标签」的方括号内容（用于降级兜底）。
+
+    合法标签（纯 ASCII + ``_.-``）已经被 :mod:`host.brain.actions` 抽走，
+    所以这里剩下的都是中文标签或编造标签 —— 它们必须在台词里清掉。
+    """
+    out: List[str] = []
+    for token in SQUARE_RE.findall(str(text or "")):
+        inner = token[1:-1].strip()
+        if not inner or not _INVALID_TAG_TOKEN_RE.match(inner):
+            continue
+        from .actions import _TOKEN_PATTERN  # 纯 ASCII 的是合法标签，归 actions 管
+        if _TOKEN_PATTERN.match(inner):
+            continue
+        if inner not in out:
+            out.append(inner)
+    return out
+
+
+#: 提示词泄漏（模型把幕后机制说出来 = 破戏）
+LEAK_RE = re.compile(
+    r"(输出铁律|系统提示|系统指令|提示词|设定文件|人设文件|prompt|system prompt|"
+    r"我是在扮演|作为一个?AI|语言模型|模型不知道)",
+    re.IGNORECASE,
+)
+
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F000-\U0001FAFF"      # 表情/手势/食物…
+    "\U00002600-\U000027BF"      # 杂项符号 + dingbats
+    "\U00002B00-\U00002BFF"      # 星星箭头
+    "\U0000FE00-\U0000FE0F"      # variation selector
+    "\U0000200D"                 # ZWJ
+    "\U00002028\U00002029\U0000203C\U00002049"  # 分行符/双叹号
+    "\U00003030\U0000303D\U000030FB\U00003297\U00003299"
+    "]+"
+)
+
+_WS_RE = re.compile(r"[ \t\u3000]+")
+_MULTI_NL_RE = re.compile(r"\n{3,}")
+_SPACE_BEFORE_PUNCT_RE = re.compile(r"[ \t]+([，。！？；：、…—）」』])")
+
+#: 结巴收敛（2026-11-17 用户实机反馈"结巴严重"）：
+#: ``那、那个`` -> ``那个``；``我、我`` -> ``我``；``呜呜、呜呜`` -> ``呜呜``。
+#: 只压「X、X」这种**紧邻重复**，不碰正常的顿号并列（``水、食物``）。
+_STUTTER_1_RE = re.compile(r"([\u4e00-\u9fff])、(?=\1)")
+_STUTTER_2_RE = re.compile(r"([\u4e00-\u9fff]{2,3})、(?=\1)")
+#: 超长省略号连缀收敛成两个（保留人设的"……"，只去刷屏）
+_ELLIPSIS_RUN_RE = re.compile(r"[…]{3,}")
+#: 省略号切分（用于总量限制）
+_ELLIPSIS_SPLIT_RE = re.compile(r"……|…")
+#: 句首纯填充词（"那个……""呃、"）直接去掉：
+#: 不只是文风问题——分句后"那个……"只有 2 字，会被 policy 当短句整句跳过，
+#: 听感上就是一次卡顿/结巴（2026-11-17 真模型实测确实这么开头）。
+#: 注意：**「诶」「欸」不算填充词**（它们是正常感叹），只收 那个/呃/唔/嘛/内个。
+_LEADING_FILLER_RE = re.compile(r"^(?:(?:那个|呃|唔|嘛|内个)[…、，,\s]*)+")
+#: 句中孤立填充（"，那个，" / "。呃，"）→ 去掉填充、保留前面的标点
+_INLINE_FILLER_RE = re.compile(r"(?<=[，,。；;])\s*(?:那个|呃|唔)\s*[，,、]")
+#: 填充词后跟**省略号/句末**（旧规则管不到的独立句，2026-11-17 真机残留）：
+#: 真机回复分句后出现 ``['浅仓同学，晚上好。', '那个……', '上课上到这么晚，一定很累吧？']``，
+#: ``_LEADING_FILLER_RE`` 只去**串首**、``_INLINE_FILLER_RE`` 只认「填充词+逗号」，
+#: 于是「。那个……」这种标点后独立句整句漏过去（2 字短句还会被语音 policy 跳过 → 一次卡顿）。
+#: 这里把**标点后的填充词连同它带的省略号/逗号/句末**整段删掉（保留前面的标点）：
+#: ``浅仓同学，晚上好。那个……`` → ``浅仓同学，晚上好。``。
+#: **「诶」「欸」不算填充词**（正常感叹），不在表里。
+_FILLER_ELLIPSIS_RE = re.compile(
+    r"(?<=[，,。；;！？!?])\s*(?:那个|内个|呃|唔)\s*(?:[…]{1,3}|[、，,]|$)"
+)
+
+
+def _collapse_stutter(text: str) -> str:
+    """把结巴式的「X、X…」重复压成一次。幂等。
+
+    注意：要**去掉前一个字 + 顿号、保留后面那个**（``那、那个`` → ``那个``），
+    所以替换成空串而不是 ``\\1``（写成 ``\\1`` 会得到 ``那那个``）。
+    """
+    out = text
+    for _ in range(3):
+        before = out
+        out = _STUTTER_2_RE.sub("", out)
+        out = _STUTTER_1_RE.sub("", out)
+        if out == before:
+            break
+    return out
+
+
+def _cap_ellipsis(text: str, limit: int = 1) -> str:
+    """省略号**总量限制**：全句最多留 ``limit`` 个「……」，其余删掉并修标点。
+
+    2026-11-17 用户："省略号尽量少用，能正常说话就好"。
+    人设里已经写了"克制"，但模型仍会一句一个「……」；这里是确定性的最后一道。
+    只在**超出**时才动手：``limit=1`` 时"嗯……我在。"原样保留。
+    """
+    if not text:
+        return text
+    parts = _ELLIPSIS_SPLIT_RE.split(text)
+    if len(parts) - 1 <= limit:
+        return text
+    out = text
+    seen = 0
+
+    def _repl(_m: "re.Match[str]") -> str:
+        nonlocal seen
+        seen += 1
+        return "" if seen > limit else "……"
+
+    out = _ELLIPSIS_SPLIT_RE.sub(_repl, out)
+    # 删掉省略号后可能留下「。，」「，。」这类叠标点
+    out = re.sub(r"[，,]\s*[，,]", "，", out)
+    out = re.sub(r"[。！？；]\s*[，,]", lambda m: m.group(0)[0], out)
+    out = re.sub(r"[，,]\s*[。！？；]", lambda m: m.group(0)[-1], out)
+    # 句首/句尾光秃秃的省略号去掉（"……我在。" → "我在。"）
+    out = re.sub(r"^[\s……]+", "", out)
+    return out
+
+
+
+def _strip_speaker_prefix(text: str, names: Iterable[str]) -> str:
+    """去掉句首「真白：」这类替自己报幕。只处理第一行，且只认配置/人设给的称呼。"""
+    lines = text.split("\n")
+    if not lines:
+        return text
+    head = lines[0].lstrip()
+    for name in names:
+        key = str(name or "").strip()
+        if not key:
+            continue
+        for sep in ("：", ":"):
+            prefix = key + sep
+            if head.startswith(prefix):
+                lines[0] = head[len(prefix):].lstrip()
+                return "\n".join(lines)
+    m = re.match(r"^[\u4e00-\u9fffA-Za-z]{2,6}[：:]", head)
+    if m:
+        lines[0] = head[m.end():].lstrip()
+    return "\n".join(lines)
+
+
+def clean_reply(text: str, *, names: Iterable[str] = ()) -> str:
+    """清理台词。幂等：对已经干净的文本再跑一次不改变结果。"""
+    out = str(text or "")
+    out = out.replace("[DONE]", "")
+    out = strip_action_tags(out)                 # 兜底：标签不该走到这里
+    out = SQUARE_RE.sub("", out)                 # 中文/编造标签：整块清掉（降级动作由 turn 负责）
+    out = BRACKET_RE.sub("", out)                # （动作）(动作) *动作* 【旁白】
+    for pattern in _MARKUP_RES:
+        out = pattern.sub(r"\1" if pattern.groups else "", out)
+    out = _EMOJI_RE.sub("", out)
+    out = _strip_speaker_prefix(out, names)
+    out = _collapse_stutter(out)                  # 「那、那个」→「那个」（结巴收敛）
+    out = _LEADING_FILLER_RE.sub("", out)         # 句首「那个……」→ 去掉（避免短句被跳过）
+    out = _INLINE_FILLER_RE.sub("", out)          # 句中「。那个，」→「。」（保留前标点）
+    out = _FILLER_ELLIPSIS_RE.sub("", out)        # 「。那个……」独立句整段去掉（真机残留）
+    out = _ELLIPSIS_RUN_RE.sub("……", out)         # 「…………」→「……」
+    out = _cap_ellipsis(out, 1)                    # 全句最多 1 个「……」（用户：尽量少用）
+    out = re.sub(r"^[…\s]+", "", out)             # 句首光秃秃的省略号一律去掉
+    out = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", out)
+    out = _WS_RE.sub(" ", out)
+    out = _MULTI_NL_RE.sub("\n\n", out)
+    return out.strip()
+
+
+def stream_safe_clean(text: str, *, names: Iterable[str] = ()) -> str:
+    """流式「可以安全发出去」的清理结果：**扣住没闭合的括号/星号尾巴**。
+
+    为什么需要：``clean_reply`` 会删掉 ``（小声）``，但如果流式时括号还没闭合，
+    这段文本就不该先发出去 —— 聊天窗是追加渲染的，发出去就再也删不掉了。
+    所以流式阶段规则是「已闭合的括号清掉，没闭合的先扣着」。
+    """
+    out = strip_action_tags(str(text or ""))
+    hold = len(out)
+    for open_ch, close_ch in (("（", "）"), ("(", ")"), ("【", "】"), ("*", "*"), ("[", "]")):
+        index = out.rfind(open_ch)
+        if index >= 0 and out.find(close_ch, index + 1) < 0:
+            hold = min(hold, index)
+    out = out[:hold]
+    return clean_reply(out, names=names)
+
+
+def clean_stream_text(text: str, *, names: Iterable[str] = ()) -> str:
+    """流式中间态清理（不删括号的保守版）。一般用 :func:`stream_safe_clean`。"""
+    out = strip_action_tags(str(text or ""))
+    out = _EMOJI_RE.sub("", out)
+    return out
+
+
+def validate_reply(text: str, *, max_chars: int = 0) -> Optional[str]:
+    """返回 None = 通过；否则返回原因（写进 turn_traces.error）。
+
+    ``too_long`` 只**报告**不截断：任务卡明令不许 80 字硬截断，
+    超长说明人设或 ``max_tokens`` 需要调，而不是把话剪成半句。
+    """
+    body = str(text or "").strip()
+    if not body:
+        return "empty"
+    if LEAK_RE.search(body):
+        return "prompt_leak"
+    if BRACKET_RE.search(body):
+        return "bracket_residue"
+    if max_chars and max_chars > 0 and len(body) > max_chars:
+        return "too_long"
+    return None
+
+
+def split_sentences(text: str) -> List[str]:
+    """**仅用于日志/自证**的粗分句；真正的分句归 S3b 的 ``voice/splitter.py``。"""
+    body = str(text or "").strip()
+    if not body:
+        return []
+    parts = re.split(r"(?<=[。！？!?；;…])", body)
+    return [p.strip() for p in parts if p.strip()]

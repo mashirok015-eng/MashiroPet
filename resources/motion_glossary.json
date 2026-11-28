@@ -1,0 +1,69 @@
+{
+  "_meta": {
+    "purpose": "动作标签的中文释义 + 情绪归类。S4 生成【角色动作表】时用：prompt.json 的 tags 只有组名没有释义，用本表补。",
+    "consumed_by": "host/brain/prompt.py（S4）",
+    "owner": "lead（T5 归位）",
+    "sources": [
+      "dig/app-source/PROMPT.md §动作标签速查表（原版手写，权威）",
+      "dig/app-320/emotion_behavior.py ACTION_EMOTION（tag -> 情绪，权威）",
+      "app/resources/prompt.json characters.<id>.action_rules（散落散文释义）"
+    ],
+    "confidence": {
+      "high": "PROMPT.md 原文有写",
+      "medium": "由 ACTION_EMOTION / action_rules 推导",
+      "inferred": "按日系 Live2D 动作名惯例推断，未在源文件找到原文，建议用户校准"
+    },
+    "gotcha": "prompt.json 的 tags 并集里混着表情名（形如 `<char>_xxx.exp`）。S4 必须先滤掉以 `.exp` 结尾的项，它们不是动作组；再与本表求交，剩下的组名用 group 名兜底。"
+  },
+  "tags": {
+    "angry":     {"meaning": "生气",              "emotion": "angry",      "source": "PROMPT.md", "confidence": "high"},
+    "cry":       {"meaning": "哭泣",              "emotion": "sad",        "source": "PROMPT.md", "confidence": "high"},
+    "bye":       {"meaning": "再见",              "emotion": "",           "source": "PROMPT.md", "confidence": "high"},
+    "kandou":    {"meaning": "感动",              "emotion": "soft",       "source": "PROMPT.md", "confidence": "high"},
+    "smile":     {"meaning": "微笑",              "emotion": "happy",      "source": "PROMPT.md", "confidence": "high"},
+    "sad":       {"meaning": "悲伤",              "emotion": "sad",        "source": "PROMPT.md", "confidence": "high"},
+    "surprised": {"meaning": "惊讶",              "emotion": "surprised",  "source": "PROMPT.md", "confidence": "high"},
+    "thinking":  {"meaning": "思考",              "emotion": "thoughtful", "source": "PROMPT.md", "confidence": "high"},
+    "shame":     {"meaning": "害羞",              "emotion": "shy",        "source": "PROMPT.md", "confidence": "high"},
+    "serious":   {"meaning": "严肃",              "emotion": "",           "source": "PROMPT.md", "confidence": "high"},
+    "wink":      {"meaning": "眨眼",              "emotion": "happy",      "source": "PROMPT.md", "confidence": "high"},
+    "kime":      {"meaning": "决胜姿势",          "emotion": "",           "source": "PROMPT.md", "confidence": "high"},
+    "nf":        {"meaning": "思考动作",          "emotion": "thoughtful", "source": "PROMPT.md", "confidence": "high"},
+    "nnf":       {"meaning": "思考动作（变体）",  "emotion": "thoughtful", "source": "PROMPT.md", "confidence": "high"},
+    "nf_left":     {"meaning": "思考动作（左）",  "emotion": "thoughtful", "source": "dig/notes/assets.md", "confidence": "medium"},
+    "nf_right":    {"meaning": "思考动作（右）",  "emotion": "thoughtful", "source": "dig/notes/assets.md", "confidence": "medium"},
+    "nnf_left":    {"meaning": "思考动作（左·变体）", "emotion": "thoughtful", "source": "dig/notes/assets.md", "confidence": "medium"},
+    "nnf_right":   {"meaning": "思考动作（右·变体）", "emotion": "thoughtful", "source": "dig/notes/assets.md", "confidence": "medium"},
+
+    "scared":    {"meaning": "害怕",              "emotion": "surprised",  "source": "PROMPT.md", "confidence": "high"},
+    "sleep":     {"meaning": "睡觉",              "emotion": "tired",      "source": "PROMPT.md", "confidence": "high"},
+    "sneeze":    {"meaning": "打喷嚏",            "emotion": "",           "source": "PROMPT.md", "confidence": "high"},
+    "sing":      {"meaning": "唱歌（灯：鼓起勇气表达）", "emotion": "",     "source": "PROMPT.md", "confidence": "high"},
+    "odoodo":    {"meaning": "不知所措",          "emotion": "thoughtful", "source": "PROMPT.md", "confidence": "high"},
+    "f":         {"meaning": "带微笑的表情",      "emotion": "happy",      "source": "PROMPT.md", "confidence": "high"},
+    "eeto":      {"meaning": "思考动作（支吾）",  "emotion": "thoughtful", "source": "PROMPT.md", "confidence": "high"},
+    "gattsu":    {"meaning": "开心（握拳加油）",  "emotion": "excited",    "source": "PROMPT.md", "confidence": "high"},
+    "jaan":      {"meaning": "开心展开双臂",      "emotion": "excited",    "source": "PROMPT.md", "confidence": "high"},
+    "nekodere":  {"meaning": "学猫（猫系撒娇）",  "emotion": "",           "source": "PROMPT.md", "confidence": "high"},
+    "pui":       {"meaning": "鼓脸（专属生气）",   "emotion": "angry",      "source": "PROMPT.md", "confidence": "high"},
+    "sigh":      {"meaning": "叹气／无奈",        "emotion": "annoyed",    "source": "PROMPT.md", "confidence": "high"},
+    "niya":      {"meaning": "感兴趣（乐奈）",    "emotion": "",           "source": "PROMPT.md", "confidence": "high"},
+    "ando":      {"meaning": "松口气／安心／如释重负", "emotion": "soft",   "source": "PROMPT.md", "confidence": "high"},
+    "mitore":    {"meaning": "认真（看入迷）",    "emotion": "thoughtful", "source": "PROMPT.md", "confidence": "high"},
+    "nod":       {"meaning": "点头（开心思考）",  "emotion": "",           "source": "PROMPT.md", "confidence": "high"},
+    "uziuzi":    {"meaning": "犹豫不决／畏缩（真白专属）", "emotion": "",  "source": "prompt.json action_rules", "confidence": "high"},
+
+    "awate":     {"meaning": "慌张",              "emotion": "surprised",  "source": "emotion_behavior.py", "confidence": "medium"},
+    "oowarai":   {"meaning": "大笑",              "emotion": "excited",    "source": "emotion_behavior.py", "confidence": "medium"},
+    "kuyasii":   {"meaning": "不甘心／委屈",      "emotion": "annoyed",    "source": "emotion_behavior.py", "confidence": "medium"},
+    "happy":     {"meaning": "开心",              "emotion": "happy",      "source": "emotion_behavior.py", "confidence": "medium"},
+    "worry":     {"meaning": "担心",              "emotion": "concerned",  "source": "推断", "confidence": "inferred"},
+    "fight":     {"meaning": "加油／打气",        "emotion": "excited",    "source": "推断", "confidence": "inferred"},
+    "niyaniya":  {"meaning": "坏笑／得意",        "emotion": "",           "source": "推断", "confidence": "inferred"},
+    "sayomane":  {"meaning": "模仿（他人动作）",  "emotion": "",           "source": "推断", "confidence": "inferred"},
+    "chuni":     {"meaning": "中二（摆架势）",    "emotion": "",           "source": "推断", "confidence": "inferred"},
+    "bushido":   {"meaning": "武士道（凛然）",    "emotion": "",           "source": "推断", "confidence": "inferred"},
+    "akirame":   {"meaning": "认命／死心",        "emotion": "sad",        "source": "推断", "confidence": "inferred"},
+    "awkward":   {"meaning": "尴尬",              "emotion": "",           "source": "推断", "confidence": "inferred"}
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "_说明": "TTS 音色注册表（项目内唯一来源）。从 docs/inputs/ 里那份 QQ bot 的 gsv-provider.json 归一而来：字段名去掉 gsv_ 前缀就是 GPT-SoVITS /tts 的请求字段。",
+  "_来源": "dig/packs/persona-tts/…/tts/config/gsv-provider.json（AstrBot provider id=gsv_tts）",
+  "_用法": "复制本文件为 voices.json 后修改：gpt_weights / sovits_weights 填你自己的 GPT-SoVITS 权重路径，ref_audio / ref_audio_candidates 填你自己的参考音频（版权素材不随仓库分发）。voices.json 已加入 .gitignore。",
+  "default_voice": "mashiro",
+  "voices": {
+    "mashiro": {
+      "label": "仓田真白（モニカ_倉田真白）",
+      "character": "mashiro",
+      "api_base": "http://127.0.0.1:9880",
+      "timeout_s": 120,
+      "gpt_weights": "D:\\GPT-SoVITS\\weights\\<角色>.ckpt",
+      "sovits_weights": "D:\\GPT-SoVITS\\weights\\<角色>.pth",
+      "ref_audio": "resources/audio_reference/<你的参考音频>.mp3",
+      "prompt_text": "なんだか、のど自慢大会のステージは、普段のライブで歌う時と会場の雰囲気が全然違ったっていうか……",
+      "prompt_lang": "ja",
+      "text_lang": "ja",
+      "params": {
+        "top_k": 5,
+        "top_p": 1.0,
+        "temperature": 1.0,
+        "text_split_method": "cut3",
+        "batch_size": 1,
+        "batch_threshold": 0.75,
+        "split_bucket": true,
+        "speed_factor": 1.0,
+        "fragment_interval": 0.3,
+        "streaming_mode": false,
+        "seed": -1,
+        "parallel_infer": false,
+        "repetition_penalty": 1.35,
+        "media_type": "wav"
+      },
+      "ref_audio_candidates": [
+        "resources/audio_reference/<可选参考音频 1>.mp3",
+        "resources/audio_reference/<可选参考音频 2>.mp3"
+      ]
+    }
+  },
+  "_注意": [
+    "ref_audio 必须是绝对路径（GSV 服务端读文件），这里写相对项目根，代码里 resolve 成绝对路径再传。",
+    "prompt_text 必须与参考音频逐字一致，否则走音。",
+    "短句（<5 字）不合成；这一点在 voice/policy.py 里已经拦截。",
+    "权重路径若与本机不同，改这里，不要改代码。",
+    "parallel_infer 由 true 改为 false（2026-11 S3b 真机实测）：短句首音快约 25%（25 字 0.85–0.95s vs 1.11–1.26s，30 字 0.92–1.03s）。我们的分句上限是 30 字，并行推理的调度开销压过了收益；若将来支持长文本合成再考虑打开。",
+    "aux_ref_audio_paths 必须传 []（不能传 null），否则 api_v2 直接报错——S3b 真机发现，spec/gsv-api.md 已更正。"
+  ]
+}

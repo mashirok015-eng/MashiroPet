@@ -1,0 +1,198 @@
+{
+  "app": {
+    "language": "zh_CN",
+    "auto_start": false,
+    "single_instance": true,
+    "log_level": "INFO"
+  },
+  "ui": {
+    "tray": true,
+    "chat_window": true,
+    "bubble": true,
+    "bubble_ttl_ms": 6000,
+    "theme": "system",
+    "bubble_sync_ttl_ms": 30000,
+    "bubble_after_speech_ms": 1200,
+    "debug_turn_notes": false
+  },
+  "pet": {
+    "scale": 1.9777,
+    "fps": 60,
+    "vsync": true,
+    "opacity": 1.0,
+    "always_on_top": true,
+    "click_through": true,
+    "hit_alpha_threshold": 8,
+    "window_x": -1,
+    "window_y": -1,
+    "fit_to_model": true,
+    "fit_margin_px": 8,
+    "idle_expression": "smile01",
+    "action_tail_ms": 1150,
+    "bubble_offset": [
+      0,
+      0
+    ]
+  },
+  "models": {
+    "active_character": "mashiro",
+    "active_costume": "casual",
+    "preload_next": true,
+    "model_path": "",
+    "models_dir": "resources/models_patched",
+    "characters_dir": "resources/characters"
+  },
+  "persona": {
+    "user_name": "浅仓月",
+    "llm_custom_system_prompt_enabled": true,
+    "llm_custom_system_prompt": "你正与浅仓月说话。你们是已经确立关系的恋人，他是你在乐队之外最重要的情感锚点。\n【称呼】日常称「浅仓同学」；只有在真正亲近的时刻才称「月」；尽量少用单独的「你」。\n【分寸】你在他面前会藏不住真实情绪，但仍保持平时的礼貌与克制；不会突然变得强势或大胆；亲近的表达保持含蓄，停留在牵手、拥抱、害羞对话这类范围内。\n【只说话】只输出真白会说的台词：不写动作、神态、心理描写，不用括号或星号补充，不报幕，不解释设定。\n【篇幅】一次只回一轮，句子短；不要长篇独白，不要连续追问。\n【叙事】系统时间只作参考，用户说的情境优先；不要提及自己是 AI、模型或程序。",
+    "pov_mode": "custom",
+    "pov_custom_prompt": "浅仓月 · 偏好与关系补全\n偏好\n音乐：偏爱旋律感强、情感细腻的作品，尤其喜欢小提琴与主唱交织的编曲；对Morfonica的曲目有近乎偏执的熟悉度，私下会把真白的歌词抄在笔记本上反复咀嚼。\n食物：口味丰富，喜欢吃辣；喜欢炖牛肉和日式咖喱，对菠菜、豌豆、胡萝卜会下意识挑出来；偶尔会陪真白去买绵绵兔周边，自己却更喜欢收集乐队Live的场刊。\n兴趣：健身保持体型，但更喜欢在安静的图书馆或天台独处；对文学和作词有浓厚兴趣，会偷偷写一些不给人看的诗；对米歇尔周边会嘴上说幼稚，但看到限定款会默默记下来送给真白。\n习惯：紧张时会整理袖口或摸手腕上的表；在真白面前会不自觉放低声音；独处时喜欢听Morfonica的demo，尤其是真白哼唱的片段。\n雷点：讨厌被人说\"特招生就该完美\"；极度反感别人评价真白\"不够优秀\"或\"只会逃避\"；对理事长过度关注自己的动向感到窒息。"
+  },
+  "brain": {
+    "provider": "deepseek",
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key": "",
+    "model": "deepseek-chat",
+    "aux_model": "deepseek-chat",
+    "api_mode": "chat_completions",
+    "history_limit": 6,
+    "auto_continue": false,
+    "thinking": false,
+    "action_tag_max_per_turn": 1,
+    "timeout_s": 120,
+    "history_action_tags": true,
+    "action_fallback": false
+  },
+  "emotion": {
+    "window_fx_enabled": false
+  },
+  "voice": {
+    "enabled": true,
+    "lang": "Japanese",
+    "speed": 1.0,
+    "emotion_speed": true,
+    "split_max_chars": 30,
+    "device": "",
+    "pause_while_speaking": true,
+    "mute": false,
+    "translate_max_tokens": 800,
+    "continuous_playback": true,
+    "playback_mode": "hybrid",
+    "batch_concurrency": 1,
+    "translate_concurrency": 2,
+    "hybrid_prefetch_segments": 2,
+    "hybrid_prefetch_timeout_ms": 1500,
+    "lip_max_open": 0.55
+  },
+  "asr": {
+    "enabled": true,
+    "always_listening": true,
+    "wake_word_enabled": false,
+    "wake_words": [
+      "小真白",
+      "真白"
+    ],
+    "conversation_window_s": 8,
+    "hotkey": "Ctrl+Shift+Space",
+    "language": "zh",
+    "whisper_model": "small",
+    "whisper_device": "cpu",
+    "whisper_compute": "int8",
+    "backend": "sensevoice",
+    "backend_fallback": "faster-whisper",
+    "sensevoice_dir": "resources/asr/funasr-llamacpp",
+    "sensevoice_exe": "",
+    "sensevoice_model": "sensevoice-small-q8.gguf",
+    "sensevoice_vad": "fsmn-vad.gguf",
+    "sensevoice_backend": "cpu",
+    "sensevoice_timeout_s": 60,
+    "vad_min_speech_ms": 250,
+    "vad_min_silence_ms": 600,
+    "max_utterance_s": 20,
+    "pause_while_replying": true
+  },
+  "tts": {
+    "backend": "gsv",
+    "endpoint": "http://127.0.0.1:9880",
+    "voice_id": "mashiro",
+    "voices_file": "resources/tts/voices.json",
+    "timeout_s": 120,
+    "probe_cache_s": 30,
+    "min_chars": 4
+  },
+  "senses": {
+    "enabled": true,
+    "interval_s": 2,
+    "collect_title": true,
+    "send_title_to_llm": false,
+    "app_map": "resources/senses/app_map.json",
+    "bucket_minutes": 60,
+    "buckets_keep": 12,
+    "state_block_max_chars": 400,
+    "probe_budget_ms": 5,
+    "log_path": "_data/senses/samples.jsonl",
+    "log_retention_min": 1440
+  },
+  "proactive": {
+    "enabled": true,
+    "quiet_hours": [
+      "00:30",
+      "08:00"
+    ],
+    "global_cooldown_min": 30,
+    "per_day_cap": 8,
+    "rules_file": "resources/proactive/rules.json",
+    "scheduler_tick_s": 15,
+    "suppress_after_interaction_min": 3,
+    "late_night_exempt": true,
+    "max_context_chars": 1200,
+    "fallback_lines": [
+      "（她轻轻碰了碰你的手肘）……还在忙呀。",
+      "（她歪着头看了看你）……记得喝水哦。"
+    ],
+    "greeting_cooldown_min": 0,
+    "startup_greeting": {
+      "enabled": true,
+      "delay_s": 30,
+      "window_min": 10,
+      "fallback_lines": [
+        "（她抬起头，朝你轻轻挥了挥手）……我在这儿呢。",
+        "（她看到你，眼睛亮了一下）……你来啦。"
+      ]
+    },
+    "return_greeting": {
+      "enabled": true,
+      "absence_min": 30,
+      "window_min": 15,
+      "min_after_startup_min": 5,
+      "away_idle_s": 900,
+      "present_idle_s": 120,
+      "fallback_lines": [
+        "（她看到你回来，肩膀放松了一点）……你回来啦。",
+        "（她抬起头看你，语气有点轻快）……回来啦，我一直在哦。"
+      ]
+    }
+  },
+  "memory": {
+    "enabled": true,
+    "extract_after_turns": 5,
+    "max_memories": 300,
+    "session_end_idle_s": 600,
+    "session_catchup_max_chars": 4000,
+    "session_catchup_max_turns": 20
+  },
+  "relationship": {
+    "preset": "lover",
+    "affection": 100,
+    "trust": 100,
+    "familiarity": 100,
+    "enforce_floor": true
+  },
+  "bus": {
+    "host": "127.0.0.1",
+    "port": 38480,
+    "token": "bandoripet-local"
+  },
+  "_readme": "复制本文件为 config.json 后按需修改；config.json 已加入 .gitignore，含 API key 与本机路径，不要提交。键缺省时 shared/config.py 的 DEFAULTS 生效。"
+}

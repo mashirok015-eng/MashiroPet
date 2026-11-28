@@ -1,0 +1,43 @@
+{
+  "_说明": "从 QQ bot（AstrBot 实例 a_7547f44ced）的 cmd_config.json 抄出来的一条 provider 配置。没有密钥（全是本地路径与推理参数）。gsv_default_parms 里的字段名去掉 gsv_ 前缀就是 /tts 的请求字段名。",
+  "_来源": "D:\\moix\\AstriaX\\data\\instances\\AstrBot\\a_7547f44ced\\data\\cmd_config.json → provider[] → id=gsv_tts",
+  "id": "gsv_tts",
+  "enable": true,
+  "provider": "gpt_sovits",
+  "type": "gsv_tts_selfhost",
+  "provider_type": "text_to_speech",
+  "api_base": "http://127.0.0.1:9880",
+  "gpt_weights_path": "D:\\语音模型\\GPT-SoVITS v2 pro plus\\morfonica\\倉田真白\\モニカ_倉田真白_v2pp.ckpt",
+  "sovits_weights_path": "D:\\语音模型\\GPT-SoVITS v2 pro plus\\morfonica\\倉田真白\\モニカ_倉田真白_v2pp.pth",
+  "timeout": 120,
+  "gsv_default_parms": {
+    "gsv_ref_audio_path": "D:\\语音模型\\GPT-SoVITS v2 pro plus\\morfonica\\倉田真白\\なんだか、のど自慢大会のステージは、普段のライブで歌う時と会場の雰囲気が全然違ったっていうか…….mp3",
+    "gsv_prompt_text": "なんだか、のど自慢大会のステージは、普段のライブで歌う時と会場の雰囲気が全然違ったっていうか……",
+    "gsv_prompt_lang": "ja",
+    "gsv_aux_ref_audio_paths": null,
+    "gsv_text_lang": "ja",
+    "gsv_top_k": 5,
+    "gsv_top_p": 1.0,
+    "gsv_temperature": 1.0,
+    "gsv_text_split_method": "cut3",
+    "gsv_batch_size": 1,
+    "gsv_batch_threshold": 0.75,
+    "gsv_split_bucket": true,
+    "gsv_speed_factor": 1.0,
+    "gsv_fragment_interval": 0.3,
+    "gsv_streaming_mode": false,
+    "gsv_seed": -1,
+    "gsv_parallel_infer": true,
+    "gsv_repetition_penalty": 1.35,
+    "gsv_media_type": "wav"
+  },
+  "_参考音频也可以换成包里 ref-audio/ 的其他段": [
+    "ふふ、そうだね。大漁！ちょっと休憩しよっか。もっとお喋りもしたいし.mp3",
+    "や、やめとく。人混み苦手だし、きっと緊張して、味なんてわからないと思うし…….mp3",
+    "バンドを始めて、輝くものを見つけて……私は今の自分を好きになれました.mp3",
+    "ホタルの光が楽しそうに笑ってる。一緒にどこまでも行こうって、手を引いてくれるみたい.mp3",
+    "ポピパさんのライブを観てると、勇気をもらえるっていうか……今日も音がキラキラ光ってて、ホントにすごかったです……！.mp3",
+    "モチーフにしてるのはうさぎかな？クマかな？お月様みたいな目をしてるし、猫かも！.mp3",
+    "出てくるキャラクター達がすっごくかわいいんです。物語も、心が温まるような優しいお話なんですよ.mp3"
+  ]
+}

@@ -1,0 +1,67 @@
+======================================================================
+CASE: pet --help   exit=0
+--- stdout ---
+usage: main.py [-h] [--port PORT] [--token TOKEN] [--character CHARACTER]
+               [--costume COSTUME] [--models-dir MODELS_DIR] [--peer PEER]
+               [--no-gui] [--renderer {live2d,stub}] [--scale SCALE]
+               [--quality QUALITY] [--fps FPS] [--seconds SECONDS]
+               [--log-level LOG_LEVEL]
+
+BandoriPet-like pet process (S2 载体)
+
+options:
+  -h, --help            show this help message and exit
+  --port PORT
+  --token TOKEN
+  --character CHARACTER
+  --costume COSTUME
+  --models-dir MODELS_DIR
+  --peer PEER
+  --no-gui              不用 Qt，用后台 Ticker 泵（自证/CI 用）
+  --renderer {live2d,stub}
+                        live2d=真渲染（默认）；stub=只记录调用（CI/排障用）
+  --scale SCALE         窗口缩放（默认取 config 的 pet.scale）
+  --quality QUALITY     纹理质量 performance/balanced（默认取 config）
+  --fps FPS             渲染帧率（默认取 config 的 pet.fps）
+  --seconds SECONDS     跑这么多秒后自动退出（0=一直跑）
+  --log-level LOG_LEVEL
+--- stderr ---
+(empty)
+======================================================================
+CASE: host 单独 6s   exit=0
+--- stdout ---
+READY tcp://127.0.0.1:38480
+--- stderr ---
+2026-11-16 23:48:17,199 INFO    bus      bus server listening on 127.0.0.1:38480
+2026-11-16 23:48:17,199 INFO    host     bus on 127.0.0.1:38480 (token=band…)
+2026-11-16 23:48:23,215 INFO    host     shutting down…
+======================================================================
+CASE: host --spawn-pet 8s   exit=0
+--- stdout ---
+READY tcp://127.0.0.1:38480
+--- stderr ---
+2026-11-16 23:48:23,603 INFO    bus      bus server listening on 127.0.0.1:38480
+2026-11-16 23:48:23,603 INFO    host     bus on 127.0.0.1:38480 (token=band…)
+2026-11-16 23:48:24,016 INFO    host     spawning pet: --character mashiro --costume casual_winter-2023 --models-dir D:/mashiro dsh/dig/models
+2026-11-16 23:48:24,199 INFO    pet          manifest: D:\mashiro dsh\dig\models\mashiro\casual_winter-2023\model.json format=moc motions=33 expressions=11 groups=14
+2026-11-16 23:48:24,316 INFO    OpenGL.acceleratesupport No OpenGL_accelerate module loaded: No module named 'OpenGL_accelerate'
+[GPU] OpenGL hardware renderer: NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2; vendor=NVIDIA Corporation; version=4.6.0 NVIDIA 617.14
+2026-11-16 23:48:25,077 INFO    pet          renderer: Live2DRenderer 400x500
+2026-11-16 23:48:25,079 INFO    pet.bridge   bridge started (loop=pet-bus)
+2026-11-16 23:48:25,079 INFO    pet          pet up (gui mode, pump=16ms, renderer=Live2DRenderer)
+2026-11-16 23:48:25,080 INFO    bus      pet connected: pet-1
+2026-11-16 23:48:25,080 INFO    host     peer online: pet-1
+2026-11-16 23:48:25,080 INFO    bus          connected to host: BandoriPet-3ae0ae89
+2026-11-16 23:48:25,267 INFO    pet.render.live2d live2d model ready: D:\mashiro dsh\dig\models\mashiro\casual_winter-2023\model.json format=moc expressions=11
+2026-11-16 23:48:25,267 INFO    pet.bridge   model loaded into renderer: D:\mashiro dsh\dig\models\mashiro\casual_winter-2023\model.json (format=moc)
+2026-11-16 23:48:25,267 INFO    pet.bridge   pet.ready sent (welcome) motions=33 groups=14 expressions=11
+2026-11-16 23:48:25,268 INFO    host     pet.ready mashiro format=moc motions=33 expressions=11 hit=['body', 'head']
+2026-11-16 23:48:25,273 INFO    pet.bridge   view applied: ViewParams(scale=1.0, quality=None, opacity=None, fps=60, vsync=None, click_through=True, show_bubble=None)
+2026-11-16 23:48:25,274 INFO    pet.bridge   bubble (无 sink，M1-5 接): '嗯，我在这里。'
+2026-11-16 23:48:25,274 INFO    pet.bridge   action tag='smile' source=demo
+2026-11-16 23:48:25,278 INFO    host     <- pet.motion.finished {"character": "mashiro", "tag": "smile", "resolved": "smile01"}
+2026-11-16 23:48:31,609 INFO    host     shutting down…
+2026-11-16 23:48:31,622 INFO    pet.bridge   shutdown requested: host exit
+2026-11-16 23:48:31,637 INFO    bus      pet disconnected: pet-1
+2026-11-16 23:48:31,637 INFO    host     peer offline: pet-1
+2026-11-16 23:48:31,637 INFO    pet.bridge   bridge stopped (qt quit) received=7 dispatched=7 dropped_lip=0 ready=1

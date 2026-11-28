@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "_comment": "M4 感知分类映射（D-049）。exe 名一律小写比较；title_keywords 区分大小写原样包含匹配。只用于本地分类，不进 LLM。",
+  "idle": {
+    "idle_after_s": 300,
+    "away_after_s": 900
+  },
+  "confidence": {
+    "exe": 0.9,
+    "title": 0.6,
+    "idle": 0.95,
+    "away": 0.98
+  },
+  "priority": ["gaming", "media", "coding", "chatting", "work", "browsing"],
+  "categories": {
+    "gaming": {
+      "exe": [
+        "genshinimpact.exe", "yuanshen.exe", "genshinimpact_global.exe",
+        "starrail.exe", "honkaistarrail.exe", "hsr.exe",
+        "honkaiimpact3.exe", "bh3.exe",
+        "zenlesszonezero.exe", "zzz.exe",
+        "wutheringwaves.exe", "client-win64-shipping.exe",
+        "league of legends.exe", "leagueclient.exe", "leagueclientux.exe", "leagueclientuxrender.exe",
+        "valorant.exe", "valorant-win64-shipping.exe",
+        "cs2.exe", "csgo.exe", "dota2.exe",
+        "steam.exe", "steamwebhelper.exe",
+        "epicgameslauncher.exe", "battle.net.exe", "ubisoftconnect.exe",
+        "palworld-win64-shipping.exe", "minecraft.windows.exe", "javaw.exe", "osu!.exe",
+        "overwatch.exe", "apex_legends.exe", "r5apex.exe", "eldenring.exe",
+        "ffxiv_dx11.exe", "genshinimpactcloud.exe", "cloudgenshin.exe"
+      ],
+      "title_keywords": [
+        "原神", "崩坏：星穹铁道", "崩坏3", "绝区零", "鸣潮",
+        "League of Legends", "英雄联盟", "云顶之弈", "Teamfight Tactics",
+        "VALORANT", "无畏契约", "Counter-Strike", "Dota 2", "守望先锋", "Overwatch",
+        "Steam", "Epic Games", "Minecraft", "我的世界", "永劫无间", "NARAKA"
+      ]
+    },
+    "coding": {
+      "exe": [
+        "code.exe", "code - insiders.exe", "cursor.exe", "windsurf.exe", "trae.exe",
+        "pycharm64.exe", "idea64.exe", "webstorm64.exe", "goland64.exe",
+        "clion64.exe", "rider64.exe", "datagrip64.exe", "phpstorm64.exe",
+        "devenv.exe", "eclipse.exe", "androidstudio64.exe",
+        "sublime_text.exe", "notepad++.exe", "vim.exe", "nvim.exe", "emacs.exe",
+        "windows terminal.exe", "windowsterminal.exe", "wt.exe",
+        "git-bash.exe", "mintty.exe", "powershell.exe", "pwsh.exe", "cmd.exe",
+        "docker desktop.exe", "postman.exe", "insomnia.exe", "jupyter-notebook.exe",
+        "rstudio.exe", "matlab.exe", "unity.exe", "unityhub.exe", "godot.exe",
+        "deepseek harness.exe"
+      ],
+      "title_keywords": [
+        "Visual Studio Code", "VS Code", "Cursor", "PyCharm", "IntelliJ IDEA",
+        "WebStorm", "GoLand", "CLion", "Rider", "Sublime Text", "Notepad++",
+        "Windows Terminal", "PowerShell", "Git Bash", "Neovim", "Vim",
+        "Jupyter", "Docker", "Postman", "Unity", "Godot", "GitHub", "GitLab",
+        "DeepSeek Harness"
+      ]
+    },
+    "media": {
+      "exe": [
+        "potplayermini64.exe", "potplayermini.exe", "potplayer.exe",
+        "vlc.exe", "mpc-hc64.exe", "mpc-hc.exe", "mpv.exe", "mpc-be64.exe",
+        "bilibili.exe", "哔哩哔哩.exe", "iqiyi.exe", "爱奇艺.exe", "qqlive.exe",
+        "qqmusic.exe", "cloudmusic.exe", "netease cloud music.exe",
+        "spotify.exe", "foobar2000.exe", "aimp.exe", "musicbee.exe",
+        "obs64.exe", "obs32.exe", "kmplayer.exe", "youku.exe", "优酷.exe"
+      ],
+      "title_keywords": [
+        "PotPlayer", "VLC", "mpv", "MPC-HC", "哔哩哔哩", "bilibili", "爱奇艺", "iQIYI",
+        "腾讯视频", "优酷", "YouTube", "Netflix", "网易云音乐", "QQ音乐", "Spotify",
+        "OBS", "正在播放"
+      ]
+    },
+    "browsing": {
+      "exe": [
+        "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
+        "vivaldi.exe", "arc.exe", "360se.exe", "360chrome.exe", "qqbrowser.exe",
+        "sogouexplorer.exe", "the world.exe", "liebao.exe", "ucbrowser.exe"
+      ],
+      "title_keywords": [
+        "Google Chrome", "Microsoft Edge", "Mozilla Firefox", "Brave", "Opera",
+        "Safari", "360安全浏览器", "QQ浏览器", "搜狗浏览器", "百度一下", "知乎", "微博"
+      ]
+    },
+    "chatting": {
+      "exe": [
+        "wechat.exe", "weixin.exe", "wechatappex.exe", "qq.exe", "tim.exe",
+        "discord.exe", "telegram.exe", "slack.exe", "whatsapp.exe",
+        "line.exe", "kook.exe", "yy.exe", "momo.exe", "钉钉.exe", "dingtalk.exe"
+      ],
+      "title_keywords": [
+        "微信", "WeChat", "QQ", "Discord", "Telegram", "Slack", "WhatsApp",
+        "LINE", "KOOK", "YY", "钉钉"
+      ]
+    },
+    "work": {
+      "exe": [
+        "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe",
+        "wps.exe", "et.exe", "wpp.exe", "acrobat.exe", "acrord32.exe",
+        "foxitpdfreader.exe", "foxitreader.exe", "notion.exe", "obsidian.exe",
+        "typora.exe", "xmind.exe", "visio.exe", "project.exe",
+        "teams.exe", "ms-teams.exe", "feishu.exe", "lark.exe", "飞书.exe",
+        "explorer.exe", "winrar.exe", "7zfm.exe", "7zg.exe"
+      ],
+      "title_keywords": [
+        "Word", "Excel", "PowerPoint", "Outlook", "OneNote", "WPS",
+        "Acrobat", "Foxit", "Notion", "Obsidian", "Typora", "XMind",
+        "Microsoft Teams", "飞书", "腾讯文档", "Google 文档", "石墨文档"
+      ]
+    }
+  }
+}

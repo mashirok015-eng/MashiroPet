@@ -1,0 +1,31 @@
+# 依赖清单
+# M0 骨架只用到标准库；下面按里程碑分组，装到哪一步就装到哪一行。
+#
+#   pip install -r requirements.txt --upgrade
+#
+# 注意：lupa 必须是**带 LuaJIT** 的构建（lupa.luajit21），否则 require("ffi") 失败，载体直接起不来。
+
+# ---- M1 载体（S2） ----
+PySide6>=6.6
+PyOpenGL>=3.1
+Pillow>=10
+numpy>=1.26
+zstandard>=0.22          # 仅读取 .zst 模型时需要
+lupa>=2.0                # LuaJIT 运行时（pip 的默认 wheel 自带 luajit21）
+
+# ---- M2 说（S3b） ----
+sounddevice>=0.5
+soundfile>=0.13
+requests>=2.31
+
+# ---- M2 听（S3a） ----
+faster-whisper>=1.0
+sherpa-onnx>=1.10        # KWS 唤醒词
+onnxruntime>=1.17        # silero-vad / KWS 后端
+
+# ---- M3 大脑（S4） ----
+# 只用标准库 urllib 也能跑；想更省事可换 httpx
+# httpx>=0.27
+
+# ---- 开发期 ----
+# pytest>=8

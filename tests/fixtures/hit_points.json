@@ -1,0 +1,42 @@
+{
+  "model": "D:\\mashiro dsh\\dig\\models\\mashiro\\casual_winter-2023\\model.json",
+  "costume": "casual_winter-2023",
+  "canvas_w": 400,
+  "canvas_h": 500,
+  "opaque_min": 250,
+  "clear_max": 8,
+  "points": [
+    {
+      "id": "body",
+      "x": 157,
+      "y": 330,
+      "expect_opaque": true,
+      "expect_area": "body",
+      "degraded": false
+    },
+    {
+      "id": "outer_solid",
+      "x": 71,
+      "y": 496,
+      "expect_opaque": true,
+      "expect_area": "",
+      "degraded": false
+    },
+    {
+      "id": "blank",
+      "x": 51,
+      "y": 218,
+      "expect_opaque": false,
+      "expect_area": "",
+      "degraded": false
+    },
+    {
+      "id": "hole",
+      "x": 55,
+      "y": 222,
+      "expect_opaque": false,
+      "expect_area": "",
+      "degraded": false
+    }
+  ]
+}
