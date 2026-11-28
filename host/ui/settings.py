@@ -257,7 +257,7 @@ PAGES: tuple[Page, ...] = (
         note="models.* + pet.idle_expression + persona.user_name",
         fields=(
             Field("persona.user_name", "称呼（你的名字）", "str", required=True,
-                  section="角色", placeholder="浅仓月",
+                  section="角色", placeholder="你的名字（昵称）",
                   help="prompt 里她怎么称呼你。必填（她需要知道在跟谁说话）。"),
             Field("models.active_character", "角色", "str", section="模型", placeholder="mashiro",
                   help="对应 resources/characters/<角色>/{A_*.md,soul.md}。"),

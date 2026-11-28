@@ -47,15 +47,15 @@
 2. 原文再到 `"那、那个……"` → `clean_reply` 先把 `"那、那个"` 收敛成 `"那个"`，句首填充词规则再把
    `"那个……"` 整段删掉 → preview 变成 `""`；
 3. `"".startswith("那、")` 为 False → **此后所有 token 都不再产生 delta**（流式永久停发）；
-4. 收尾 `final_text = "浅仓同学，晚上好。"`，`final.startswith("那、")` 也为 False → **尾量补发也不做**；
+4. 收尾 `final_text = "你，晚上好。"`，`final.startswith("那、")` 也为 False → **尾量补发也不做**；
 5. 聊天窗最终只剩 `"真白：那、"`；气泡/DB 用 final_text → 正常。**与用户截图完全一致**。
 
 ## 3. 确定性复现（用真实 postprocess 公开函数，2026-11-23 @10:47 @offscreen）
 
-输入原始流式分块：`["那、", "那个", "……", "浅仓同学，", "晚上好。"]`
+输入原始流式分块：`["那、", "那个", "……", "你，", "晚上好。"]`
 
 ```text
-deltas = ['那、']  | emitted = '那、' | final = '浅仓同学，晚上好。'
+deltas = ['那、']  | emitted = '那、' | final = '你，晚上好。'
 final.startswith(emitted) = False → 旧代码尾量不补，聊天窗永久停在 '那、'   （缺 9 字）
 ```
 

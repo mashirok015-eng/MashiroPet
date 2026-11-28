@@ -88,7 +88,7 @@ D:\mashiro dsh\.venv\Scripts\python.exe -X utf8 -m host.main --once "你好" --n
 
 ```text
 READY tcp://127.0.0.1:49693
-贵安，浅仓同学。
+贵安，你。
 ===== EXIT=0 elapsed=3.7526552s =====
 --- app/_data/logs 里新增的 run-*.log ---
 Name                        Length LastWriteTime
@@ -174,7 +174,7 @@ len=6475 nonascii=0 CRLF=137 loneLF=0
 ============================================================
 
 READY tcp://127.0.0.1:49814
-贵安，浅仓同学。这么晚了还没休息吗？
+贵安，你。这么晚了还没休息吗？
 
  [ok] exited cleanly (code 0).
       host log: D:\mashiro dsh\app\_data\logs\run-*.log

@@ -32,3 +32,6 @@ s6-ui-test-*/
 
 # ---- docs snapshots ----
 docs/.watch-last.md
+
+# ---- per-user persona profile (filled from 用户信息.example.txt) ----
+resources/characters/*/用户信息.md

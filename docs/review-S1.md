@@ -179,7 +179,7 @@ re.sub(r"\s+", "", str(text or "")).strip().lower()
 
 **响应 JSON 形状（`parse_memory_supersede_response:369-388`）**：
 ```json
-{"memories": [{"kind": "preference", "scope": "character", "content": "浅仓月喜欢…", "importance": 70}],
+{"memories": [{"kind": "preference", "scope": "character", "content": "用户喜欢…", "importance": 70}],
  "outdated": ["旧记忆原文（必须能逐字匹配库里的 content）"]}
 ```
 - 顶层 object；旧条目键名 **`outdated`**，兼容别名 `superseded` / `remove`（:373-374）；
@@ -280,7 +280,7 @@ re.sub(r"\s+", "", str(text or "")).strip().lower()
 ### 6. 可复用 vs 需适配
 
 **可直接照（成本低、收益高）**：关系数值四条的**展示与分档标签**、记忆行 `kind/importance/时间` 的元信息展示（`_memory_item_meta()`:341）、单条/多选/批量删除的交互（`_render_memory_list`/`_update_memory_selection`/`_toggle_all_memory_selection`）、导出/导入 JSON、`supersede` 取代链（v2）。
-**必须按我们架构改**：① 窗口在 **host 进程**（原版是 settings 子进程）；② 单角色默认（原版支持多角色/群聊 → 我们 `character` 恒 mashiro，`user_key` 恒浅仓月）；③ 契约 v3 `pet.menu` + v1 只读/v2 可编辑；④ SQLite **WAL + 双进程**（原版是单进程读写）；⑤ 注入改为我们的**检索式**（原版无检索）；⑥ `source_group_message_id`/群聊/相册多角色部分**不搬**。
+**必须按我们架构改**：① 窗口在 **host 进程**（原版是 settings 子进程）；② 单角色默认（原版支持多角色/群聊 → 我们 `character` 恒 mashiro，`user_key` 恒用户）；③ 契约 v3 `pet.menu` + v1 只读/v2 可编辑；④ SQLite **WAL + 双进程**（原版是单进程读写）；⑤ 注入改为我们的**检索式**（原版无检索）；⑥ `source_group_message_id`/群聊/相册多角色部分**不搬**。
 
 ### 7. 关于 `docs/design-memory-library.md` 的核对
 

@@ -120,7 +120,7 @@ run.cmd --ui --spawn-pet --voice
 
 ## 素材准备（重要）
 
-本仓库 **不含** 模型、贴图、动作、语音、参考音频。你需要自己准备（版权原因，请仅用于个人同人用途）：
+本仓库 **不含** 模型、贴图、动作、语音、参考音频；人设文件使用 BandoriPet 3.2.0 原版（见下节「填写你的用户信息」）。你需要自己准备（版权原因，请仅用于个人同人用途）：
 
 ```
 resources/
@@ -143,6 +143,23 @@ resources/
 - 可选：把 `resources/audio_reference` 的参考音频换成自己的（`voices.json` 的 `ref_audio` / `ref_audio_candidates` 指向它）。
 
 ---
+
+## 填写你的用户信息（可选，建议）
+
+本仓库的人设使用 **BandoriPet 3.2.0 原版**的 `resources/characters/仓田真白/{A_仓田真白.md, soul.md}`（不做任何个人化）。
+想让真白认识「你」，请用「末尾追加」的方式补充自己的信息：
+
+```powershell
+# 1) 复制模板到角色目录
+copy resources\characters\用户信息.example.txt resources\characters\仓田真白\用户信息.md
+# 2) 用记事本填你自己的称呼/身份/偏好/相处习惯
+notepad resources\characters\仓田真白\用户信息.md
+# 3) 重启（或直接对话，人设热加载会自动生效）
+```
+
+- 应用会把该目录下所有 `*.md` 按文件名排序拼接成人设（`A_…` → `soul.md` → `用户信息.md`），**只追加、不改原人设**。
+- `用户信息.md` 已加入 `.gitignore`，不会被提交。
+- 也可在 `config.json` 里改 `persona.user_name`（基础称呼）或填写可选的 `persona.llm_custom_system_prompt` / `persona.pov_custom_prompt`（默认关闭/为空，填好后再启用）。
 
 ## 目录与文件说明
 

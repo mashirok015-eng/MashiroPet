@@ -598,7 +598,7 @@ class Integration:
 
         fallback_lines = self.cfg.get("proactive.fallback_lines", []) or []
         max_chars = int(self.cfg.get("proactive.max_context_chars", 1200) or 1200)
-        user_name = str(self.cfg.get("persona.user_name", "浅仓月") or "浅仓月")
+        user_name = str(self.cfg.get("persona.user_name", "用户") or "用户")
         display_name = ""
         with contextlib.suppress(Exception):
             display_name = str(self.brain.display_name or "")

@@ -134,7 +134,7 @@ def test_tts_text_switch_and_leading_fillers() -> None:
     assert tts_text.normalize_for_tts("  あの…  ") == "あの…"          # 只剥空白（开关关闭语义）
     assert tts_text.normalize_for_tts("  あの…  ", enabled=False) == "あの…"
     # 真机日志原样：翻译层加的「あ、あの…」「あの…」逐轮剥掉
-    assert tts_text.normalize_for_tts("あ、あの…浅仓さん、こんばんは…") == "浅仓さん、こんばんは……"
+    assert tts_text.normalize_for_tts("あ、あの…用户さん、こんばんは…") == "用户さん、こんばんは……"
     assert tts_text.normalize_for_tts("あのー……そうですね。") == "そうですね。"
     assert tts_text.normalize_for_tts("えっと、今日はありがとう。") == "今日はありがとう。"
     assert tts_text.normalize_for_tts("あの、じゅ…じゅ、ごめん。") == "じゅ、ごめん。"
@@ -462,7 +462,7 @@ def test_gsv_close_active_unblocks_streaming_read() -> None:
 # --------------------------------------------------------------------------- #
 def test_translate_needs_translation() -> None:
     assert translate.needs_translation("今天也辛苦了。") is True
-    assert translate.needs_translation("浅仓同学") is True
+    assert translate.needs_translation("你") is True
     assert translate.needs_translation("あ、あの…") is False       # 已是日语
     assert translate.needs_translation("今天も辛苦了…") is False    # 有假名 → 日语
     assert translate.needs_translation("hello") is False
@@ -2116,7 +2116,7 @@ def test_translate_parallel_synth_serial_limits() -> None:
                     synth_active -= 1
 
             backend._synth = fake_synth                     # type: ignore[method-assign]
-            chinese = ["浅仓同学，晚上好呀。", "今天上课累不累呢？", "明天也要一起加油哦。"]
+            chinese = ["你，晚上好呀。", "今天上课累不累呢？", "明天也要一起加油哦。"]
             played = await backend.speak_batch([SpeakRequest(text=text) for text in chinese])
             outcome = {
                 "played": played,
@@ -2133,7 +2133,7 @@ def test_translate_parallel_synth_serial_limits() -> None:
     assert out["translate_calls"] == 3
     assert out["translate_peak"] >= 2, f"翻译应并行（峰值≥2）：{out['translate_peak']}"
     assert out["synth_peak"] == 1, f"合成应串行（峰值=1）：{out['synth_peak']}"
-    assert out["synth_order"] == ["浅仓同学，晚上好呀。", "今天上课累不累呢？", "明天也要一起加油哦。"], \
+    assert out["synth_order"] == ["你，晚上好呀。", "今天上课累不累呢？", "明天也要一起加油哦。"], \
         out["synth_order"]
     print(f"  [D-006o] 分离限流：翻译并发峰值={out['translate_peak']}（阶段A 并行），"
           f"合成并发峰值={out['synth_peak']}（阶段B 串行且按句序）")

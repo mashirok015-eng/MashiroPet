@@ -78,7 +78,7 @@ S4 大脑自证（离线假模型；契约 v2）
   PASS  reload       验收3b 改 md 不重启即生效
         指纹 8825edd4 → def9e397，19 → 24 字
   PASS  identity     验收4 用户身份/视角/最高优先级注入
-        三处注入齐全（user_name=浅仓月）
+        三处注入齐全（user_name=用户）
   PASS  vocab        验收5 动作词表随模型同步
         moc 13 个标签 / moc3 2 个标签，表随模型变化
   PASS  groups       D-004 有 motion_groups 就原样消费 + 释义滤 inferred
@@ -245,7 +245,7 @@ S4 大脑自证（离线假模型；契约 v2）
   PASS  reload       验收3b 改 md 不重启即生效
         指纹 e3716d0e → 9865d426，19 → 24 字
   PASS  identity     验收4 用户身份/视角/最高优先级注入
-        三处注入齐全（user_name=浅仓月）
+        三处注入齐全（user_name=用户）
   PASS  vocab        验收5 动作词表随模型同步
         moc 13 个标签 / moc3 2 个标签，表随模型变化
   PASS  groups       D-004 有 motion_groups 就原样消费 + 释义滤 inferred
@@ -302,7 +302,7 @@ S4 自证必须用 venv 的 Python（D-003）。
 3. **S3b 的 `voice/splitter.py` 还没出现**：`brain/ports.py` 里的 `split_sentences()` 是临时实现
    （已标 TODO）。只要 `TtsBackend` 落地，我就把分句切给它、`ports.py` 收缩成 re-export。
 4. **`persona.llm_custom_system_prompt` / `pov_custom_prompt` 正文仍为空**（D-002 没提这两项）：
-   我只拼装不编内容，需要的那两段「恋爱交往」「浅仓月 · 偏好与关系补全」得从 BandoriPet 配置迁。
+   我只拼装不编内容，需要的那两段「恋爱交往」「用户 · 偏好与关系补全」得从 BandoriPet 配置迁。
 5. **没有真实 LLM key**：14 项自证全用本地假 SSE 覆盖结构，真模型那一轮要等你给 key（或本地端点）。
 
 ## 下一步
@@ -337,11 +337,11 @@ S4「大脑」第一版：**从一句输入到干净台词 + 动作标签 + 记�
 | `host/brain/types.py` | ✅ | `UserTurn` / `AssistantDelta` / `AssistantTurn` / `Segment` / `PromptBuild`（字段名对齐 ARCHITECTURE §5.3） |
 | `host/brain/llm_client.py` | ✅ | OpenAI 兼容 **SSE 流式**（stdlib urllib）+ 非流式 `complete()`；思考分离（`reasoning_content` 与内联 `<think>` 两种）；取消即关响应；错误翻成中文；usage 带 `prompt_cache_hit_tokens` |
 | `host/brain/persona.py` | ✅ | pet 原生加载器：`sorted(*.md)` → `"\n\n".join`（A_ 在前），缓存键 `(path, mtime_ns, size)` → **改 md 不重启即生效**；`outfit.json` 反查 display（mashiro→仓田真白） |
-| `host/brain/user_identity.py` | ✅ | 三处注入：`【最高优先级用户自定义系统指令】`/`【用户身份】用户是浅仓月。`/`【用户视角设定】`；空值不生成空块 |
+| `host/brain/user_identity.py` | ✅ | 三处注入：`【最高优先级用户自定义系统指令】`/`【用户身份】用户是用户。`/`【用户视角设定】`；空值不生成空块 |
 | `host/brain/actions.py` | ✅ | 标签解析/剔除/**半截缓冲**（`[sm`+`ile]`）/白名单/**中文标签记入 `rejected`**；双源词表（`pet.ready` ∩ `prompt.json` + `motion_glossary.json` 释义） |
 | `host/brain/postprocess.py` | ✅ | 清理 `（）`/`*…*`/`【…】`/markdown/报幕/emoji；**流式安全版**扣住未闭合括号；**不做 80 字硬截断**；护栏 `validate_reply` |
 | `host/brain/prompt.py` | ✅ | 九段装配（§10.2），人设**逐字放最前**；动作表按当前模型生成；moc3 直接给 `mtn_*` 真名 |
-| `host/brain/context_blocks.py` | ✅ | 【现在】/【之前发生过什么】/【关于浅仓月，你记得的】/【刚查到的资料】，固定顺序、空块跳过、**追加到最后一条 user 末尾**（不塞 system）；历史按 token 成块淘汰 + 保底 6 条 |
+| `host/brain/context_blocks.py` | ✅ | 【现在】/【之前发生过什么】/【关于用户，你记得的】/【刚查到的资料】，固定顺序、空块跳过、**追加到最后一条 user 末尾**（不塞 system）；历史按 token 成块淘汰 + 保底 6 条 |
 | `host/brain/turn.py` | ✅ | 七步 + 流式增量 + 打断（generation/cancel）+ 每轮记账 + 关系推进 + 后台记忆抽取调度 |
 | `host/brain/facade.py` | ✅ | 对外只有 `handle_turn()` / `interrupt()`，外加 `set_pet_ready()` / `system_prompt()` / `usage_summary()` |
 | `host/brain/cli.py` | ✅ | 开发期聊天入口：`python -m host.brain.cli`（含 `/system` `/vocab` `/usage`） |
@@ -356,7 +356,7 @@ S4「大脑」第一版：**从一句输入到干净台词 + 动作标签 + 记�
 
 | 物品 | 状态 | 我怎么用 |
 |---|---|---|
-| `resources/characters/` 62 角色（每个 `A_*.md`+`soul.md`） | ✅ | 人设源；真白 = 9,883 字，指纹 `51996be7`，追加节「与浅仓月」812 字 |
+| `resources/characters/` 62 角色（每个 `A_*.md`+`soul.md`） | ✅ | 人设源；真白 = 9,883 字，指纹 `51996be7`，追加节「与用户」812 字 |
 | `resources/prompt.json`（56,044 B） | ✅ **中途归位** | 源 B：identity / action_rules / tags / core_tags / common_rules |
 | `resources/motion_glossary.json`（7,089 B） | ✅ **中途归位** | 动作释义；照它的 `_meta.gotcha` 过滤 `.exp` 表情名 |
 | `resources/outfit.json` / `band.json` | ✅ | display 反查（`mashiro→仓田真白`）；band 暂未用 |
@@ -384,7 +384,7 @@ abort() -> None              # 打断：300 ms 内静音
 
 S4 侧已留 `SpeechPort` 的调用位置（`turn.py` 里 4 处），S3b 的 `TtsBackend` 定稿后一行接上。
 
-**申请 2（给首脑）**：`persona.llm_custom_system_prompt` / `persona.pov_custom_prompt` 的**正文**（ARCHITECTURE §13 里那两段「与对话者处于恋爱交往状态……」「浅仓月 · 偏好与关系补全……」）目前为空 —— 我只拼装、不编人设内容。
+**申请 2（给首脑）**：`persona.llm_custom_system_prompt` / `persona.pov_custom_prompt` 的**正文**（ARCHITECTURE §13 里那两段「与对话者处于恋爱交往状态……」「用户 · 偏好与关系补全……」）目前为空 —— 我只拼装、不编人设内容。
 
 **申请 3（给首脑）**：记忆提炼的默认节流。`memory.extract_after_turns=1` 意味着每轮都跑一次 aux 生成（你旧 bot 的实测是「比一次对话贵 4 倍」）。我加了 0 token 闸门（太短/纯招呼/未到轮次不调），但建议默认改成 `extract_every=20` 这类值 —— `shared/config.py` 归你，我不改。
 
@@ -410,7 +410,7 @@ S4 大脑自证（离线假模型；契约 v1）
   PASS  reload       验收3b 改 md 不重启即生效
         指纹 f0f320a2 → 27108d95，19 → 24 字
   PASS  identity     验收4 用户身份/视角/最高优先级注入
-        三处注入齐全（user_name=浅仓月）
+        三处注入齐全（user_name=用户）
   PASS  vocab        验收5 动作词表随模型同步
         moc 14 个标签 / moc3 2 个标签，表随模型变化
   PASS  postprocess  验收6 后处理清干净且不截断
@@ -452,7 +452,7 @@ python -m host.brain.cli --once "今天好累"
 
 ## 下一步
 
-1. 你给一组 key（或本地 Ollama 地址）→ 我用 `python -m host.brain.cli` 真聊 5–10 轮，量首字、看 `usage_summary()` 的缓存命中率、核对「浅仓同学 / 月 / 裸你」的比例。
+1. 你给一组 key（或本地 Ollama 地址）→ 我用 `python -m host.brain.cli` 真聊 5–10 轮，量首字、看 `usage_summary()` 的缓存命中率、核对「你 / 月 / 裸你」的比例。
 2. S2 上来 `pet.ready` 后 → 词表自动切到真白真实动作（现在 mock 是 14 个标签），再和 S2 对一次 `[smile]→smile01/02/03` 的模糊命中。
 3. S3b `TtsBackend` 定稿 → 接 SpeechPort（先只出声，不做口型）。
 4. 契约 v2 冻结 → 切 `motion_groups` 直读；紧接着补 13 情绪表 + `pet.emotion` 下发（表情联调）。

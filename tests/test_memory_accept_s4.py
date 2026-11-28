@@ -68,7 +68,7 @@ REAL_DB = APP_ROOT / "data" / "mashiro.db"
 REAL_CFG = APP_ROOT / "config.json"
 REAL_AUDIT = APP_ROOT / "_data" / "memory-audit.jsonl"
 
-USER = "浅仓月"
+USER = "用户"
 CHARACTER = "mashiro"
 USER_KEY = "__default__"
 

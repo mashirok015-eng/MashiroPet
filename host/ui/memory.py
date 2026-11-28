@@ -260,12 +260,12 @@ class MemoryWindow(QDialog):
         self,
         display_name: str = "仓田真白",
         *,
-        user_name: str = "浅仓月",
+        user_name: str = "用户",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.display_name = str(display_name or "仓田真白")
-        self.user_name = str(user_name or "浅仓月")
+        self.user_name = str(user_name or "用户")
 
         self._snapshot: Dict[str, Any] = {}
         self._rows: List[Dict[str, Any]] = []
@@ -1637,7 +1637,7 @@ def _ensure_on_screen(window: QWidget) -> None:
 def open_memory_window(
     display_name: str = "仓田真白",
     *,
-    user_name: str = "浅仓月",
+    user_name: str = "用户",
     parent: QWidget | None = None,
     activate: bool = True,
 ) -> MemoryWindow:

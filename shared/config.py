@@ -13,7 +13,7 @@ host 和 pet 是**两个进程**，都可能改配置（设置页、窗口位置
 用法::
 
     cfg = ConfigManager()          # 默认 app/config.json
-    cfg.get("persona.user_name")   # "浅仓月"
+    cfg.get("persona.user_name")   # "用户"
     with cfg.transaction() as data:
         data["pet"]["fps"] = 120   # 只改这一个键，其余保持磁盘值
 """
@@ -80,24 +80,14 @@ DEFAULTS: dict[str, Any] = {
         "characters_dir": "resources/characters",
     },
     "persona": {
-        "user_name": "浅仓月",
-        "llm_custom_system_prompt_enabled": True,
-        # 正文原本**不在任何源包里**（BandoriPet 默认也是 ""，见 dig/notes/llm-core.md 的默认值表）。
-        # 2026-11-17 旧首脑按用户要求：**从 S4 人设文件派生**（A_仓田真白.md 的「与浅仓月」节 +
-        # soul.md 的内在核 + 输出格式约束），替换掉原先从 QQ bot 抄来的"你扮演仓田真白/主动推进剧情"
-        # 那套 RP 指令——那套会让口吻变成 RP bot，且与 pet 原生人设（A_*.md + soul.md）冲突。
-        # 运行时的 config.json 里已有同一份正文；这里给新装/清空配置兜底。
-        "llm_custom_system_prompt": (
-            "你正与浅仓月说话。你们是已经确立关系的恋人，他是你在乐队之外最重要的情感锚点。\n"
-            "【称呼】日常称「浅仓同学」；只有在真正亲近的时刻才称「月」；尽量少用单独的「你」。\n"
-            "【分寸】你在他面前会藏不住真实情绪，但仍保持平时的礼貌与克制；不会突然变得强势或大胆；"
-            "亲近的表达保持含蓄，停留在牵手、拥抱、害羞对话这类范围内。\n"
-            "【只说话】只输出真白会说的台词：不写动作、神态、心理描写，不用括号或星号补充，不报幕，不解释设定。\n"
-            "【篇幅】一次只回一轮，句子短；不要长篇独白，不要连续追问。\n"
-            "【叙事】系统时间只作参考，用户说的情境优先；不要提及自己是 AI、模型或程序。"
-        ),
+        # 你的名字/昵称：会以「【用户身份】用户是<名字>。」注入 system prompt。
+        # 公开仓库默认给通用值「你」；请改成你自己的称呼（也可在设置窗改）。
+        "user_name": "你",
+        # 可选：最高优先级用户自定义指令（默认关闭；填好正文后再打开）。
+        "llm_custom_system_prompt_enabled": False,
+        "llm_custom_system_prompt": "",
+        # 可选：用户视角/偏好补全（pov_mode=custom 且正文非空时注入）。
         "pov_mode": "custom",
-        # 「浅仓月 · 偏好与关系补全」：正文见运行时 config.json（长文，属于用户画像）。
         "pov_custom_prompt": "",
     },
     "brain": {

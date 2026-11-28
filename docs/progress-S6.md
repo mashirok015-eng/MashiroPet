@@ -99,11 +99,11 @@ READY tcp://127.0.0.1:55152
 …（中间逐 token append 若干行，完整见日志）…
 [host] host.integrate [turn #1] 动作 → pet.action tag='thinking' trace=f3abc8a8
 [host] host.integrate [turn #1] 收尾 outcome=ok trace=f3abc8a8 首字=810ms 总=1138ms in=7957 hit=7552 out=…
-[host] host.integrate [turn #1] 气泡终稿 → pet.bubble(replace) 55 字 trace=f3abc8a8：'那个……浅仓同学，已经过了零点了。你一直说累，却还是不肯去休息……'
+[host] host.integrate [turn #1] 气泡终稿 → pet.bubble(replace) 55 字 trace=f3abc8a8：'那个……你，已经过了零点了。你一直说累，却还是不肯去休息……'
 [host] host.integrate [turn #1] 情绪 → pet.emotion intensity=66 motions=['thinking', 'nf', 'nnf', …] expression… fx=… trace=f3abc8a8
 [host] host.integrate [voice] TTS 未就绪（服务未起：http://127.0.0.1:9880 连不上（ConnectTimeout））→ **本轮只出文字**（降级路径，不阻塞对话）
 [pet ] pet.act      action tag='thinking' source=text -> motion='nnf04' started=True token=1
-[pet ] pet.bridge   bubble ttl=6000ms mode=replace text='那个……浅仓同学，已经过了零点了。你一直说累，却还是不肯去休息……是不是其实不想写报告，还是有什么事压在心里？'
+[pet ] pet.bridge   bubble ttl=6000ms mode=replace text='那个……你，已经过了零点了。你一直说累，却还是不肯去休息……是不是其实不想写报告，还是有什么事压在心里？'
 [host] host.integrate <- pet.motion.finished tag='thinking' resolved='nnf04' trace=f3abc8a8   ← 同一 trace
 [pet ] pet.act      action tag='thinking' source=emotion -> motion='nnf02' started=True token=…
 [pet ] pet.bridge   emotion intensity=66 motions=['thinking', 'nf', 'nnf', 'eeto', 'odoodo'] exprs=[…] fx=…
@@ -123,8 +123,8 @@ EXIT=0
 
 ```text
 [voice] TTS 就绪：gpt-sovits-api-v2（prepare 无问题，可以真出声 + 发 pet.lip）
-[voice] 分句 5 句（speed=0.86 trace=455a886c）：['那个……', '浅仓同学，已经过零点了。', '你一直说累，却没有去休息……', '报告真的那么急吗？', '还是说，其实有别的事？']
-[voice.translate] zh='浅仓同学，已经过零点了。' → ja='あ、あの…あさくらさん、もう……れいじをすぎちゃった……かも。'
+[voice] 分句 5 句（speed=0.86 trace=455a886c）：['那个……', '你，已经过零点了。', '你一直说累，却没有去休息……', '报告真的那么急吗？', '还是说，其实有别的事？']
+[voice.translate] zh='你，已经过零点了。' → ja='あ、あの…あさくらさん、もう……れいじをすぎちゃった……かも。'
 [voice.speak] 首音 2730 ms（utterance=50fda130）          ← 翻译 ~1.2s + GSV 合成，见 §4 C5
 [voice] SpeakStart utterance=50fda130（开始出声 → 已暂停常听防自听）
 [lip] #0  frames=15 at=0.000..0.467s seq=0..14   level=0.00..0.55 form=0.00..0.00  间隔均值≈45.9ms（trace=455a886c）
@@ -197,7 +197,7 @@ $ BANDORIPET_NO_AUDIO=1 .venv\Scripts\python.exe -X utf8 -m host.main --spawn-pe
 [voice.player] 静音开关命中（voice.mute / BANDORIPET_NO_AUDIO=1）→ null sink：口型照发、不写设备
 [voice.speak] 静音开关命中（voice.mute / BANDORIPET_NO_AUDIO）→ null sink：口型照发、不写音频设备
 [voice] TTS 就绪：gpt-sovits-api-v2（prepare 无问题，可以真出声 + 发 pet.lip）
-[voice] 分句 4 句（speed=0.98 trace=5939896e）：['那个……', '浅仓同学，已经零点半了。', '你一直说累……', '是不是其实不想写报告，只是有什么话不知道怎么说？']
+[voice] 分句 4 句（speed=0.98 trace=5939896e）：['那个……', '你，已经零点半了。', '你一直说累……', '是不是其实不想写报告，只是有什么话不知道怎么说？']
 [voice.speak] 首音 2665 ms（utterance=27f56f9c）
 [host] host.integrate [voice] SpeakStart utterance=27f56f9c（开始出声 → 已暂停常听防自听）
 [lip] #0  frames=15 at=0.008..0.440s seq=0..14  level=0.00..0.55 form=0.00..0.00  间隔均值≈31.3ms（trace=5939896e）
@@ -487,7 +487,7 @@ $ .venv\Scripts\python.exe -X utf8 -m host.main --ui-selfcheck --spawn-pet --sec
 [host] host.integrate [turn #1] 开始 source=text trace=94db0e8a user='今天好累'
 [pet ] pet.bridge   bubble ttl=6000ms mode=append text='那个'
 …（流式 append 若干，最后 replace 终稿）
-[pet ] pet.bridge   bubble ttl=6000ms mode=replace text='那个……浅仓同学，已经快一点了。你今天从早上忙到现在，一次都没歇过吧……'
+[pet ] pet.bridge   bubble ttl=6000ms mode=replace text='那个……你，已经快一点了。你今天从早上忙到现在，一次都没歇过吧……'
 [ui] 回合收尾：outcome=ok actions=[] 流式 delta=30 段（第 1 次）       ← 聊天窗里流式追加了 30 段
 [ui-selfcheck] ⑦ 本轮结束（聊天窗流式文字 + 动作事件已到达）
 [ui] 聊天窗关闭 → 最小化到托盘（进程继续；托盘菜单可再打开）
@@ -540,7 +540,7 @@ READY tcp://127.0.0.1:61172
 [host] host.integrate pet.ready mashiro format=moc motions=33 …
 [host] host.integrate [turn #1] 收尾 outcome=ok trace=97f7ab0d 首字=706ms 总=1048ms … actions=[]
 [host] host.integrate [turn #1] 情绪 → pet.emotion intensity=72 … trace=97f7ab0d
-[pet ] pet.bridge   bubble ttl=6000ms mode=replace text='那个……浅仓同学，已经快一点了。…'
+[pet ] pet.bridge   bubble ttl=6000ms mode=replace text='那个……你，已经快一点了。…'
 [pet ] pet.bridge   bridge stopped (qt quit) received=41 dispatched=41 dropped_lip=0 …
 [host] host.integrate [host] bye（exit=0；pet 丢弃出站=0）
 EXIT=0
@@ -1927,9 +1927,9 @@ EXIT=0
 ```text
 2026-11-19 22:42:34,029 INFO    host.integrate [turn #1] 开始 source=text trace=41756f14 user='晚上好，真白'
 2026-11-19 22:42:39,454 INFO    host.integrate [voice] SpeakStart utterance=ffdb5b9d（开始出声 → 已暂停常听防自听）
-2026-11-19 22:42:39,454 INFO    host.integrate [bubble] 与语音同步出气泡（SpeakStart）8 字 ttl=30000ms trace=41756f14：'浅仓同…（台词略）'
+2026-11-19 22:42:39,454 INFO    host.integrate [bubble] 与语音同步出气泡（SpeakStart）8 字 ttl=30000ms trace=41756f14：'用户同…（台词略）'
 2026-11-19 22:42:48,485 INFO    host.integrate [voice] SpeakEnd utterance=ffdb5b9d interrupted=False played=8.93s
-2026-11-19 22:42:48,485 INFO    host.integrate [bubble] 语音结束 → 气泡收尾 replace ttl=1200ms（气泡时长≈语音时长，8 字 trace=41756f14）：'浅仓同…（台词略）'
+2026-11-19 22:42:48,485 INFO    host.integrate [bubble] 语音结束 → 气泡收尾 replace ttl=1200ms（气泡时长≈语音时长，8 字 trace=41756f14）：'用户同…（台词略）'
 ```
 
 > 气泡存活 ≈ 9.0s（22:42:39.454 出现 → 22:42:48.485 重置为 1.2s ttl 后淡出），语音 `played=8.93s`
@@ -1971,9 +1971,9 @@ PowerShell 按 CP936 解码）；本文件引用的真机日志中文段按 `utf
 2026-11-19 23:05:43,527 INFO    host.integrate [turn #1] 收尾 outcome=ok trace=af2f9e34 首字=1604ms 总=1883ms in=7938 hit=…
 2026-11-19 23:05:47,287 INFO    host.integrate [voice] SpeakStart utterance=4fa306ee（开始出声 → 已暂停常听防自听）
 2026-11-19 23:05:47,287 INFO    host.integrate [sync] 动作 → pet.action tag='uziuzi04' source=system via=speakstart trace=…
-2026-11-19 23:05:47,287 INFO    host.integrate [bubble] 与语音同步出气泡（SpeakStart）7 字 ttl=30000ms trace=af2f9e34：'浅仓同…（台词略）'
+2026-11-19 23:05:47,287 INFO    host.integrate [bubble] 与语音同步出气泡（SpeakStart）7 字 ttl=30000ms trace=af2f9e34：'用户同…（台词略）'
 2026-11-19 23:05:56,992 INFO    host.integrate [voice] SpeakEnd utterance=4fa306ee interrupted=False played=9.60s
-2026-11-19 23:05:56,992 INFO    host.integrate [bubble] 语音结束 → 气泡收尾 replace ttl=1200ms（气泡时长≈语音时长，7 字 trace=af2f9e34）：'浅仓同…
+2026-11-19 23:05:56,992 INFO    host.integrate [bubble] 语音结束 → 气泡收尾 replace ttl=1200ms（气泡时长≈语音时长，7 字 trace=af2f9e34）：'用户同…
 2026-11-19 23:05:57,397 INFO    host.integrate [sync] SpeakEnd 回 idle（0.4s 后）tag=idle01 source=system interrupted=False trace=…
 2026-11-19 23:05:57,798 INFO    host.integrate [sync] 无附加表情 → 回待机恢复 smile01（idle01 后 400ms，持久，trace=af2f9e34）
 ```
@@ -2309,15 +2309,15 @@ tests/test_integrate_quit.py → integrate quit tests: ALL PASS（6 项）
 而 `clean_reply` 不是前缀单调的。典型（真机截图同款）：
 `raw` 先到 `"那、"` → 发 `"那、"`；再到 `"那、那个……"` 时 `_collapse_stutter` 把 `"那、那个"`→`"那个"`、
 `_LEADING_FILLER_RE` 再把句首 `"那个……"` 删光 → preview 变 `""` → `startswith` 不成立 → **此后 delta 全停**；
-收尾 final=`"浅仓同学，晚上好。"` 也不以 `"那、"` 开头 → 尾量不补 → 聊天窗只剩 `"真白：那、"`。
+收尾 final=`"你，晚上好。"` 也不以 `"那、"` 开头 → 尾量不补 → 聊天窗只剩 `"真白：那、"`。
 
 确定性复现（真实 `host.brain.postprocess` 公开函数，@10:47@offscreen）：
 ```text
 ① 真机同款根因（真实 postprocess 函数）:
-   deltas = ['那、'] | emitted = '那、' | final = '浅仓同学，晚上好。'
+   deltas = ['那、'] | emitted = '那、' | final = '你，晚上好。'
    final.startswith(emitted) = False → 旧代码尾量不补，聊天窗永久停在 '那、'
 ② 修复前式行为（流式中） plain = '\n仓田真白：那、'
-③ 修复后（turn_done 带 reply） plain = '\n仓田真白：浅仓同学，晚上好。\n'
+③ 修复后（turn_done 带 reply） plain = '\n仓田真白：你，晚上好。\n'
    逐字含最终文本 = True | 无流式残片 = True | 调试系统行 = False
 ④ 流式正文字体族 = ['Sans Serif', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans SC']
 ```
@@ -2344,13 +2344,13 @@ tests/test_integrate_quit.py → integrate quit tests: ALL PASS（6 项）
 cd app; $env:QT_QPA_PLATFORM='offscreen'; D:\mashiro dsh\.venv\Scripts\python.exe -X utf8 -u tests/test_ui_s6.py
 
   PASS  ui_bridge_delta_to_chat_window_streaming（streaming history='\n仓田真白：那、'）
-  PASS  ui_bridge_turn_done_replaces_stream_with_final_text（history='\n仓田真白：浅仓同学，晚上好。\n'）
-  PASS  ui_bridge_debug_notes_hidden_by_default（history='\n仓田真白：浅仓同学，晚上好。\n'（ui.debug_turn_notes=False））
+  PASS  ui_bridge_turn_done_replaces_stream_with_final_text（history='\n仓田真白：你，晚上好。\n'）
+  PASS  ui_bridge_debug_notes_hidden_by_default（history='\n仓田真白：你，晚上好。\n'（ui.debug_turn_notes=False））
   PASS  ui_bridge_debug_notes_shown_when_enabled（history='\n仓田真白：嗯……\n（动作：smile） outcome=ok'）
   ...
-  PASS  root_cause_stream_prefix_diverges_from_final（deltas=['那、'] emitted='那、' final='浅仓同学，晚上好。'（旧逻辑：聊天窗停在 emitted，final.startswith(emitted)=False → 缺 9 字））
-  PASS  chat_stream_reconciled_to_final_text_exact（history='你：在吗\n仓田真白：浅仓同学，晚上好。\n'）
-  PASS  chat_user_line_kept_before_reconciled_reply（history='你：在吗\n仓田真白：浅仓同学，晚上好。\n'）
+  PASS  root_cause_stream_prefix_diverges_from_final（deltas=['那、'] emitted='那、' final='你，晚上好。'（旧逻辑：聊天窗停在 emitted，final.startswith(emitted)=False → 缺 9 字））
+  PASS  chat_stream_reconciled_to_final_text_exact（history='你：在吗\n仓田真白：你，晚上好。\n'）
+  PASS  chat_user_line_kept_before_reconciled_reply（history='你：在吗\n仓田真白：你，晚上好。\n'）
   PASS  chat_multi_turn_no_char_loss（missing=[] stale=[]）
   PASS  chat_no_stream_left_open
   PASS  end_stream_without_active_stream_appends_full_reply（history='\n仓田真白：补发的完整回复\n'）

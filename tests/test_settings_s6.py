@@ -263,7 +263,7 @@ def test_open_reads_config_readonly() -> None:
 
     _ensure_app()
     overrides = {
-        "persona": {"user_name": "浅仓月"},
+        "persona": {"user_name": "用户"},
         "brain": {"provider": "deepseek", "model": "deepseek-chat",
                   "api_key": "sk-" + "a" * 32, "timeout_s": 90},
         "voice": {"speed": 1.25, "playback_mode": "all_ready", "mute": True},
@@ -444,7 +444,7 @@ def test_validation_blocks_bad_values() -> None:
         check("spin_range_clamped", clamped == 600, f"timeout_s(99999)→{clamped}")
 
         # ⑥ 全部修正 → 保存通过
-        dlg.set_field_value("persona.user_name", "浅仓月")
+        dlg.set_field_value("persona.user_name", "用户")
         ok = dlg.save()
         check("validation_passes_after_fix", ok is True and len(payloads) == 1,
               f"save={ok} payloads={len(payloads)}")

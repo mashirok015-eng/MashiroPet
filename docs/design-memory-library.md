@@ -52,7 +52,7 @@
 **scope 语义**（`extractor.py:269-292`）：`__global__` = 跨角色用户档案；`<character>` = 与该角色相关的记忆。
 
 **注入**（`host/brain/turn.py:260-266, 533-546` → `relationship.build_memory_block` `:256-302`）：
-每轮步骤 2 **实时读库**拼出——关系行 + 按字符二元组相关度挑 ≤5 条记忆（相关度不足用 importance/新近补齐）+「他最近说过」≤2 条 → 放进动态块【关于浅仓月，你记得的】，**追加到最后一条 user 消息末尾**（`host/brain/context_blocks.py:83-104,158-191`）。**无缓存。**
+每轮步骤 2 **实时读库**拼出——关系行 + 按字符二元组相关度挑 ≤5 条记忆（相关度不足用 importance/新近补齐）+「他最近说过」≤2 条 → 放进动态块【关于用户，你记得的】，**追加到最后一条 user 消息末尾**（`host/brain/context_blocks.py:83-104,158-191`）。**无缓存。**
 
 **抽取**（`host/memory/extractor.py`）：每轮回复后台调度（`turn.py:602-628`）→ 0 token 闸门（太短/纯招呼/未到轮次不调模型，`:180-192`）→ aux 模型出 JSON（`memories/outdated/relationship`）→ `apply()`（`:260-313`）→ 无模型/失败退纯规则关系增量（`:316-333`）。节流默认 **20 轮/次**（`shared/config.py`；`progress-S4.md` D-005 裁决从 1 改 20）。容量 `memory.max_memories=300`，超了按 importance 最低、最旧删（`db.py:514-528`，**不区分手动/自动**）。
 
@@ -393,13 +393,13 @@ memory_export(db, *, character, user_key) -> {"ok", "json": str}   # v3
 | 编辑动作 | 影响 | 不影响 |
 |---|---|---|
 | 改/删**记忆条目** | 下一轮候选集与排序（二元组相关度 → importance → id）；最多注入 5 条 | 人设 md、system prompt、称呼规则、语气 |
-| 新增**手动记忆** | 若重要度足够或被相关度命中 → 下一轮进入【关于浅仓月，你记得的】 | 同上 |
+| 新增**手动记忆** | 若重要度足够或被相关度命中 → 下一轮进入【关于用户，你记得的】 | 同上 |
 | 改**关系数值**（若允许） | 每轮关系行（好感/信任/熟悉度/心情）；心情事件流水追加一条 | 人设；记忆条目本身 |
 | 改 `kind` | 只影响 UI 标签/语义（`MEMORY_KIND_LABELS`） | 注入正文（注入只打 `- 类型：内容` 前缀） |
 | 删除全部 | 注入只剩关系行 +「他最近说过」 | 聊天历史 messages（仍在） |
 
 - **结论**：编辑记忆 **不会改人设**、不会动 persona/system；影响面限于「她记得什么 + 关系行」，且**下一轮才生效**（本轮已装配的快照不变）。
-- 注入正文的标题由 `context_blocks.memory_title(user_name)` 决定（「关于浅仓月，你记得的」），取自 `persona.user_name`，窗口标题/预览应与之一致。
+- 注入正文的标题由 `context_blocks.memory_title(user_name)` 决定（「关于用户，你记得的」），取自 `persona.user_name`，窗口标题/预览应与之一致。
 
 ### 5.3 安全边界（编辑内容会成为 prompt 的一部分）
 

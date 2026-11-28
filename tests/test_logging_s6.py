@@ -172,7 +172,7 @@ def test_long_line_not_truncated() -> None:
     assert path is not None
     payload = {
         "trace": "ab12cd34ef567890",
-        "out": "浅仓同学，这么晚了还没有休息吗。" * 6,
+        "out": "你，这么晚了还没有休息吗。" * 6,
         "actions": ["smile", "idle01", "uziuzi04"],
         "hit": "body@(272,694)",
     }

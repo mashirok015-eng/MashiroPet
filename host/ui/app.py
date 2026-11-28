@@ -269,7 +269,7 @@ class UiIntegration(Integration):
         return {
             "character": self.character,
             "user_key": user_key,
-            "user_name": user_name or "浅仓月",
+            "user_name": user_name or "用户",
         }
 
     async def memory_snapshot(self, req_id: str = "") -> None:

@@ -298,7 +298,7 @@ Get-Content 'D:\mashiro dsh\app\_data\memory-audit.jsonl' -Encoding utf8 | Selec
 4. 看她是否自然提到乌龙茶/偏好。
 
 **预期**：
-- 注入预览 = **下一轮她实际会看到的那段**（与回合同源 `relationship.build_memory_block`，不是另拼一份）；标题「【关于浅仓月，你记得的】」，位置「最后一条 user 消息末尾」（不进 system，保护前缀缓存；无记忆时不占 token）；
+- 注入预览 = **下一轮她实际会看到的那段**（与回合同源 `relationship.build_memory_block`，不是另拼一份）；标题「【关于用户，你记得的】」，位置「最后一条 user 消息末尾」（不进 system，保护前缀缓存；无记忆时不占 token）；
 - 聊天那一轮她体现新记忆；记忆块生效**不需要重启**（每轮实时读库，改动下一轮生效）；
 - 关系行「关系：好感度 …/信任 …/熟悉度 …。当前心情：…」与记忆行同块注入；「他最近说过」最多 2 条。
 

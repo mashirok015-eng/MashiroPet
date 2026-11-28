@@ -3,7 +3,7 @@
 分工
 ----
 * :mod:`host.memory.db`         —— 唯一写库入口（表结构、窗口、记账）
-* :mod:`host.memory.relationship` —— 关系数值/心情/记忆块（进 prompt 的「关于浅仓月，你记得的」）
+* :mod:`host.memory.relationship` —— 关系数值/心情/记忆块（进 prompt 的「关于用户，你记得的」）
 * :mod:`host.memory.extractor`  —— aux 模型抽取长期记忆（+ 无模型时的纯规则兜底）
 * :mod:`host.memory.accounting` —— 额外调用账本（``extra-usage.jsonl``）
 

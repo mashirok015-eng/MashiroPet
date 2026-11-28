@@ -220,7 +220,7 @@ class MemoryExtractor:
         cfg: Any = None,
         *,
         user_key: str = "__default__",
-        user_name: str = "浅仓月",
+        user_name: str = "用户",
     ) -> None:
         self.client = client
         self.db = db

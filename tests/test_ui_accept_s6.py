@@ -486,7 +486,7 @@ def test_chat_and_bubble_share_authoritative_text() -> None:
     from host.ui.chat import ChatWindow
 
     residue = "那、"                                           # 结巴收敛后会被后处理删掉的残片
-    final = "那个……浅仓同学，已经快一点了。今天也辛苦你了。"
+    final = "那个……你，已经快一点了。今天也辛苦你了。"
     ui = _TurnCaptureUI.build([residue], final)
     result = asyncio.run(ui._run_turn("今天好累"))
     events = ui.inbox.drain()

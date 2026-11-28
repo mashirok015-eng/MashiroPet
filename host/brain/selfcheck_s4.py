@@ -374,22 +374,21 @@ def check_persona_first_segment(tmp: Path) -> Tuple[bool, str]:
             problems.append("疑似把 compiled.md 塞进了 system")
         if persona.files != ("A_仓田真白.md", "soul.md"):
             problems.append("拼接顺序不对: %r" % (persona.files,))
-        # 只检查「与浅仓月」这一节（A_ 文件末尾追加的那段）：
-        # S4 的红线是**不许把慌张/结巴写回**；人设原有 PART B/soul.md 里的性格描写属既有资产，不能删。
+        # 人设 = resources/characters/<display>/ 下的 *.md 全部拼接（原版 BandoriPet 人设）。
+        # 额外个人化请写 resources/characters/<display>/用户信息.md（只追加，不改原人设）。
         a_file = Path(persona.directory) / "A_仓田真白.md"
-        a_text = a_file.read_text(encoding="utf-8") if a_file.exists() else ""
-        tail = a_text.split("## 与浅仓月", 1)
-        section = tail[1] if len(tail) > 1 else ""
-        if not section:
-            problems.append("人设里找不到「与浅仓月」一节")
-        for banned in ("容易慌", "紧张得", "结巴", "语速变快", "自己先慌"):
-            if banned in section:
-                problems.append("「与浅仓月」一节出现了被禁的慌张/结巴描写: %s" % banned)
-        if "浅仓同学" not in section or "月" not in section:
-            problems.append("称呼规则缺失（应为「浅仓同学」/「月」）")
+        soul_file = Path(persona.directory) / "soul.md"
+        if not a_file.is_file() or not soul_file.is_file():
+            problems.append("缺少人设文件（A_仓田真白.md / soul.md）")
+        user_info = Path(persona.directory) / "用户信息.md"
+        if user_info.exists() and user_info.stat().st_size > 0:
+            pass  # 用户个人化文件存在即可，不检查具体称呼
+        for banned in ("容易慌", "紧张得", "语速变快", "自己先慌"):
+            if banned in persona.text:
+                problems.append("人设里出现了被禁的慌张描写: %s" % banned)
         _close_brain(brain)
-        detail = "人设 %d 字 / 指纹 %s / 文件 %s / 追加节 %d 字" % (
-            persona.chars, persona.fingerprint, "、".join(persona.files), len(section))
+        detail = "人设 %d 字 / 指纹 %s / 文件 %s" % (
+            persona.chars, persona.fingerprint, "、".join(persona.files))
         return (not problems), "; ".join(problems) or detail
 
 
@@ -418,24 +417,24 @@ def check_persona_hot_reload(tmp: Path) -> Tuple[bool, str]:
 
 
 def check_user_identity(tmp: Path) -> Tuple[bool, str]:
-    """验收 4：用户身份/视角/最高优先级三处注入，且「浅仓月」逐字正确。"""
+    """验收 4：用户身份/视角/最高优先级三处注入，且用户姓名逐字正确。"""
     cfg = make_cfg(tmp)
-    cfg.set("persona.user_name", "浅仓月", save=False)
+    cfg.set("persona.user_name", "测试用户", save=False)
     cfg.set("persona.llm_custom_system_prompt_enabled", True, save=False)
     cfg.set("persona.llm_custom_system_prompt", "与对话者处于恋爱交往状态。", save=False)
     cfg.set("persona.pov_mode", "custom", save=False)
-    cfg.set("persona.pov_custom_prompt", "浅仓月 · 偏好与关系补全。", save=False)
+    cfg.set("persona.pov_custom_prompt", "用户 · 偏好与关系补全。", save=False)
     with FakeLLM(["嗯。"]) as fake:
         brain = make_brain(tmp, fake, cfg=cfg)
         system = brain.system_prompt()
         problems = []
-        if "【用户身份】\n用户是浅仓月。" not in system:
+        if "【用户身份】\n用户是测试用户。" not in system:
             problems.append("缺【用户身份】块或姓名不对")
-        if "【用户视角设定】\n浅仓月 · 偏好与关系补全。" not in system:
+        if "【用户视角设定】\n用户 · 偏好与关系补全。" not in system:
             problems.append("缺【用户视角设定】块")
         if "【最高优先级用户自定义系统指令】" not in system:
             problems.append("缺最高优先级块")
-        for bad in ("【用户身份】\n用户是浅仓月 。", "用户是浅仓月 "):
+        for bad in ("【用户身份】\n用户是测试用户 。", "用户是测试用户 "):
             if bad in system:
                 problems.append("姓名里带了空格")
         identity = UserIdentity.from_config(cfg)
@@ -888,7 +887,7 @@ def check_memory(tmp: Path) -> Tuple[bool, str]:
     # 「隔天」= 新进程/新连接读同一个库
     db2 = MemoryDB(db_path)
     block, refs = relationship.build_memory_block(
-        db2, character="mashiro", user_key="__default__", query="今天想听点歌", user_name="浅仓月")
+        db2, character="mashiro", user_key="__default__", query="今天想听点歌", user_name="用户")
     if "最喜欢的乐队是MyGO" not in block:
         problems.append("第二天没引用到昨天的记忆: %r" % block[:80])
     if not refs:

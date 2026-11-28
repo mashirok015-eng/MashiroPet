@@ -997,7 +997,7 @@ esources/models_patched/README.md；原包 dig/models 0 改动。
 
 ## §47 2026-11-23 10:52 task-20 复核入库：聊天窗缺字根因修复（流式前缀分歧→最终文本校正）+ 调试行默认关
 
-- s6d 确定性复现根因：聊天窗只吃流式 delta，而 `turn.py:364-379` 只在 `preview.startswith(emitted)` 时发增量、`:447-451` 尾量补发也要求 `final_text.startswith(emitted)`；但 `clean_reply` 非前缀单调——「那、」发出后，后到「那、那个……」被结巴收敛+句首填充词删光 → preview 变空、delta 全停、尾量也不补（final 又不以「那、」开头）→ 聊天窗永久停在「真白：那、」。气泡/DB/日志走最终文本所以正常。真实 postprocess 复现：`deltas=['那、'] emitted='那、' final='浅仓同学，晚上好。'`（缺 9 字）。
+- s6d 确定性复现根因：聊天窗只吃流式 delta，而 `turn.py:364-379` 只在 `preview.startswith(emitted)` 时发增量、`:447-451` 尾量补发也要求 `final_text.startswith(emitted)`；但 `clean_reply` 非前缀单调——「那、」发出后，后到「那、那个……」被结巴收敛+句首填充词删光 → preview 变空、delta 全停、尾量也不补（final 又不以「那、」开头）→ 聊天窗永久停在「真白：那、」。气泡/DB/日志走最终文本所以正常。真实 postprocess 复现：`deltas=['那、'] emitted='那、' final='你，晚上好。'`（缺 9 字）。
 - 修复（4 文件 + 2 文档，已提交 `7c4587e`）：`host/ui/chat.py` `begin_stream` 记正文起点 + `end_stream(final_text)` 用权威最终文本**整段替换**流式正文（逐字一致；流未开始给 final 则补完整行；None 保持旧行为）+ `_fmt` 显式字体族回退链；`host/ui/app.py` `turn_done` 新增 `reply`=助手最终文本（`text` 仍为用户输入）、`delta_end` 不再提前收尾、主动台词补 turn_done 防流式状态卡死；`shared/config.py` 新增 `ui.debug_turn_notes` **默认 False**（用户要求：`(动作：…) outcome=…` 调试行默认不显示）。
 - **首脑独立复核**：`test_ui_s6` **72 项 ALL PASS**；记忆 UI 138、bubble_sync 8、integrate_quit 6、settings 78 全 PASS；diff review 通过。
 - 待：S2 **task-18（连眨两次）** 交付 → 复核提交 → 通知用户重启验收。
@@ -1380,8 +1380,8 @@ esources/models_patched/README.md；原包 dig/models 0 改动。
 
 ### 记忆注入 vs LLM 架构（用户关心，已复核）
 - 用户原则：「LLM 架构优势在于省 token；只检查记忆注入会不会打架，要改也不要注入一堆上下文」。
-- **结论：不打架**。记忆是**动态块**，只在「有记忆时」追加到**最后一条 user 消息末尾**（`【关于浅仓月，你记得的】`），不进 system、不破坏前缀缓存；无记忆时 0 token。人设/用户身份/用户视角在 system 固定段，天然权威。
-- 「用户是月之森的学生」与 `resources/characters/仓田真白/A_仓田真白.md` 末尾「与浅仓月」节（月之森女子学园高二A组学生）**一致**，重复但不冲突；嫌重复可在记忆窗删该条（v2 可编辑），或后续做「抽取端与人设去重」的零注入优化。
+- **结论：不打架**。记忆是**动态块**，只在「有记忆时」追加到**最后一条 user 消息末尾**（`【关于用户，你记得的】`），不进 system、不破坏前缀缓存；无记忆时 0 token。人设/用户身份/用户视角在 system 固定段，天然权威。
+- 「用户是月之森的学生」与 `resources/characters/仓田真白/A_仓田真白.md` 末尾「与用户」节（月之森女子学园高二A组学生）**一致**，重复但不冲突；嫌重复可在记忆窗删该条（v2 可编辑），或后续做「抽取端与人设去重」的零注入优化。
 - Lead 曾加 system【长期记忆说明】稳定段 → 按用户省 token 原则**已回退**（`5dcf2fd`）；正常对话注入结构/长度恢复原样，brain 测试全绿。
 
 

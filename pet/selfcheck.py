@@ -1,4 +1,4 @@
-﻿"""S2 载体的自证脚本（task-cards.md S2 卡要求的那三条命令）。
+"""S2 载体的自证脚本（task-cards.md S2 卡要求的那三条命令）。
 
 用法::
 
@@ -356,7 +356,7 @@ def cmd_bubble(args: argparse.Namespace) -> int:
         bubble = BubbleWindow(renderer.widget)
         bubble.attach_pet_window(renderer.widget)
 
-        text = "浅仓同学，今天也一起加油吧。"
+        text = "你，今天也一起加油吧。"
         bubble.show_text(text, ttl_ms=1200, mode="replace")
         for _ in range(20):
             renderer.process_events()
@@ -383,7 +383,7 @@ def cmd_bubble(args: argparse.Namespace) -> int:
         print(f"ttl 到期后可见    : {bubble.isVisible()}（opacity={bubble.windowOpacity():.2f}）")
 
         has_text = int(stats["opaque_pixels"]) > 500
-        appended_ok = "追加一句" in appended and "浅仓同学" in appended
+        appended_ok = "追加一句" in appended and "你" in appended
         hidden_ok = not bubble.isVisible()
         ok = has_text and appended_ok and hidden_ok
         print("预算              : 有字（不透明像素 > 500）、append 生效、ttl 后隐藏")

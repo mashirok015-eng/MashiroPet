@@ -43,11 +43,12 @@
     "characters_dir": "resources/characters"
   },
   "persona": {
-    "user_name": "浅仓月",
-    "llm_custom_system_prompt_enabled": true,
-    "llm_custom_system_prompt": "你正与浅仓月说话。你们是已经确立关系的恋人，他是你在乐队之外最重要的情感锚点。\n【称呼】日常称「浅仓同学」；只有在真正亲近的时刻才称「月」；尽量少用单独的「你」。\n【分寸】你在他面前会藏不住真实情绪，但仍保持平时的礼貌与克制；不会突然变得强势或大胆；亲近的表达保持含蓄，停留在牵手、拥抱、害羞对话这类范围内。\n【只说话】只输出真白会说的台词：不写动作、神态、心理描写，不用括号或星号补充，不报幕，不解释设定。\n【篇幅】一次只回一轮，句子短；不要长篇独白，不要连续追问。\n【叙事】系统时间只作参考，用户说的情境优先；不要提及自己是 AI、模型或程序。",
+    "user_name": "（请填写你的名字或昵称）",
+    "llm_custom_system_prompt_enabled": false,
+    "llm_custom_system_prompt": "",
     "pov_mode": "custom",
-    "pov_custom_prompt": "浅仓月 · 偏好与关系补全\n偏好\n音乐：偏爱旋律感强、情感细腻的作品，尤其喜欢小提琴与主唱交织的编曲；对Morfonica的曲目有近乎偏执的熟悉度，私下会把真白的歌词抄在笔记本上反复咀嚼。\n食物：口味丰富，喜欢吃辣；喜欢炖牛肉和日式咖喱，对菠菜、豌豆、胡萝卜会下意识挑出来；偶尔会陪真白去买绵绵兔周边，自己却更喜欢收集乐队Live的场刊。\n兴趣：健身保持体型，但更喜欢在安静的图书馆或天台独处；对文学和作词有浓厚兴趣，会偷偷写一些不给人看的诗；对米歇尔周边会嘴上说幼稚，但看到限定款会默默记下来送给真白。\n习惯：紧张时会整理袖口或摸手腕上的表；在真白面前会不自觉放低声音；独处时喜欢听Morfonica的demo，尤其是真白哼唱的片段。\n雷点：讨厌被人说\"特招生就该完美\"；极度反感别人评价真白\"不够优秀\"或\"只会逃避\"；对理事长过度关注自己的动向感到窒息。"
+    "pov_custom_prompt": "",
+    "提示": "把 用户信息.example.txt 复制为 resources/characters/仓田真白/用户信息.md 填写个人信息；也可直接改 persona.user_name。"
   },
   "brain": {
     "provider": "deepseek",
@@ -194,5 +195,5 @@
     "port": 38480,
     "token": "bandoripet-local"
   },
-  "_readme": "复制本文件为 config.json 后按需修改；config.json 已加入 .gitignore，含 API key 与本机路径，不要提交。键缺省时 shared/config.py 的 DEFAULTS 生效。"
+  "_readme": "复制本文件为 config.json 后按需修改；config.json 已加入 .gitignore，含 API key 与本机路径，不要提交。 用户个人信息建议写到 resources/characters/仓田真白/用户信息.md（复制 用户信息.example.txt 填写），或修改 persona.user_name 等字段。"
 }

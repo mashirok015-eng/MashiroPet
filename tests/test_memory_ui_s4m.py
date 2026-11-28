@@ -359,7 +359,7 @@ def test_injection_preview_same_source_real() -> None:
             db, character="mashiro", user_key="__default__", conv_id=conv, query=query)
         expected_text, expected_refs = relationship.build_memory_block(
             db, character="mashiro", user_key="__default__", conv_id=conv, query=query,
-            user_name="浅仓月",
+            user_name="用户",
             max_facts=DEFAULTS["memory"].get("max_facts", 5),
             max_recent=DEFAULTS["memory"].get("max_recent", 2),
             include_state=True,
@@ -370,12 +370,12 @@ def test_injection_preview_same_source_real() -> None:
         check("preview_same_source_refs_equal", preview["refs"] == expected_refs,
               f"refs={preview['refs']}")
         check("preview_title_from_context_blocks",
-              preview["title"] == memory_title("浅仓月"), f"title={preview['title']}")
+              preview["title"] == memory_title("用户"), f"title={preview['title']}")
         check("preview_has_all_three_sections",
               preview["has_state"] and preview["has_memories"] and preview["has_recent"],
               f"state={preview['has_state']} memories={preview['has_memories']} recent={preview['has_recent']}")
         check("preview_block_text_wrapped_with_title",
-              preview["block_text"].startswith("【关于浅仓月，你记得的】")
+              preview["block_text"].startswith("【关于用户，你记得的】")
               and preview["text"] in preview["block_text"],
               f"block_head={preview['block_text'][:24]!r}")
         check("preview_est_chars_matches_text",
@@ -548,7 +548,7 @@ def test_window_apply_snapshot_and_query() -> None:
         check("window_preview_rendered_same_source",
               "关系：" in preview_text and "你记得这些：" in preview_text
               and "他最近说过：" in preview_text
-              and "【关于浅仓月，你记得的】" in preview_text,
+              and "【关于用户，你记得的】" in preview_text,
               f"preview_head={preview_text.splitlines()[:1]}")
         check("window_preview_meta_says_same_source",
               "build_memory_block" in win.preview_meta.text()
@@ -868,7 +868,7 @@ def test_uiintegration_async_memory_wrappers() -> None:
     inbox = Mailbox()
     ui = UiIntegration(cfg, inbox)
     ui.brain = SimpleNamespace(db=db, user_key="__default__",
-                               runner=SimpleNamespace(user_name="浅仓月"),
+                               runner=SimpleNamespace(user_name="用户"),
                                display_name="仓田真白")
     loop_thread = AsyncLoopThread("memory-test")
     loop_thread.start()
@@ -917,7 +917,7 @@ def test_uiintegration_async_memory_wrappers() -> None:
 
     ui_broken = UiIntegration(cfg, Mailbox())
     ui_broken.brain = SimpleNamespace(db=_BrokenDB(), user_key="__default__",
-                                      runner=SimpleNamespace(user_name="浅仓月"),
+                                      runner=SimpleNamespace(user_name="用户"),
                                       display_name="仓田真白")
     loop_thread3 = AsyncLoopThread("memory-test-broken")
     loop_thread3.start()
@@ -1435,7 +1435,7 @@ def test_uibridge_memory_write_end_to_end() -> None:
     bridge = UiBridge(cfg, _args(tmp))
     ui = UiIntegration(cfg, bridge.inbox)
     ui.brain = SimpleNamespace(db=db, user_key="__default__",
-                               runner=SimpleNamespace(user_name="浅仓月"),
+                               runner=SimpleNamespace(user_name="用户"),
                                display_name="仓田真白")
     bridge.integration = ui
     bridge.loop_thread = AsyncLoopThread("memory-write-test")
@@ -1542,7 +1542,7 @@ def test_uiintegration_memory_write_wrappers() -> None:
         inbox = Mailbox()
         ui = UiIntegration(cfg, inbox)
         ui.brain = SimpleNamespace(db=db, user_key="__default__",
-                                   runner=SimpleNamespace(user_name="浅仓月"),
+                                   runner=SimpleNamespace(user_name="用户"),
                                    display_name="仓田真白")
         _asyncio.run(ui.memory_write("w-1", {"op": "add", "kind": "manual",
                                              "content": "wrapper 新增记忆",
@@ -1576,7 +1576,7 @@ def test_uiintegration_memory_write_wrappers() -> None:
 
         ui_broken = UiIntegration(cfg, Mailbox())
         ui_broken.brain = SimpleNamespace(db=_BrokenDB(), user_key="__default__",
-                                          runner=SimpleNamespace(user_name="浅仓月"),
+                                          runner=SimpleNamespace(user_name="用户"),
                                           display_name="仓田真白")
         _asyncio.run(ui_broken.memory_write("w-bad", {"op": "add", "kind": "manual",
                                                      "content": "坏库测试内容"}))

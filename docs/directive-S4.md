@@ -167,7 +167,7 @@ S3b 一落地就删你那份、只留 re-export，**不要两边都维护**（�
 | `app/resources/prompt.json`（56,044 B） | 动作词表**源 B**：`core_tags`(15) + `characters.<id>.{identity, action_rules, tags}`（62 角色） |
 | `app/resources/motion_glossary.json` | **我新建的释义表**：47 条，`{meaning, emotion, source, confidence}` |
 | `app/resources/outfit.json` / `band.json` | 角色显示名 / 分组 |
-| `app/resources/characters/<中文名>/{A_*.md, soul.md}` | 人设（62 个齐全，真白末尾已有「与浅仓月」一节） |
+| `app/resources/characters/<中文名>/{A_*.md, soul.md}` | 人设（62 个齐全，真白末尾已有「与用户」一节） |
 
 `resources/**` 归首脑，**你只读**（人设改动的例外见 S7 卡）。`resources/index/model_index.json` **不存在**，别等它。
 

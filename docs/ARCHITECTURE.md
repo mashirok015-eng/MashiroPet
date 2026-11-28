@@ -101,7 +101,7 @@
 | ADR-007 | 感知 = 窗口/进程/空闲，不截图 | 成本/隐私 | 中（将来可加按需截图） |
 | ADR-008 | **载体 = 移植 BandoriPet 载体层**（Live2D-v2-Lua + lupa + QOpenGLWidget），**不自研引擎**；用 `Renderer` 接口隔离，将来可换 live2d-py / native 插件 | 不重复造轮子：格式解析、穿透、动作编排它都做完了 | 中（接口隔离后切换成本 = 重写一个实现） |
 | ADR-009 | 资源库 = 目录优先 + 索引缓存；`.zst` 可选 | 开发期好调试，发布期省 inode | 高 |
-| ADR-010 | 人设源 = **pet 原生** `characters/<中文名>/{A_*.md, soul.md}`；浅仓月走配置三处 | 用户要求保住 pet 结构；`compiled.md` 是另一套实现（见 §10.3） | 中 |
+| ADR-010 | 人设源 = **pet 原生** `characters/<中文名>/{A_*.md, soul.md}`；用户走配置三处 | 用户要求保住 pet 结构；`compiled.md` 是另一套实现（见 §10.3） | 中 |
 | ADR-011 | M0 总线用 **stdlib asyncio + 换行分隔 JSON**（非 WebSocket），保留 `Transport` 边界 | 零依赖先把双进程跑通；Envelope 语义与 WS 版一致，M1 可无痛切换 | 高（只改 `bus.py` 的读写两处） |
 | ADR-012 | M0 **不引入 PySide6**；Qt 事件循环在 M1 由 pet/host 各自接入（QThread + asyncio loop） | 骨架可独立跑测试，不必先起 GUI | 高 |
 
@@ -463,28 +463,28 @@ resources/characters/<中文显示名>/        # 目录名 = outfit.json 的 dis
 ```
 关系记忆/跨会话摘要**追加到最后一条 user message 末尾**（不塞 system，保前缀缓存）。
 
-### 10.3 用户身份：浅仓月（这是唯一需要「加人」的地方）
+### 10.3 用户身份：用户（这是唯一需要「加人」的地方）
 
 **配置三处**（pet 原生机制，代码零改动）：
 
 | 配置键 | 注入成 | 代码位置 |
 |---|---|---|
-| `user_name = "浅仓月"`（不带空格） | `【用户身份】\n用户是浅仓月。` | `llm_manager.py:691` |
+| `user_name = "用户"`（不带空格） | `【用户身份】\n用户是用户。` | `llm_manager.py:691` |
 | `llm_custom_system_prompt`（现成那段「与对话者处于恋爱交往状态……」） | `【最高优先级用户自定义系统指令】` | `build_system_prompt` |
-| `pov_mode = "custom"` + `pov_custom_prompt`（现成那段「浅仓月 · 偏好与关系补全」） | `【用户视角设定】` | `:693-695` |
+| `pov_mode = "custom"` + `pov_custom_prompt`（现成那段「用户 · 偏好与关系补全」） | `【用户视角设定】` | `:693-695` |
 
-**人设文件里只加了一节**（不替换、不重排）：`A_仓田真白.md` 末尾追加 `## 与浅仓月（用户本人）`，7,186 → 8,089 字符，其余一字未动。内容来源与取舍见 `resources/characters/persona-notes.md`：
+**人设文件里只加了一节**（不替换、不重排）：`A_仓田真白.md` 末尾追加 `## 与用户（用户本人）`，7,186 → 8,089 字符，其余一字未动。内容来源与取舍见 `resources/characters/persona-notes.md`：
 
 | 取自用户提供的人设包 | 保留 | 剔除 |
 |---|---|---|
-| `key_life_events.md`「事件十二：与浅仓月的相遇与交往」 | 身份设定、初遇共鸣 → 看演出转折 → 深入了解 → 确立关系、情感影响 | — |
-| `relationship_dynamics.md`「浅仓月（… / 恋人）」 | 互为镜像、情感动态、关键互动、信任/冲突、这段关系的意义 | **「提到他时容易结巴、语速变快」「叫他'浅、浅仓同学'，叫出口后自己先慌一下」等慌张/结巴描写** |
+| `key_life_events.md`「事件十二：与用户的相遇与交往」 | 身份设定、初遇共鸣 → 看演出转折 → 深入了解 → 确立关系、情感影响 | — |
+| `relationship_dynamics.md`「用户（… / 恋人）」 | 互为镜像、情感动态、关键互动、信任/冲突、这段关系的意义 | **「提到他时容易结巴、语速变快」「叫他'浅、你'，叫出口后自己先慌一下」等慌张/结巴描写** |
 
 **称呼规则**（写进该节，也是全局规则）：
 
 | 场合 | 称呼 |
 |---|---|
-| 日常 | 「浅仓同学」（中规中矩，最常用） |
+| 日常 | 「你」（中规中矩，最常用） |
 | 亲密时 | 「月」（更进一步的意思，**不常用**，留到真正亲近的场合） |
 | — | **尽量少用单独的「你」** —— 用称呼比用「你」更有实感 |
 
@@ -540,7 +540,7 @@ resources/
   characters/<中文显示名>/                # ★ pet 原生格式（62 个角色已就位）
       A_<名>.md                        # 客观档案 + 人格
       soul.md                          # 内在核心
-      persona-notes.md                 # （仅真白）记录「与浅仓月」一节的来源与取舍
+      persona-notes.md                 # （仅真白）记录「与用户」一节的来源与取舍
   audio_reference/{<voice_id>.mp3…}      # 8 条参考音频
   tts/{voices.json, gsv-provider.json, spec/, tools/}
   outfit.json                            # {characters:{<id>:{display, costumes:{<cid>:<名称>}}}}
@@ -584,11 +584,11 @@ settings_kv(key, value)          -- 只放不适合进 config.json 的运行态
              "click_through":true, "hit_alpha_threshold":8, "multi_open_reserved":false },
   "models":{ "active_character":"mashiro", "active_costume":"casual-2023", "preload_next":true,
              "characters_dir":"resources/characters" },
-  "persona": { "user_name":"浅仓月",
+  "persona": { "user_name":"用户",
                "llm_custom_system_prompt_enabled":true,
                "llm_custom_system_prompt":"与对话者处于恋爱交往状态，你扮演仓田真白……",
                "pov_mode":"custom",
-               "pov_custom_prompt":"浅仓月 · 偏好与关系补全……" },
+               "pov_custom_prompt":"用户 · 偏好与关系补全……" },
   "brain": { "provider":"deepseek", "base_url":"…", "model":"…", "aux_model":"…",
              "api_mode":"chat_completions", "history_limit":40, "auto_continue":false,
              "thinking":false, "action_tag_max_per_turn":1 },

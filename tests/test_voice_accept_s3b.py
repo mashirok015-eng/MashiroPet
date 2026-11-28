@@ -61,7 +61,7 @@ def test_tts_track_rules() -> None:
     check_true("朗读轨开关 ENABLED=True", tts_text.ENABLED is True and tts_text.is_enabled() is True)
     check("空文本 → 空", n(""), "")
     # 句首填充词逐轮剥离；正文「あの子/あの日」不误伤
-    check("句首填充词剥离（あ、あの…）", n("あ、あの…浅仓さん、こんばんは…"), "浅仓さん、こんばんは……")
+    check("句首填充词剥离（あ、あの…）", n("あ、あの…用户さん、こんばんは…"), "用户さん、こんばんは……")
     check("填充词+省略号整段剥离", n("あのー……そうですね。"), "そうですね。")
     check("正文「あの子」不误伤", n("あの子は私の友達です。"), "あの子は私の友達です。")
     check("正文「あの日」不误伤", n("あの日のことは忘れない。"), "あの日のことは忘れない。")
@@ -145,7 +145,7 @@ def test_text_track_persona() -> None:
     check("文本轨：「诶」保留（不算填充词）", clean("诶，真的吗？"), "诶，真的吗？")
     check("文本轨：「欸」保留", clean("欸？那个孩子是谁？"), "欸？那个孩子是谁？")
     check_true("文本轨：clean_reply 仍保留省略号（人设停顿不被删光）",
-               "……" in clean("浅仓同学……晚上好……"))
+               "……" in clean("你……晚上好……"))
     check_true("文本轨：_FILLER_ELLIPSIS_RE 规则仍在（防回退）",
                hasattr(postprocess, "_FILLER_ELLIPSIS_RE"))
 

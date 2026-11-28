@@ -1,7 +1,7 @@
 # 人设文件说明（pet 原生格式）
 
 > **TL;DR（真白）**：用 `app\resources\characters\仓田真白\` 下的这一对 ——
-> `A_仓田真白.md`（8,016 字符，末尾有「与浅仓月」节）+ `soul.md`（1,865 字符）。
+> `A_仓田真白.md`（8,016 字符，末尾有「与用户」节）+ `soul.md`（1,865 字符）。
 > 代码里写 `PersonaLoader().load_for("mashiro")`（会自动解析成中文目录名）；
 > **不要** `load("mashiro")`（目录名是中文，会报找不到），**也不要**用
 > `docs\inputs\persona-astrbot\compiled.md`（QQ bot 的另一套结构，仅参考）。
@@ -29,22 +29,22 @@ pet 原生就有三条用户身份注入（`llm_manager.build_system_prompt`）�
 | `pov_mode="custom"` + `pov_custom_prompt` | `【用户视角设定】\n{pov_custom_prompt}` | `:693-695` |
 | `llm_custom_system_prompt`（+ `_enabled`） | `【最高优先级用户自定义系统指令】` | `build_system_prompt` |
 
-本项目取值：`user_name = "浅仓月"`（不带空格）、`pov_mode = "custom"`、`pov_custom_prompt` 用现成那段「浅仓月 · 偏好与关系补全」、`llm_custom_system_prompt` 用现成那段「与对话者处于恋爱交往状态……」。
+本项目取值：`user_name = "用户"`（不带空格）、`pov_mode = "custom"`、`pov_custom_prompt` 用现成那段「用户 · 偏好与关系补全」、`llm_custom_system_prompt` 用现成那段「与对话者处于恋爱交往状态……」。
 
 ## 3. 唯一被改动的人设文件
 
-`resources/characters/仓田真白/A_仓田真白.md` 末尾追加了一节 `## 与浅仓月（用户本人）`（7,186 → 8,089 字符，其余一字未动）。
+`resources/characters/仓田真白/A_仓田真白.md` 末尾追加了一节 `## 与用户（用户本人）`（7,186 → 8,089 字符，其余一字未动）。
 
 | 来源 | 保留 | 剔除 |
 |---|---|---|
-| 用户提供的人设包 `sections/key_life_events.md` 「事件十二：与浅仓月的相遇与交往」 | 身份设定、初遇共鸣、看演出转折、深入了解、确立关系、情感影响 | — |
-| 同上 `sections/relationship_dynamics.md` 「浅仓月（… / 恋人）」 | 互为镜像、情感动态、关键互动、信任/冲突、这段关系的意义 | 「提到他时容易结巴、语速变快或突然变小声」「叫他'浅、浅仓同学'，叫出口后常自己先慌一下」等**慌张/结巴描写**（用户明确要求不加，怀疑是语音结巴的来源之一） |
+| 用户提供的人设包 `sections/key_life_events.md` 「事件十二：与用户的相遇与交往」 | 身份设定、初遇共鸣、看演出转折、深入了解、确立关系、情感影响 | — |
+| 同上 `sections/relationship_dynamics.md` 「用户（… / 恋人）」 | 互为镜像、情感动态、关键互动、信任/冲突、这段关系的意义 | 「提到他时容易结巴、语速变快或突然变小声」「叫他'浅、你'，叫出口后常自己先慌一下」等**慌张/结巴描写**（用户明确要求不加，怀疑是语音结巴的来源之一） |
 
 **称呼规则**（写进该节，也是全局规则）：
 
 | 场合 | 称呼 |
 |---|---|
-| 日常 | 「浅仓同学」 |
+| 日常 | 「你」 |
 | 亲密时 | 「月」（表示更进一步，不常用，留到真正亲近的场合） |
 | — | **尽量少用单独的「你」**（用称呼比用「你」更有实感） |
 

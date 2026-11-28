@@ -217,12 +217,12 @@ def test_cross_character_memories_do_not_leak() -> None:
         db = MemoryDB(tmp / "m.db")
         assert db.add_memory("mashiro", "__default__", "preference", "最喜欢MyGO的春日影", 90)
         assert db.add_memory("yukina", "__default__", "preference", "最喜欢Roselia的歌曲", 95)
-        assert db.add_memory("__global__", "__default__", "profile", "用户叫浅仓月", 100)
+        assert db.add_memory("__global__", "__default__", "profile", "用户叫用户", 100)
 
         block_m, refs_m = relationship.build_memory_block(
-            db, character="mashiro", user_key="__default__", query="乐队", user_name="浅仓月")
+            db, character="mashiro", user_key="__default__", query="乐队", user_name="用户")
         assert "MyGO" in block_m                     # 本角色记忆可见
-        assert "浅仓月" in block_m                    # __global__ 可见
+        assert "用户" in block_m                    # __global__ 可见
         assert "Roselia" not in block_m               # 其它角色记忆不得混入
 
         rows = db.search_memories("__default__", limit=100)
@@ -232,9 +232,9 @@ def test_cross_character_memories_do_not_leak() -> None:
 
         # 反向：从 yukina 视角看，也不能串到 mashiro 的记忆
         block_y, _refs_y = relationship.build_memory_block(
-            db, character="yukina", user_key="__default__", query="乐队", user_name="浅仓月")
+            db, character="yukina", user_key="__default__", query="乐队", user_name="用户")
         assert "Roselia" in block_y
-        assert "浅仓月" in block_y
+        assert "用户" in block_y
         assert "MyGO" not in block_y
         db.close()
     finally:
@@ -245,12 +245,12 @@ def test_global_still_visible_for_each_character() -> None:
     tmp = scratch("global")
     try:
         db = MemoryDB(tmp / "m.db")
-        assert db.add_memory("__global__", "__default__", "profile", "用户叫浅仓月", 100)
+        assert db.add_memory("__global__", "__default__", "profile", "用户叫用户", 100)
         for character in ("mashiro", "yukina"):
             block, refs = relationship.build_memory_block(
                 db, character=character, user_key="__default__", query="",
-                user_name="浅仓月")
-            assert "用户叫浅仓月" in block, character
+                user_name="用户")
+            assert "用户叫用户" in block, character
             assert len(refs) == 1, character
         db.close()
     finally:

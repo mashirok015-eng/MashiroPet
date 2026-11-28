@@ -1,4 +1,4 @@
-"""关系状态与「关于浅仓月，你记得的」块。
+"""关系状态与「关于用户，你记得的」块。
 
 三层，照 ``ARCHITECTURE.md`` §12 与参照 bot 的 ``owner_memory``：
 
@@ -169,7 +169,7 @@ def affection_label(value: int) -> str:
 
 
 def display_user_name(user_name: str = "") -> str:
-    return str(user_name or "").strip() or "浅仓月"
+    return str(user_name or "").strip() or "用户"
 
 
 # --------------------------------------------------------------------------- #
@@ -396,12 +396,12 @@ def build_memory_block(
     user_key: str = DEFAULT_USER_KEY,
     conv_id: Optional[int] = None,
     query: str = "",
-    user_name: str = "浅仓月",
+    user_name: str = "用户",
     max_facts: int = 5,
     max_recent: int = 2,
     include_state: bool = True,
 ) -> Tuple[str, List[Dict[str, Any]]]:
-    """产出「关于浅仓月，你记得的」的正文，以及本次用到的记忆引用（进 trace）。
+    """产出「关于用户，你记得的」的正文，以及本次用到的记忆引用（进 trace）。
 
     取不到就返回空串 —— 空块不占 token（``context_blocks`` 会跳过）。
     """

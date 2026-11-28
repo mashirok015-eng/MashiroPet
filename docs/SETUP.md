@@ -141,6 +141,26 @@ run.cmd --ui --spawn-pet
 
 ---
 
+## 4.5 填写你的用户信息（可选，建议）
+
+人设默认使用 BandoriPet 3.2.0 原版 `resources/characters/仓田真白/{A_仓田真白.md, soul.md}`，不带任何个人化内容。
+要让模型知道「你是谁」，推荐用末尾追加的方式：
+
+```powershell
+copy resources\characters\用户信息.example.txt resources\characters\仓田真白\用户信息.md
+notepad resources\characters\仓田真白\用户信息.md
+```
+
+- 模板内容参考：称呼 / 身份 / 偏好 / 相处习惯；填写后重启应用（运行中改也会 mtime 热加载）。
+- 加载规则：`resources/characters/<显示名>/` 下所有 `*.md` 按文件名排序拼接为 system 第一段，
+  `用户信息.md` 排在 `soul.md` 之后，属于「只在末尾追加」，不破坏原人设。
+- `用户信息.md` 已在 `.gitignore` 中，不会被提交。
+- 备选：`config.json` 的 `persona.user_name`（基础称呼，注入「用户是<名字>」）、
+  `persona.llm_custom_system_prompt_enabled` + `persona.llm_custom_system_prompt`（最高优先级自定义指令，默认关闭）、
+  `persona.pov_mode=custom` + `persona.pov_custom_prompt`（用户视角/偏好补全，默认为空）。
+
+---
+
 ## 5. 配置 TTS（语音输出，可选）
 
 ### 5.1 安装 GPT-SoVITS

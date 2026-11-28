@@ -48,8 +48,8 @@ app/
 | 3 | 动作/表情用**文本标签** `[tag]`，不用 tool call | 兼容不支持 tools 的模型 + 延迟低 |
 | 4 | 动作词表**双源动态生成**（`pet.ready` × `prompt.json`） | 修掉原版 62 条手写表的维护地狱 |
 | 5 | 人设 = **pet 原生** `characters\<中文名>\{A_*.md, soul.md}` | 用户明确要求保住 pet 结构；`compiled.md` 是另一套实现，**不要塞进 system** |
-| 6 | 浅仓月 = **用户身份**，走配置三处（`user_name` / `llm_custom_system_prompt` / `pov_mode+pov_custom_prompt`） | pet 原生机制，代码零改动 |
-| 7 | 称呼：日常「浅仓同学」，亲密「月」，**少用裸「你」** | 用户指定；「月」不常用 |
+| 6 | 用户 = **用户身份**，走配置三处（`user_name` / `llm_custom_system_prompt` / `pov_mode+pov_custom_prompt`） | pet 原生机制，代码零改动 |
+| 7 | 称呼：日常「你」，亲密「月」，**少用裸「你」** | 用户指定；「月」不常用 |
 | 8 | 人设里**不要**写「容易慌/紧张/结巴/叫完自己先慌」 | 用户判断这是 TTS 结巴的来源之一 |
 | 9 | TTS = **GPT-SoVITS api_v2（9880）**，非流式短句 + 分句队列 | 契约、权重、8 条参考音频都在 `resources/tts/` |
 | 10 | ASR = **自建本地**（KWS + VAD + faster-whisper） | 用户没接触过 ASR，没有现成服务 |
@@ -122,7 +122,7 @@ PersonaLoader().load_for("mashiro")      # → display "仓田真白" → files 
 ```
 `load_for()` 会经 `resources/outfit.json` 把 `mashiro` 解析成中文目录名；
 **直接 `load("mashiro")` 会报「找不到人设目录」**——目录名是中文 display 名，这就是最容易踩的一脚。
-实测：9,883 字符 / 指纹 `51996be7` / 已含「与浅仓月」追加节。
+实测：9,883 字符 / 指纹 `51996be7` / 已含「与用户」追加节。
 
 ### 7.2 别把「慌张/结巴」写回人设
 用户明确判断：人设里「容易慌、紧张」「叫完自己先慌」这类描写**可能就是语音一直结巴的来源**。

@@ -1,17 +1,17 @@
-"""用户身份注入：浅仓月（配置三处，代码零改动 —— pet 原生机制）。
+"""用户身份注入：用户（配置三处，代码零改动 —— pet 原生机制）。
 
 注入成（``ARCHITECTURE.md`` §10.3 的原文，**逐字**）：
 
 =====================================  =====================================
 配置                                   注入
 =====================================  =====================================
-``persona.user_name``                  ``【用户身份】\\n用户是浅仓月。``
+``persona.user_name``                  ``【用户身份】\\n用户是用户。``
 ``persona.llm_custom_system_prompt``   ``【最高优先级用户自定义系统指令】\\n…``
 ``persona.pov_mode=custom`` +          ``【用户视角设定】\\n…``
 ``persona.pov_custom_prompt``
 =====================================  =====================================
 
-> 两段 prompt 的正文（「与对话者处于恋爱交往状态……」/「浅仓月 · 偏好与关系补全」）
+> 两段 prompt 的正文（「与对话者处于恋爱交往状态……」/「用户 · 偏好与关系补全」）
 > 属于**配置值**，归首脑从 BandoriPet 配置迁移；本模块只负责拼装与顺序，
 > 缺值时不注入空块（空块会白占 token，还会让模型以为设定被删了）。
 """
@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, List, Optional
 
-DEFAULT_USER_NAME = "浅仓月"
+DEFAULT_USER_NAME = "你"
 
 TITLE_IDENTITY = "【用户身份】"
 TITLE_CUSTOM = "【最高优先级用户自定义系统指令】"

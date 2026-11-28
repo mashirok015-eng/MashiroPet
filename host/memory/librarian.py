@@ -80,7 +80,7 @@ __all__ = [
 GLOBAL_CHARACTER = str(getattr(relationship, "GLOBAL_CHARACTER", "__global__") or "__global__")
 
 DEFAULT_USER_KEY = str(getattr(relationship, "DEFAULT_USER_KEY", "__default__") or "__default__")
-DEFAULT_USER_NAME = "浅仓月"
+DEFAULT_USER_NAME = "用户"
 
 #: 列表分页默认/上限（本地 SQLite，300 条量级 <5ms；设计稿 §4.2 取 50）
 DEFAULT_LIMIT = 50

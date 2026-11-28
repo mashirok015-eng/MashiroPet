@@ -218,7 +218,7 @@ def test_history_prompt_contains_tags() -> None:
     """端到端：真实历史行进入 messages 时 assistant 回复带标签（模型才能模仿格式）。"""
     rows = [
         {"role": "user", "content": "晚上好"},
-        {"role": "assistant", "content": "晚上好，浅仓同学。", "actions_json": "[]"},
+        {"role": "assistant", "content": "晚上好，你。", "actions_json": "[]"},
         {"role": "user", "content": "今天过得怎么样"},
     ]
     resolver = lambda content: prompt_mod.tag_for_text(content, _pool())   # noqa: E731

@@ -872,7 +872,7 @@ def run_e2e_report() -> int:
     inst.proactive = scheduler
     inst.proactive_gen = ProactiveGenerator(
         FakeLLM("（她轻轻叹了口气）……都这个点了，早点休息好不好？[thinking01]"),
-        inst.cfg, character=inst.character, display_name="仓田真白", user_name="浅仓月",
+        inst.cfg, character=inst.character, display_name="仓田真白", user_name="用户",
         fallback_lines=["（她碰了碰你）……还在忙吗。"])
     inst._tts_enabled = True
     inst._tts_ready = True

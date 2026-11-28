@@ -163,7 +163,7 @@ def test_postprocess_clean_and_keep_persona() -> None:
     assert clean("嗯、嗯……好、好的……") == "嗯……好的"                      # "嗯"不是填充词，保留；省略号只剩 1 个
     assert clean("水、食物、书都带上。") == "水、食物、书都带上。"                 # 正常顿号并列不动
     assert clean("好厉害…………") == "好厉害……"                                  # 超长省略号收敛成两个
-    assert clean("那个……浅仓同学，已经一点了。") == "浅仓同学，已经一点了。"      # 真模型实测的那种开头
+    assert clean("那个……你，已经一点了。") == "你，已经一点了。"      # 真模型实测的那种开头
     assert clean("嗯。那个，你觉得呢。") == "嗯。你觉得呢。"                       # 句中填充词
     assert clean("**今天** `也要` 加油哦～") == "今天 也要 加油哦～"
     assert clean("[微笑]我在") == "我在"                        # 中文标签清掉
@@ -175,9 +175,9 @@ def test_postprocess_filler_before_ellipsis_and_sentence_end() -> None:
     """2026-11-17 真机残留：分句后多出一个「那个……」独立句 → 填充词后跟省略号/句末也要去掉。"""
     clean = postprocess.clean_reply
     # 真机原文（与 logs/run-20261117-193239.log 同一轮）：中间夹了「那个……」独立句
-    assert clean("浅仓同学，晚上好。那个……上课上到这么晚，一定很累吧？") == \
-        "浅仓同学，晚上好。上课上到这么晚，一定很累吧？"
-    assert clean("浅仓同学，晚上好。那个……") == "浅仓同学，晚上好。"
+    assert clean("你，晚上好。那个……上课上到这么晚，一定很累吧？") == \
+        "你，晚上好。上课上到这么晚，一定很累吧？"
+    assert clean("你，晚上好。那个……") == "你，晚上好。"
     assert clean("嗯，那个…今天也辛苦了。") == "嗯，今天也辛苦了。"
     assert clean("那个……我在。") == "我在。"                       # 串首（旧规则已管，回归）
     assert clean("（小声）那个……我在。") == "我在。"
@@ -188,7 +188,7 @@ def test_postprocess_filler_before_ellipsis_and_sentence_end() -> None:
     # 正常指示代词不动（后面不是省略号/逗号/句末）
     assert clean("看。那个是我的。") == "看。那个是我的。"
     # 幂等
-    for text in ("浅仓同学，晚上好。那个……上课上到这么晚，一定很累吧？",
+    for text in ("你，晚上好。那个……上课上到这么晚，一定很累吧？",
                  "诶，那个……我在。", "看。那个是我的。"):
         once = clean(text)
         assert clean(once) == once, text
@@ -509,14 +509,15 @@ def test_persona_missing_is_readable() -> None:
 def test_user_identity_blocks() -> None:
     tmp = scratch("identity")
     cfg = cfg_at(tmp)
-    cfg.set("persona.user_name", "浅仓月", save=False)
+    cfg.set("persona.user_name", "测试用户", save=False)
+    cfg.set("persona.llm_custom_system_prompt_enabled", True, save=False)
     cfg.set("persona.pov_mode", "custom", save=False)
     cfg.set("persona.pov_custom_prompt", "偏好与关系补全", save=False)
     cfg.set("persona.llm_custom_system_prompt", "恋爱交往", save=False)
     identity = UserIdentity.from_config(cfg)
     blocks = identity.blocks()
     assert blocks[0].startswith("【最高优先级用户自定义系统指令】")
-    assert blocks[1] == "【用户身份】\n用户是浅仓月。"
+    assert blocks[1] == "【用户身份】\n用户是测试用户。"
     assert blocks[2] == "【用户视角设定】\n偏好与关系补全"
     shutil.rmtree(tmp, ignore_errors=True)
 
@@ -540,20 +541,20 @@ def test_dynamic_blocks_skip_empty_and_keep_order() -> None:
     blocks = context_blocks.build_dynamic_blocks(now="现在是晚上", memory="", summary="", reference="")
     assert len(blocks) == 1 and blocks[0].text.startswith("【现在】")
     full = context_blocks.build_dynamic_blocks(
-        now="n", summary="s", memory="m", reference="r", user_name="浅仓月")
+        now="n", summary="s", memory="m", reference="r", user_name="用户")
     titles = [b.text.split("\n")[0] for b in full]
-    assert titles == ["【现在】", "【之前发生过什么】", "【关于浅仓月，你记得的】", "【刚查到的资料】"]
+    assert titles == ["【现在】", "【之前发生过什么】", "【关于用户，你记得的】", "【刚查到的资料】"]
 
 
 def test_assemble_appends_blocks_to_last_user() -> None:
     rows = [{"role": "user", "content": "第一句"}, {"role": "assistant", "content": "回了"},
             {"role": "user", "content": "这一句"}]
-    dyn = context_blocks.build_dynamic_blocks(now="现在", memory="记得这件事")
+    dyn = context_blocks.build_dynamic_blocks(now="现在", memory="记得这件事", user_name="用户")
     prompt = context_blocks.assemble(system_text="SYS", history_rows=rows, dynamic=dyn)
     assert prompt.messages[0] == {"role": "system", "content": "SYS"}
     last = prompt.messages[-1]
     assert last["role"] == "user" and last["content"].startswith("这一句")
-    assert "【现在】" in last["content"] and "【关于浅仓月，你记得的】" in last["content"]
+    assert "【现在】" in last["content"] and "【关于用户，你记得的】" in last["content"]
     assert "【现在】" not in prompt.messages[0]["content"]
 
 
@@ -616,7 +617,7 @@ def test_memory_extractor_parse_and_apply() -> None:
     assert db.list_memories("__global__") != []
     assert db.list_memories("mashiro") != []
     block, refs = relationship.build_memory_block(
-        db, character="mashiro", user_key="__default__", query="周末", user_name="浅仓月")
+        db, character="mashiro", user_key="__default__", query="周末", user_name="用户")
     assert "希望被叫小K" in block or "约好周末看直播" in block
     assert refs
     cleared = extractor.apply("mashiro", parse_response(json.dumps({

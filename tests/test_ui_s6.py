@@ -263,13 +263,13 @@ def test_ui_bridge_event_pump() -> None:
     check("ui_bridge_delta_to_chat_window_streaming",
           "仓田真白：" in streaming and "那、" in streaming,
           f"streaming history={streaming!r:.80}")
-    # task-20 根因：流式残片（那、）与最终文本（浅仓同学，晚上好。）不一致 →
+    # task-20 根因：流式残片（那、）与最终文本（你，晚上好。）不一致 →
     # turn_done 带 reply 时必须整段替换，聊天窗不能再停在流式残片上。
     ui._dispatch({"k": "turn_done", "outcome": "ok", "actions": ["smile"],
-                  "interrupted": False, "reply": "浅仓同学，晚上好。"})
+                  "interrupted": False, "reply": "你，晚上好。"})
     text = ui.chat.history.toPlainText()
     check("ui_bridge_turn_done_replaces_stream_with_final_text",
-          "浅仓同学，晚上好。" in text and "那、" not in text and not ui.chat.streaming,
+          "你，晚上好。" in text and "那、" not in text and not ui.chat.streaming,
           f"history={text!r:.120}")
     check("ui_bridge_debug_notes_hidden_by_default",
           "动作：" not in text and "outcome=" not in text,
@@ -808,7 +808,7 @@ def test_stream_final_text_reconciliation() -> None:
     names = ["仓田真白", "真白"]
 
     # ① 确定性证据：用真实 postprocess 公开函数复现「流式前缀」≠「最终文本」
-    raw_chunks = ["那、", "那个", "……", "浅仓同学，", "晚上好。"]
+    raw_chunks = ["那、", "那个", "……", "你，", "晚上好。"]
     raw = ""
     emitted = ""
     deltas: list[str] = []
@@ -822,7 +822,7 @@ def test_stream_final_text_reconciliation() -> None:
                 emitted = preview
     final_text = postprocess.clean_reply(raw, names=names)
     check("root_cause_stream_prefix_diverges_from_final",
-          emitted == "那、" and final_text == "浅仓同学，晚上好。"
+          emitted == "那、" and final_text == "你，晚上好。"
           and not final_text.startswith(emitted) and deltas == ["那、"],
           f"deltas={deltas} emitted={emitted!r} final={final_text!r}"
           "（旧逻辑：聊天窗停在 emitted，final.startswith(emitted)=False → 缺 9 字）")
@@ -843,7 +843,7 @@ def test_stream_final_text_reconciliation() -> None:
 
     # ③ 连续多轮（每轮流式残片/最终文本组合不同）→ 无吞字、无旧残片、不留未闭合流
     turns = [
-        ("那、", "浅仓同学，晚上好。"),
+        ("那、", "你，晚上好。"),
         ("嗯、", "嗯……我在听。"),
         ("正常前缀", "正常前缀，这一轮流式与最终一致。"),
         ("我、", "我……今天有点累。"),

@@ -229,7 +229,7 @@ class ProactiveGenerator:
         *,
         character: str = "",
         display_name: str = "",
-        user_name: str = "浅仓月",
+        user_name: str = "用户",
         fallback_lines: Optional[Sequence[str]] = None,
         max_context_chars: int = DEFAULT_MAX_CONTEXT_CHARS,
         max_output_tokens: int = MAX_OUTPUT_TOKENS,
@@ -238,7 +238,7 @@ class ProactiveGenerator:
         self.cfg = cfg
         self.character = str(character or "")
         self.display_name = str(display_name or self.character or "她")
-        self.user_name = str(user_name or "浅仓月")
+        self.user_name = str(user_name or "用户")
         self.max_context_chars = max(240, int(max_context_chars))
         self.max_output_tokens = max(16, int(max_output_tokens))
         lines = [str(x).strip() for x in (fallback_lines or []) if str(x).strip()]
