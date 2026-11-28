@@ -119,18 +119,44 @@ Write-Host "launchers written"
 $stageMb = [math]::Round(((Get-ChildItem $StageDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
 Write-Host "stage size: $stageMb MB"
 if (-not $NoZip) {
-    if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
-    $zip = Join-Path $OutDir "MashiroPet-$Version-win64-portable.zip"
+    if ([System.IO.Path]::IsPathRooted($OutDir)) { $outAbs = $OutDir } else { $outAbs = Join-Path $Root $OutDir }
+    if (-not (Test-Path -LiteralPath $outAbs)) { New-Item -ItemType Directory -Path $outAbs -Force | Out-Null }
+    $zip = Join-Path $outAbs "MashiroPet-$Version-win64-portable.zip"
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     Write-Host "zipping -> $zip ..."
     Push-Location (Split-Path -Parent $StageDir)
     try {
-        & tar.exe -a -c -f (Join-Path $Root $zip) (Split-Path -Leaf $StageDir)
+        & tar.exe -a -c -f $zip (Split-Path -Leaf $StageDir)
         if ($LASTEXITCODE -ne 0) { throw "tar zip failed (exit $LASTEXITCODE)" }
     } finally {
         Pop-Location
     }
     $zipMb = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
     Write-Host "zip done: $zip ($zipMb MB)"
+
+    # 6b) verify the archive BEFORE handing it out (CRC errors are silent otherwise)
+    $verified = $false
+    $seven = @(
+        (Join-Path $env:ProgramFiles "7-Zip\7z.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "7-Zip\7z.exe")
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    if ($seven) {
+        $test = & $seven t $zip 2>&1
+        if ($LASTEXITCODE -eq 0 -and (($test | Out-String) -match 'Everything is Ok')) {
+            $verified = $true
+            Write-Host "zip verified by 7-Zip: OK"
+        }
+    }
+    if (-not $verified) {
+        $py = Join-Path $Root ".venv\Scripts\python.exe"
+        if (Test-Path -LiteralPath $py) {
+            & $py -c "import sys,zipfile; bad=zipfile.ZipFile(sys.argv[1]).testzip(); print('ZIP_OK' if bad is None else ('ZIP_BAD '+bad)); sys.exit(0 if bad is None else 1)" $zip
+            if ($LASTEXITCODE -eq 0) {
+                $verified = $true
+                Write-Host "zip verified by python zipfile: OK"
+            }
+        }
+    }
+    if (-not $verified) { throw "zip verification FAILED: $zip" }
 }
 Write-Host "OK"
