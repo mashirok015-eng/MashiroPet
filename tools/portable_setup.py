@@ -41,6 +41,19 @@ BRAIN_DEFAULTS = {
     "aux_model": "deepseek-chat",
 }
 
+# --- SenseVoice 下载页（运行时 + GGUF 权重；VAD 权重也在这里） -----------------
+SENSEVOICE_RUNTIME_URL = "https://github.com/modelscope/FunASR/releases/tag/runtime-llamacpp-v0.2.6"
+SENSEVOICE_WEIGHTS_URL = "https://huggingface.co/FunAudioLLM/SenseVoiceSmall-GGUF"
+SENSEVOICE_VAD_URL = "https://huggingface.co/FunAudioLLM/fsmn-vad-GGUF"
+
+# --- faster-whisper-small 本地权重（向导里一键下载，约 460 MB） ----------------
+FASTER_WHISPER_DIRNAME = "faster-whisper-small"
+FASTER_WHISPER_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
+FASTER_WHISPER_BASES = (
+    "https://huggingface.co/Systran/faster-whisper-small/resolve/main",
+    "https://hf-mirror.com/Systran/faster-whisper-small/resolve/main",
+)
+
 
 # --------------------------------------------------------------------------- #
 # 路径 / 配置
@@ -152,6 +165,25 @@ def asr_backend() -> str:
     return str(asr.get("backend") or "sensevoice")
 
 
+def faster_whisper_dir() -> Path:
+    return content_paths()["resources"] / "asr" / FASTER_WHISPER_DIRNAME
+
+
+def faster_whisper_ready() -> bool:
+    target = faster_whisper_dir()
+    if not (target / "config.json").is_file():
+        return False
+    bin_path = target / "model.bin"
+    if not bin_path.is_file() or bin_path.stat().st_size < 1024 * 1024:
+        return False
+    return ((target / "tokenizer.json").is_file()
+            or (target / "vocabulary.txt").is_file())
+
+
+def silero_ready() -> bool:
+    return (content_paths()["asr"].parent / "silero-vad" / "onnx" / "model.onnx").is_file()
+
+
 def asr_marker() -> Path:
     """向导保存"启用语音输入"时写这个标记；启动脚本据此决定要不要带 --voice。"""
     return app_root() / "asr-enabled.txt"
@@ -209,22 +241,46 @@ class SetupApp:
 
     # --------------------------------------------------------------- sections --
     def _build(self) -> None:
-        outer = ttk.Frame(self.root, padding=12)
+        outer = ttk.Frame(self.root, padding=10)
         outer.pack(fill="both", expand=True)
 
         tk.Label(outer, text="MashiroPet 设置（第一次用，照 1→5 做；以后双击“启动桌宠.cmd”）",
-                 font=("Microsoft YaHei", 13, "bold")).pack(fill="x", pady=(0, 4))
+                 font=("Microsoft YaHei", 13, "bold")).pack(fill="x", pady=(0, 2))
         tk.Label(outer, text="文件说明：MashiroPet.exe＝主程序；MashiroPetPet.exe＝渲染子进程（不用点）；"
                              "MashiroPetSetup.exe＝本设置窗口。平时只需要双击 cmd 文件。",
-                 foreground="#666", wraplength=750, justify="left").pack(fill="x", pady=(0, 6))
+                 foreground="#666", wraplength=760, justify="left").pack(fill="x", pady=(0, 4))
 
-        self._build_api(outer)
-        self._build_model(outer)
-        self._build_voice_pack(outer)
-        self._build_gsv(outer)
-        self._build_asr(outer)
+        # 中间内容可滚动（小屏/低分辨率也能看到全部步骤），底部绿色按钮固定常驻
+        body = ttk.Frame(outer)
+        body.pack(fill="both", expand=True)
+        self._canvas = tk.Canvas(body, highlightthickness=0, borderwidth=0)
+        scrollbar = ttk.Scrollbar(body, orient="vertical", command=self._canvas.yview)
+        self._canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self._canvas.pack(side="left", fill="both", expand=True)
+        self.content = ttk.Frame(self._canvas)
+        window_id = self._canvas.create_window((0, 0), window=self.content, anchor="nw")
+        self.content.bind(
+            "<Configure>",
+            lambda _e: self._canvas.configure(scrollregion=self._canvas.bbox("all")))
+        self._canvas.bind(
+            "<Configure>",
+            lambda e: self._canvas.itemconfigure(window_id, width=e.width))
+        self._canvas.bind_all("<MouseWheel>", self._on_mousewheel)
+
+        self._build_api(self.content)
+        self._build_model(self.content)
+        self._build_voice_pack(self.content)
+        self._build_gsv(self.content)
+        self._build_asr(self.content)
+        self._build_log(self.content)
         self._build_finish(outer)
-        self._build_log(outer)
+
+    def _on_mousewheel(self, event) -> None:
+        try:
+            self._canvas.yview_scroll(int(-event.delta / 120), "units")
+        except Exception:                                   # noqa: BLE001
+            pass
 
     def _labelframe(self, parent, text: str) -> ttk.LabelFrame:
         frame = ttk.LabelFrame(parent, text=text, padding=8)
@@ -296,20 +352,70 @@ class SetupApp:
     def _build_asr(self, parent) -> None:
         box = self._labelframe(parent, "5. 语音识别（可选；想对她说话才需要，二选一）")
         self.asr_choice = tk.StringVar(value="none")
-        ttk.Radiobutton(box, text="SenseVoice 本地离线（推荐；先点下面按钮导入模型文件）",
-                        variable=self.asr_choice, value="sensevoice",
-                        command=self._asr_choice_changed).pack(anchor="w")
+        self._asr_downloading = False
+
+        # ---- 方式一：SenseVoice（本地离线；运行时 + 权重需自行下载） ----------
+        ttk.Radiobutton(
+            box, text="SenseVoice 本地离线（推荐；需按下面链接下载运行时和模型）",
+            variable=self.asr_choice, value="sensevoice",
+            command=self._asr_choice_changed).pack(anchor="w")
         row = ttk.Frame(box)
         row.pack(fill="x", padx=20)
         ttk.Button(row, text="导入 SenseVoice 文件夹…", command=self.import_asr).pack(side="left")
         self.asr_state = tk.StringVar()
         ttk.Label(row, textvariable=self.asr_state).pack(side="left", padx=8)
-        ttk.Radiobutton(box, text="faster-whisper（简单；第一次使用会联网下载，几百 MB）",
-                        variable=self.asr_choice, value="faster-whisper",
-                        command=self._asr_choice_changed).pack(anchor="w")
+        self.silero_state = tk.StringVar()
+        ttk.Label(row, textvariable=self.silero_state, foreground="#777").pack(side="left", padx=8)
+        link1 = ttk.Frame(box)
+        link1.pack(fill="x", padx=20, pady=(2, 0))
+        ttk.Label(link1, text="运行时下载页：").pack(side="left")
+        runtime_entry = ttk.Entry(link1, width=58)
+        runtime_entry.insert(0, SENSEVOICE_RUNTIME_URL)
+        runtime_entry.configure(state="readonly")
+        runtime_entry.pack(side="left", fill="x", expand=True)
+        ttk.Button(link1, text="复制", command=lambda: self.copy_text(
+            SENSEVOICE_RUNTIME_URL)).pack(side="left", padx=4)
+        link2 = ttk.Frame(box)
+        link2.pack(fill="x", padx=20)
+        ttk.Label(link2, text="模型权重：").pack(side="left")
+        weights_entry = ttk.Entry(link2, width=58)
+        weights_entry.insert(0, f"权重 {SENSEVOICE_WEIGHTS_URL}  ·  VAD {SENSEVOICE_VAD_URL}")
+        weights_entry.configure(state="readonly")
+        weights_entry.pack(side="left", fill="x", expand=True)
+        ttk.Button(link2, text="复制", command=lambda: self.copy_text(
+            f"{SENSEVOICE_WEIGHTS_URL}\n{SENSEVOICE_VAD_URL}")).pack(side="left", padx=4)
+
+        # ---- 方式二：faster-whisper（本地识别；向导一键下载权重） --------------
+        ttk.Radiobutton(
+            box, text="faster-whisper（本地识别；点下面按钮下载一次，约 460 MB，有进度）",
+            variable=self.asr_choice, value="faster-whisper",
+            command=self._asr_choice_changed).pack(anchor="w", pady=(8, 0))
+        row2 = ttk.Frame(box)
+        row2.pack(fill="x", padx=20)
+        self.asr_download_button = ttk.Button(
+            row2, text="下载 faster-whisper 模型…", command=self.download_faster_whisper)
+        self.asr_download_button.pack(side="left")
+        self.asr_download_state = tk.StringVar()
+        ttk.Label(row2, textvariable=self.asr_download_state).pack(side="left", padx=8)
+        self.asr_progress = ttk.Progressbar(box, mode="determinate", maximum=100, length=420)
+        self.asr_progress.pack(anchor="w", padx=20, pady=(2, 0))
+
+        # ---- 方式三：不用 -------------------------------------------------------
         ttk.Radiobutton(box, text="暂时不用语音输入", variable=self.asr_choice, value="none",
-                        command=self._asr_choice_changed).pack(anchor="w")
+                        command=self._asr_choice_changed).pack(anchor="w", pady=(8, 0))
+        ttk.Label(box, text="说明：faster-whisper 模型只需下载一次；下载失败会提示，可重试。"
+                            "SenseVoice 需要自己下载运行时 exe 和两个 .gguf 权重。",
+                  foreground="#777").pack(anchor="w")
         ttk.Button(box, text="保存识别方式", command=self.save_asr).pack(anchor="w", pady=(4, 0))
+
+    def copy_text(self, text: str) -> None:
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.root.update_idletasks()
+        except Exception:                                   # noqa: BLE001
+            pass
+        self._log_line("📋 已复制到剪贴板：" + text.replace("\n", " | "))
 
     def _build_finish(self, parent) -> None:
         box = ttk.Frame(parent)
@@ -362,6 +468,10 @@ class SetupApp:
         else:
             self.asr_choice.set("none")
         self.asr_state.set("✅ SenseVoice 文件已导入" if asr_status() else "未导入 SenseVoice 文件")
+        self.silero_state.set("VAD ✅" if silero_ready() else "VAD ❌ 缺失")
+        if not self._asr_downloading:
+            self.asr_download_state.set("✅ 模型已下载" if faster_whisper_ready()
+                                        else "未下载（点左边按钮，约 460MB）")
         ready = bool(key) and model_count > 0
         if ready and ok:
             self.finish_state.set("都准备好了，点下面绿色按钮开始 ↓")
@@ -509,24 +619,111 @@ class SetupApp:
         self._bg(worker)
 
     def _asr_choice_changed(self) -> None:
-        if self.asr_choice.get() == "sensevoice" and not asr_status():
+        choice = self.asr_choice.get()
+        if choice == "sensevoice" and not asr_status():
             self.asr_state.set("还需导入 SenseVoice 文件")
+        elif choice == "faster-whisper" and not faster_whisper_ready():
+            self.asr_download_state.set("还没下载，点“下载 faster-whisper 模型…”")
+
+    def download_faster_whisper(self) -> None:
+        if self._asr_downloading:
+            return
+        if faster_whisper_ready():
+            self.asr_choice.set("faster-whisper")
+            self.save_asr()
+            return
+        self._asr_downloading = True
+        self.asr_download_button.configure(state="disabled")
+        self.asr_progress["value"] = 0
+        self.asr_download_state.set("准备下载…")
+        self._log_line("开始下载 faster-whisper 模型（约 460MB；HuggingFace，失败自动换镜像）…")
+        self._bg(self._download_faster_whisper_worker)
+
+    def _set_download_progress(self, name: str, index: int, pct: int) -> None:
+        self.asr_progress["value"] = pct
+        self.asr_download_state.set(
+            f"下载 {name}（{index}/{len(FASTER_WHISPER_FILES)}）：{pct}%")
+
+    def _download_failed(self) -> None:
+        self._asr_downloading = False
+        self.asr_download_button.configure(state="normal")
+        self.asr_download_state.set("❌ 下载失败，可点按钮重试（或检查网络）")
+
+    def _download_finished(self) -> None:
+        self._asr_downloading = False
+        self.asr_download_button.configure(state="normal")
+        self.asr_progress["value"] = 100
+        self.asr_download_state.set("✅ faster-whisper 模型已就绪")
+        self.asr_choice.set("faster-whisper")
+        self.save_asr()
+
+    def _download_faster_whisper_worker(self) -> None:
+        try:
+            target = faster_whisper_dir()
+            target.mkdir(parents=True, exist_ok=True)
+            for index, name in enumerate(FASTER_WHISPER_FILES, 1):
+                dest = target / name
+                if name == "model.bin":
+                    if dest.is_file() and dest.stat().st_size > 1024 * 1024:
+                        continue
+                elif dest.is_file() and dest.stat().st_size > 0:
+                    continue
+                last_error = ""
+                ok = False
+                for base in FASTER_WHISPER_BASES:
+                    try:
+                        request = urllib.request.Request(
+                            f"{base}/{name}", headers={"User-Agent": "MashiroPet-setup"})
+                        with urllib.request.urlopen(request, timeout=60) as response:
+                            total = int(response.headers.get("Content-Length") or 0)
+                            received = 0
+                            tmp = dest.with_name(name + ".part")
+                            with open(tmp, "wb") as handle:
+                                while True:
+                                    block = response.read(1 << 20)
+                                    if not block:
+                                        break
+                                    handle.write(block)
+                                    received += len(block)
+                                    pct = int(received * 100 / total) if total else 0
+                                    self.root.after(
+                                        0, lambda n=name, i=index, p=pct:
+                                        self._set_download_progress(n, i, p))
+                            os.replace(tmp, dest)
+                        ok = True
+                        break
+                    except Exception as exc:                # noqa: BLE001
+                        last_error = f"{type(exc).__name__}: {exc}"
+                if not ok:
+                    raise RuntimeError(f"下载 {name} 失败：{last_error}")
+                self.root.after(0, lambda n=name, i=index: self._log_line(
+                    f"✅ 已下载 {n}（{i}/{len(FASTER_WHISPER_FILES)}）"))
+            if not faster_whisper_ready():
+                raise RuntimeError("下载完成但校验失败（model.bin 可能不完整），请重试")
+            self.root.after(0, self._download_finished)
+        except Exception:
+            self.root.after(0, self._download_failed)
+            raise
 
     def save_asr(self) -> None:
         choice = self.asr_choice.get()
+        # 默认「直接说话」：关闭唤醒词，VAD 切出语音就直接转写（用户不用喊“真白”）
+        common = {"enabled": True, "always_listening": True, "wake_word_enabled": False}
         if choice == "sensevoice":
             if not asr_status():
                 messagebox.showwarning(APP_TITLE, "先点“导入 SenseVoice 文件夹…”导入文件。")
                 return
-            merge_config("asr", {"enabled": True, "always_listening": True,
-                                 "backend": "sensevoice"})
+            merge_config("asr", {**common, "backend": "sensevoice"})
             asr_marker().write_text("sensevoice", encoding="utf-8")
-            self._log_line("✅ 已设置为：SenseVoice 本地识别（启动时会带语音输入）")
+            self._log_line("✅ 已设置为：SenseVoice 本地识别（直接说话，不用喊唤醒词）")
         elif choice == "faster-whisper":
-            merge_config("asr", {"enabled": True, "always_listening": True,
-                                 "backend": "faster-whisper"})
+            if not faster_whisper_ready():
+                messagebox.showwarning(
+                    APP_TITLE, "先点“下载 faster-whisper 模型…”把模型下载完。")
+                return
+            merge_config("asr", {**common, "backend": "faster-whisper"})
             asr_marker().write_text("faster-whisper", encoding="utf-8")
-            self._log_line("✅ 已设置为：faster-whisper（第一次说话时会联网下载模型）")
+            self._log_line("✅ 已设置为：faster-whisper 本地识别（直接说话，不用喊唤醒词）")
         else:
             merge_config("asr", {"enabled": False})
             if asr_marker().is_file():

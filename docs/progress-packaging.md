@@ -384,4 +384,38 @@ MashiroPetSetup.exe --import-test mashiro-models-1.0.0.modelpkg.zip mashiro-voic
 - 验证：新 `MashiroPetSetup.exe --selfcheck` 在冻结模式运行 OK；zip 7-Zip `Everything is Ok`；
   中文文件名 UTF-8 标志 True；最终 SHA256 `96e7a613ff97d479276d1d366c1aa1989683cef0383aadb464d74519a3fbe415`。
 
+### 9.8 语音识别（ASR）修复：VAD + KWS 随包、默认直接说话（2026-11-28 19:40）
+
+用户反馈："TTS 正常、聊天正常，但人对着麦克风说话没反应"。
+
+**根因（两层，都是便携包漏文件）**：
+
+1. `resources/asr/silero-vad/onnx/model.onnx` 没打包 → `S3a 启动失败 → silero-vad 权重缺失`
+   → 常听服务直接降级为纯文字；
+2. 补上 VAD 后继续报 `KWS 权重缺失: encoder-*.onnx` → 唤醒词模型
+   `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01` 也没打包。
+
+**修复**：
+
+| 项 | 内容 |
+|---|---|
+| 随包模型 | `silero-vad`（2.2MB，MIT）+ KWS（35.6MB，Apache-2.0）；见 [docs/asr-portable-models.md](asr-portable-models.md) |
+| 向导 ASR | 保存时写 `asr.wake_word_enabled=false` → **直接说话，不用喊“真白”** |
+| faster-whisper | 向导新增「下载 faster-whisper 模型…」（约 480MB，进度条；HuggingFace，失败自动换 hf-mirror） |
+| SenseVoice | 向导显示运行时（FunASR releases）+ 权重（HF GGUF）链接，可复制；VAD 状态显示 |
+| 设置窗口 | 内容可滚动 + 底部绿色按钮固定常驻（小屏不再看不到启动键） |
+
+**冻结 exe 本机实测**（stage 内放入开发机 faster-whisper 权重，`--voice --seconds 25`）：
+
+```
+silero-vad 已加载 (v5) → 唤醒词关闭：VAD 切出语音就直接转写
+faster-whisper 已加载 (cpu/int8, zh) 1.91s → ASR 预热完成 1.34s
+ListenService 已启动 (5.25s): capture=sounddevice state=idle wake=False
+VAD 开口 → 部分转写 → VAD 说完送 ASR → FinalTranscript 路径打通
+```
+
+**最终包**：`MashiroPet-1.0.0-win64-portable.zip`，219,353,847 字节（含 VAD+KWS，不含
+faster-whisper 权重/config）；7-Zip `Everything is Ok`；SHA256
+`d31a11c205a14968bdb2adf936f544542d8cfd83bae52dff3eb0396d5aa47c95`。
+
 

@@ -67,6 +67,19 @@ foreach ($item in @("spec", "tools", "README.md", "VOICE-POLICY.md", "gsv-provid
     $src = Join-Path $resSrc "tts\$item"
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $ttsDst -Recurse -Force }
 }
+# asr: bundle the small VAD + KWS models (silero MIT + sherpa kws); weights/runtime are user-imported/downloaded.
+$asrSrc = Join-Path $resSrc "asr"
+$asrDst = Join-Path $resDst "asr"
+if (Test-Path -LiteralPath $asrSrc) {
+    New-Item -ItemType Directory -Path $asrDst -Force | Out-Null
+    foreach ($item in @("silero-vad", "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01")) {
+        $src = Join-Path $asrSrc $item
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $asrDst $item) -Recurse -Force
+            Write-Host "staged asr model: $item"
+        }
+    }
+}
 # empty-ish data dirs so first run has a writable layout
 foreach ($item in @("_data\logs", "data")) {
     New-Item -ItemType Directory -Path (Join-Path $StageDir $item) -Force | Out-Null
