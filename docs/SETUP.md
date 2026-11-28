@@ -68,6 +68,8 @@ copy config.example.json config.json
 > ```
 >
 > `config.example.json` 里 `brain.api_key` 默认为空，仓库与发布包**不含任何 key**；也可以手动编辑下面的 `brain` 段。
+>
+> **只换 key 的快捷方式**：把 key 填进项目根目录的 `API-KEY.txt`（首次可复制 `API-KEY.example.txt`），双击 `换API.cmd`（便携版 `4-换API.cmd`）即写入 `config.json` 的 `brain.api_key`；改完**重启一次**应用生效。无需重跑首次配置向导。
 
 编辑 `config.json` 的 `brain` 段：
 

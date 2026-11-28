@@ -12,6 +12,8 @@ venv/
 # ship config.example.json instead
 config.json
 config.json.lock
+# API-KEY.txt: user-pasted LLM key consumed by 换API.cmd / set-api.ps1
+API-KEY.txt
 resources/proactive/rules.test.json
 
 # ---- model / voice / large assets (NOT distributed, bring your own) ----

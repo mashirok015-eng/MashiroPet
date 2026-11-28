@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
   Stage a PyInstaller onedir build into a GitHub-Release-ready portable folder + zip.
@@ -145,6 +145,19 @@ if (Test-Path -LiteralPath (Join-Path $Root "start-tts.cmd")) {
     Copy-Item -LiteralPath (Join-Path $Root "start-tts.cmd") -Destination (Join-Path $StageDir "3-启动语音.cmd") -Force
 }
 Write-Host "launchers written"
+
+# 5b) API-key changer (change LLM key later without re-running the setup wizard)
+#     API-KEY.example.txt + set-api.ps1 + 4-换API.cmd live next to MashiroPet.exe;
+#     the .cmd writes brain.* into config.json (no rebuild needed).
+foreach ($f in @("API-KEY.example.txt", "set-api.ps1")) {
+    $src = Join-Path $Root $f
+    if (-not (Test-Path -LiteralPath $src)) { throw "missing $f : $src" }
+    Copy-Item -LiteralPath $src -Destination $StageDir -Force
+}
+$apiCmdSrc = Join-Path $Root "换API.cmd"
+if (-not (Test-Path -LiteralPath $apiCmdSrc)) { throw "missing 换API.cmd : $apiCmdSrc" }
+Copy-Item -LiteralPath $apiCmdSrc -Destination (Join-Path $StageDir "4-换API.cmd") -Force
+Write-Host "api-key changer staged"
 
 # 6) zip
 $stageMb = [math]::Round(((Get-ChildItem $StageDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)

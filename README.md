@@ -80,6 +80,8 @@ setup.cmd
 .venv\Scripts\python.exe tools\set_llm.py
 #    交互式：key 隐藏输入、自动写入 config.json 并现场验证
 #    也可手动：notepad config.json → "brain": { "api_key": "sk-..." }
+#    最简（便携版同款）：把 key 填进 API-KEY.txt，再双击 换API.cmd
+#    （便携版里是「4-换API.cmd」；只换 key、不重跑首次配置）
 
 # 5) 启动
 run.cmd --ui --spawn-pet --voice
@@ -187,6 +189,7 @@ notepad resources\characters\仓田真白\用户信息.md
 | `run.cmd` / `run-voice.cmd` | 启动器（`run-voice.cmd` = 带语音输入）；首次运行会从 example 生成 config.json |
 | `start-tts.cmd` | 启动 GPT-SoVITS api_v2（端口 9880） |
 | `setup.cmd` | 一次性安装：创建 `.venv` + 安装依赖 + 环境探针 + 生成 config.json |
+| `换API.cmd` / `set-api.ps1` / `API-KEY.example.txt` | **换 LLM API Key**：把 key 填进 `API-KEY.txt`（模板复制）→ 双击 `换API.cmd` 写入 `config.json` 的 `brain.api_key`，重启生效；不重跑首次配置。便携版里是 `4-换API.cmd` |
 | `requirements.txt` | Python 依赖 |
 | `NOTICE.md` / `LICENSE` | 版权与许可说明 |
 | `config.example.json` | 配置模板（复制为 `config.json` 使用） |
