@@ -31,7 +31,9 @@ except Exception as exc:                                   # pragma: no cover
     raise SystemExit(f"Tkinter 不可用：{exc}")
 
 APP_TITLE = "MashiroPet 设置"
-GSV_DOWNLOAD_URL = "https://github.com/RVC-Boss/GPT-SoVITS/releases"
+# GPT-SoVITS 整合包官方发布在 HuggingFace（GitHub Releases 里没有整合包）
+GSV_DOWNLOAD_URL = "https://huggingface.co/lj1995/GPT-SoVITS-windows-package"
+GSV_MIRROR_URL = "https://hf-mirror.com/lj1995/GPT-SoVITS-windows-package"
 
 #: 第一步必须写全的默认 LLM 配置（只写 api_key 会导致日志里 "模型未配置，缺 base_url/model"）
 BRAIN_DEFAULTS = {
@@ -355,12 +357,23 @@ class SetupApp:
         ttk.Label(box, text="① 从官网下载安装 GPT-SoVITS（v2Pro 整合包）→ 解压到一个文件夹").pack(anchor="w")
         link_row = ttk.Frame(box)
         link_row.pack(fill="x", pady=3)
-        ttk.Label(link_row, text="下载链接：").pack(side="left")
-        url_entry = ttk.Entry(link_row, width=56)
+        ttk.Label(link_row, text="整合包（官方）：").pack(side="left")
+        url_entry = ttk.Entry(link_row, width=52)
         url_entry.insert(0, GSV_DOWNLOAD_URL)
         url_entry.configure(state="readonly")
         url_entry.pack(side="left", fill="x", expand=True)
         ttk.Button(link_row, text="复制链接", command=self.open_gsv_page).pack(side="left", padx=4)
+        mirror_row = ttk.Frame(box)
+        mirror_row.pack(fill="x")
+        ttk.Label(mirror_row, text="国内镜像：").pack(side="left")
+        mirror_entry = ttk.Entry(mirror_row, width=52)
+        mirror_entry.insert(0, GSV_MIRROR_URL)
+        mirror_entry.configure(state="readonly")
+        mirror_entry.pack(side="left", fill="x", expand=True)
+        ttk.Button(mirror_row, text="复制镜像",
+                   command=lambda: self.copy_text(GSV_MIRROR_URL)).pack(side="left", padx=4)
+        ttk.Label(box, text="提示：GitHub Releases 里没有整合包；打开页面后进 Files 下载 v2Pro 的 .7z。",
+                  foreground="#777").pack(anchor="w")
         row = ttk.Frame(box)
         row.pack(fill="x", pady=3)
         ttk.Button(row, text="我已安装，选择 GPT-SoVITS 文件夹…",

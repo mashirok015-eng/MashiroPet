@@ -30,7 +30,10 @@
 3. **导入语音包**：点 **选择语音包并导入…**，选 `mashiro-voice-1.0.0.voicepkg.zip`。
    导入后真白的语音权重和参考音频会自动放好，GPT-SoVITS 启动时自动加载，不用手动复制。
 4. **语音输出（可选）**：GPT-SoVITS 只是"发声引擎"，真白的声音来自第 3 步的语音包。
-   - 运行时下载页：`https://github.com/RVC-Boss/GPT-SoVITS/releases`（v2Pro 整合包，解压到任意文件夹）；
+   - 整合包官方下载页（**GitHub Releases 里没有整合包，别去那里找**）：
+     `https://huggingface.co/lj1995/GPT-SoVITS-windows-package`
+     （国内访问不了 HuggingFace 时用镜像 `https://hf-mirror.com/lj1995/GPT-SoVITS-windows-package`）
+   - 下载 `v2pro` 的 `.7z` 整合包 → 解压到任意文件夹（例如 `D:\GSV\GPT-SoVITS-v2pro-...`）；
    - **默认会自动找 `D:\GSV\*` 下的 GPT-SoVITS**；装到别处就点 **「我已安装，选择 GPT-SoVITS 文件夹…」** 选一次；
    - 点 **「检查语音服务是否已启动」**：提示"9880 在线"即可。
 5. **语音识别（可选，想对她说话才需要）**：
