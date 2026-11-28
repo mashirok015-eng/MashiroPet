@@ -4,7 +4,7 @@
 #   1. 把本文件复制一份，改名为  API-KEY.txt（放在 MashiroPet 同一目录）
 #   2. 在下面 API_KEY= 后面粘贴你的 key（不要加引号、空格、换行）
 #   3. 双击「4-换API.cmd」（源码版：`换API.cmd`）→ 自动写入 config.json
-#   4. 关掉正在运行的 MashiroPet，再重新双击「2-启动桌宠.cmd」
+#   4. 关掉正在运行的 MashiroPet，再重新启动（源码版 run.cmd；便携版 2-启动桌宠.cmd）
 #
 # 只有 API_KEY 必填；BASE_URL / MODEL 等是可选的（换服务商时才填）。
 # 支持任意 OpenAI 兼容接口。API-KEY.txt 已被 .gitignore 忽略，不会被提交。

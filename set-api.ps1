@@ -127,6 +127,7 @@ if ($cfg.brain.PSObject.Properties.Name -contains "provider") { Write-Host ("   
 if ($cfg.brain.PSObject.Properties.Name -contains "base_url") { Write-Host ("     brain.base_url = " + $cfg.brain.base_url) }
 if ($cfg.brain.PSObject.Properties.Name -contains "model") { Write-Host ("     brain.model    = " + $cfg.brain.model) }
 Write-Host ""
-Write-Host "[!] Restart MashiroPet (close the running one, then 2-启动桌宠.cmd) to apply."
+Write-Host "[!] Restart MashiroPet: close the running one, then start it again"
+Write-Host "    (run.cmd / run-voice.cmd for the source checkout, 2-启动桌宠.cmd for the portable build)."
 if (-not $NoPause) { Write-Host ""; Read-Host "Press Enter to close" | Out-Null }
 exit 0

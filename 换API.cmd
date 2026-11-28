@@ -36,7 +36,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0set-api.ps1" -NoPause
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (
-    echo [OK] config.json updated. Restart MashiroPet to use the new key.
+    echo [OK] config.json updated. Close the running MashiroPet, then start it again
+    echo      ^(run.cmd / run-voice.cmd, or 2-启动桌宠.cmd for the portable build^).
 ) else (
     echo [X] failed with exit code %RC% - see the message above.
 )
