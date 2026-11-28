@@ -143,9 +143,29 @@ def gsv_online() -> bool:
 
 def saved_gsv_dir() -> str:
     try:
-        return gsv_dir_file().read_text(encoding="utf-8").strip()
+        text = gsv_dir_file().read_text(encoding="utf-8").strip()
     except OSError:
-        return ""
+        text = ""
+    if text:
+        return text
+    candidates = gsv_candidates()
+    return str(candidates[0]) if candidates else ""
+
+
+def gsv_candidates() -> list[Path]:
+    """自动找 GPT-SoVITS：优先 D:\\GSV\\*，其次用户目录\\GSV\\*。"""
+    roots = [Path("D:/GSV"), Path.home() / "GSV"]
+    found: list[Path] = []
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+            for child in sorted(root.iterdir()):
+                if child.is_dir() and gsv_dir_ok(str(child)):
+                    found.append(child)
+        except OSError:
+            continue
+    return found
 
 
 def gsv_dir_ok(path_text: str) -> bool:
@@ -247,7 +267,7 @@ class SetupApp:
         tk.Label(outer, text="MashiroPet 设置（第一次用，照 1→5 做；以后双击“启动桌宠.cmd”）",
                  font=("Microsoft YaHei", 13, "bold")).pack(fill="x", pady=(0, 2))
         tk.Label(outer, text="文件说明：MashiroPet.exe＝主程序；MashiroPetPet.exe＝渲染子进程（不用点）；"
-                             "MashiroPetSetup.exe＝本设置窗口。平时只需要双击 cmd 文件。",
+                             "MashiroPetSetup.exe＝本设置窗口。三个 exe 都由 cmd 打开，平时只双击 cmd。",
                  foreground="#666", wraplength=760, justify="left").pack(fill="x", pady=(0, 4))
 
         # 中间内容可滚动（小屏/低分辨率也能看到全部步骤），底部绿色按钮固定常驻
@@ -455,6 +475,12 @@ class SetupApp:
         self.voicepack_state.set(f"✅ 已导入（权重 {weights}、参考音频 {audio}）" if ok
                                  else "尚未导入（没有语音也能用，只是不出声）")
         gsv = saved_gsv_dir()
+        if gsv and not gsv_dir_file().is_file():
+            try:
+                gsv_dir_file().write_text(gsv, encoding="utf-8")
+                self._log_line(f"✅ 已自动找到 GPT-SoVITS：{gsv}")
+            except OSError:
+                pass
         if gsv_online():
             self.gsv_state.set("✅ 语音服务已启动（9880 在线）")
         elif gsv_dir_ok(gsv):

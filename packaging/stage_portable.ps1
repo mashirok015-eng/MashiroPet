@@ -108,27 +108,23 @@ $startCmd = @'
 @echo off
 cd /d "%~dp0"
 if not exist "MashiroPet.exe" (echo [X] MashiroPet.exe not found & pause & exit /b 1)
-tasklist /FI "IMAGENAME eq MashiroPet.exe" 2>nul | find /I "MashiroPet.exe" >nul
-if not errorlevel 1 (
-    echo [hint] MashiroPet is ALREADY running. Check the tray icon / taskbar.
-    echo        Quit the old instance first: tray or pet right-click -^> Quit.
-    pause
-    exit /b 2
-)
 if not exist "resources\models_patched\mashiro" (
     echo [hint] Model pack not imported yet. Run 1-she-zhi.cmd (first setup) first.
     pause
     exit /b 1
 )
+echo [..] closing any old MashiroPet instance...
+taskkill /F /IM MashiroPetPet.exe >nul 2>&1
+taskkill /F /IM MashiroPet.exe >nul 2>&1
+timeout /t 2 >nul
 set "VOICE="
 if exist "asr-enabled.txt" set "VOICE=--voice"
+echo [..] starting MashiroPet (restart mode)...
 if defined VOICE (
     start "" "MashiroPet.exe" --ui --spawn-pet --voice
 ) else (
     start "" "MashiroPet.exe" --ui --spawn-pet
 )
-echo.
-echo [ok] launching... waiting 5 seconds to confirm.
 timeout /t 5 >nul
 tasklist /FI "IMAGENAME eq MashiroPet.exe" 2>nul | find /I "MashiroPet.exe" >nul
 if errorlevel 1 (
