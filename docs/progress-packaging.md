@@ -418,4 +418,30 @@ VAD 开口 → 部分转写 → VAD 说完送 ASR → FinalTranscript 路径打�
 faster-whisper 权重/config）；7-Zip `Everything is Ok`；SHA256
 `d31a11c205a14968bdb2adf936f544542d8cfd83bae52dff3eb0396d5aa47c95`。
 
+### 9.9 语音输入默认直接说话（关闭唤醒词，2026-11-28 19:57）
+
+用户测试日志显示：ASR 一直在出「部分转写」（"来测 ASR""听得到吗"等），但从未出现
+`最终转写` / 对话回合 → 聊天窗看起来"没反应"。
+
+**根因**：用户 config 里 `asr.wake_word_enabled: true`。唤醒词模式下，
+`_on_vad_event(start/end)` 只在 `state == "window"` 才处理；正常说话只会产生
+partial（只给 UI），必须喊「真白/小真白」让 KWS 进入 8 秒对话窗才会 FinalTranscript。
+
+**修复**：
+
+- `shared/config.py` 默认 `wake_word_enabled` 改为 **false**（直接说话；要唤醒词改回 true）；
+- 向导保存 ASR 时写 `wake_word_enabled: false`；点「完成，启动桌宠」前再纠正一次旧配置；
+- 说明书写明"保存后直接说话，不用喊真白"。
+
+**冻结 exe 实测**（放入 faster-whisper 权重，`--voice`）：
+
+```
+唤醒词关闭：VAD 切出语音就直接转写（§6.3 模式）
+VAD 开口 → VAD 说完 4.22s 送 ASR → 最终转写 '...'
+[turn #1] 开始 source=voice ...（dummy key → authentication_error，仅验证触发链路）
+```
+
+**最终包**：219,356,865 字节；7-Zip `Everything is Ok`；SHA256
+`4c27fc320707c22d9b2d789acaa2427deb6342f36863b412373c614472b3e3d6`。
+
 

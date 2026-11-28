@@ -28,7 +28,7 @@
    - 点 **我已安装，选择 GPT-SoVITS 文件夹…** 选中解压目录（里面有 `runtime` 和 `api_v2.py`）；
    - 点 **检查语音服务是否已启动**：提示“9880 在线”即可。
 5. **语音识别（可选，想对她说话才需要，二选一）**：
-   - **faster-whisper（简单，推荐）**：在窗口里点 **「下载 faster-whisper 模型…」**（约 480 MB，进度条会显示）；下载完选这一项 → **保存识别方式**。只需下载一次。
+   - **faster-whisper（简单，推荐）**：在窗口里点 **「下载 faster-whisper 模型…」**（约 480 MB，进度条会显示）；下载完选这一项 → **保存识别方式**。只需下载一次。保存后**直接说话**即可，不需要先喊“真白”。
    - **SenseVoice 本地离线（高级）**：需要自己下载运行时和模型：
      - 运行时：`https://github.com/modelscope/FunASR/releases/tag/runtime-llamacpp-v0.2.6`
      - 模型：`https://huggingface.co/FunAudioLLM/SenseVoiceSmall-GGUF`、

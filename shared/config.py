@@ -141,7 +141,9 @@ DEFAULTS: dict[str, Any] = {
         "lip_max_open": 0.55,
     },
     "asr": {
-        "enabled": True, "always_listening": True, "wake_word_enabled": True,
+        # 便携版默认「直接说话」：VAD 切出语音就转写，不需要先喊唤醒词。
+        # 想用唤醒词模式（喊“真白”才听）把它改成 true 即可。
+        "enabled": True, "always_listening": True, "wake_word_enabled": False,
         "wake_words": ["小真白", "真白"], "conversation_window_s": 8,
         "hotkey": "Ctrl+Shift+Space", "language": "zh",
         "whisper_model": "small", "whisper_device": "cpu", "whisper_compute": "int8",

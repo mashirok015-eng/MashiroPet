@@ -742,6 +742,9 @@ class SetupApp:
         if not exe.is_file():
             messagebox.showerror(APP_TITLE, f"找不到 {exe}")
             return
+        # 兼容旧配置：曾把 wake_word_enabled 写成 true 的用户，启动前改回“直接说话”
+        if asr_enabled():
+            merge_config("asr", {"enabled": True, "wake_word_enabled": False})
         # 只有向导里保存过 ASR 配置才带 --voice；否则不抢麦克风
         use_voice = asr_enabled()
         args = ["--ui", "--spawn-pet"] + (["--voice"] if use_voice else [])
