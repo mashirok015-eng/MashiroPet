@@ -20,6 +20,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -232,12 +233,12 @@ class SetupApp:
         self.root = root
         self.base = app_root()
         self._log: list[str] = []
-        root.title(f"{APP_TITLE}（只需设置一次）")
+        root.title(f"{APP_TITLE}（设置与启动）")
         root.geometry("800x800")
-        root.minsize(740, 720)
+        root.minsize(740, 650)
         self._build()
         self.refresh()
-        self._log_line("设置向导已打开。按 1 → 5 从上到下完成，最后点最下面的绿色按钮。")
+        self._log_line("设置窗口已打开：第一次按 1→5 配置；以后直接点最下面的绿色按钮启动。")
 
     # ---------------------------------------------------------------- helpers --
     def _log_line(self, text: str) -> None:
@@ -266,10 +267,10 @@ class SetupApp:
         outer = ttk.Frame(self.root, padding=10)
         outer.pack(fill="both", expand=True)
 
-        tk.Label(outer, text="MashiroPet 设置（第一次用，照 1→5 做；以后双击“启动桌宠.cmd”）",
+        tk.Label(outer, text="MashiroPet 设置与启动（第一次照 1→5 配置；以后直接点绿色按钮）",
                  font=("Microsoft YaHei", 13, "bold")).pack(fill="x", pady=(0, 2))
-        tk.Label(outer, text="文件说明：MashiroPet.exe＝主程序；MashiroPetPet.exe＝渲染子进程（不用点）；"
-                             "MashiroPetSetup.exe＝本设置窗口。三个 exe 都由 cmd 打开，平时只双击 cmd。",
+        tk.Label(outer, text="平时只双击“1-启动与设置.cmd”打开本窗口，再点绿色按钮启动。"
+                             "三个 exe 由本窗口/系统调用，不用直接双击。",
                  foreground="#666", wraplength=760, justify="left").pack(fill="x", pady=(0, 4))
 
         # 中间内容可滚动（小屏/低分辨率也能看到全部步骤），底部绿色按钮固定常驻
@@ -460,7 +461,7 @@ class SetupApp:
         row = ttk.Frame(box)
         row.pack(fill="x", pady=4)
         self.launch_button = tk.Button(
-            row, text="✅ 完成，启动桌宠", font=("Microsoft YaHei", 12, "bold"),
+            row, text="✅ 启动桌宠", font=("Microsoft YaHei", 12, "bold"),
             bg="#2e7d32", fg="white", activebackground="#1b5e20", activeforeground="white",
             padx=18, pady=8, command=self.finish_and_launch)
         self.launch_button.pack(side="left")
@@ -515,7 +516,7 @@ class SetupApp:
                                         else "未下载（点左边按钮，约 460MB）")
         ready = bool(key) and model_count > 0
         if ready and ok:
-            self.finish_state.set("都准备好了，点下面绿色按钮开始 ↓")
+            self.finish_state.set("都准备好了，点下面绿色按钮启动（会自动关掉旧实例再启动）↓")
         elif ready:
             self.finish_state.set("点下面绿色按钮即可启动（没有语音包则只有文字，可之后再导入）↓")
         else:
@@ -789,6 +790,17 @@ class SetupApp:
             self._log_line("已关闭语音识别（启动时不会占用麦克风）")
         self.refresh()
 
+    def _kill_running(self) -> None:
+        """点“启动”= 重启：先结束旧实例，否则单实例守卫会挡住新进程。"""
+        flags = 0x08000000 if os.name == "nt" else 0        # CREATE_NO_WINDOW
+        for name in ("MashiroPetPet.exe", "MashiroPet.exe"):
+            try:
+                subprocess.run(["taskkill", "/F", "/IM", name],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=flags, timeout=15, check=False)
+            except Exception:                               # noqa: BLE001
+                pass
+
     def finish_and_launch(self) -> None:
         if not api_key_configured():
             messagebox.showwarning(APP_TITLE, "还没填 API Key。")
@@ -806,6 +818,9 @@ class SetupApp:
         # 只有向导里保存过 ASR 配置才带 --voice；否则不抢麦克风
         use_voice = asr_enabled()
         args = ["--ui", "--spawn-pet"] + (["--voice"] if use_voice else [])
+        self._log_line("正在关闭旧实例并启动桌宠…")
+        self._kill_running()
+        time.sleep(1.5)
         try:
             subprocess.Popen([str(exe), *args], cwd=str(self.base))  # noqa: S603
         except Exception as exc:                            # noqa: BLE001

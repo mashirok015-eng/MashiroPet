@@ -96,46 +96,18 @@ foreach ($doc in @("LICENSE", "NOTICE.md", "config.example.json")) {
 Write-Host "staged docs/config"
 
 # 5) launchers (Chinese filenames for clarity; content ASCII)
+#    启动统一走设置窗口里的绿色按钮；不再提供单独的 2-启动桌宠.cmd
 $setupCmd = @'
 @echo off
+rem MashiroPet launcher/settings window.
+rem DOUBLE-CLICK THIS every time you want to start the pet:
+rem   1) first run: fill API key, import model/voice packs, configure ASR
+rem   2) later runs: everything is already saved, just click the green button
 cd /d "%~dp0"
 if not exist "MashiroPetSetup.exe" (echo [X] MashiroPetSetup.exe not found & pause & exit /b 1)
 start "" "MashiroPetSetup.exe"
 '@
-Set-Content -LiteralPath (Join-Path $StageDir "1-首次配置.cmd") -Value $setupCmd -Encoding ASCII
-
-$startCmd = @'
-@echo off
-cd /d "%~dp0"
-if not exist "MashiroPet.exe" (echo [X] MashiroPet.exe not found & pause & exit /b 1)
-if not exist "resources\models_patched\mashiro" (
-    echo [hint] Model pack not imported yet. Run 1-she-zhi.cmd (first setup) first.
-    pause
-    exit /b 1
-)
-echo [..] closing any old MashiroPet instance...
-taskkill /F /IM MashiroPetPet.exe >nul 2>&1
-taskkill /F /IM MashiroPet.exe >nul 2>&1
-timeout /t 2 >nul
-set "VOICE="
-if exist "asr-enabled.txt" set "VOICE=--voice"
-echo [..] starting MashiroPet (restart mode)...
-if defined VOICE (
-    start "" "MashiroPet.exe" --ui --spawn-pet --voice
-) else (
-    start "" "MashiroPet.exe" --ui --spawn-pet
-)
-timeout /t 5 >nul
-tasklist /FI "IMAGENAME eq MashiroPet.exe" 2>nul | find /I "MashiroPet.exe" >nul
-if errorlevel 1 (
-    echo [X] MashiroPet did not start. Send the newest _data\logs\run-*.log to the developer.
-    pause
-    exit /b 3
-)
-echo [ok] running. If no pet is visible, check the tray icon / taskbar.
-timeout /t 3 >nul
-'@
-Set-Content -LiteralPath (Join-Path $StageDir "2-启动桌宠.cmd") -Value $startCmd -Encoding ASCII
+Set-Content -LiteralPath (Join-Path $StageDir "1-启动与设置.cmd") -Value $setupCmd -Encoding ASCII
 
 if (Test-Path -LiteralPath (Join-Path $Root "start-tts.cmd")) {
     Copy-Item -LiteralPath (Join-Path $Root "start-tts.cmd") -Destination (Join-Path $StageDir "3-启动语音.cmd") -Force
