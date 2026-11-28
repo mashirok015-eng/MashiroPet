@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
   Stage a PyInstaller onedir build into a GitHub-Release-ready portable folder + zip.

@@ -304,6 +304,8 @@ class SetupApp:
         buttons = ttk.Frame(box)
         buttons.pack(fill="x", pady=(6, 0))
         ttk.Button(buttons, text="保存并测试", command=self.save_api).pack(side="left")
+        ttk.Button(buttons, text="清空已保存的 key",
+                   command=self.clear_api).pack(side="left", padx=6)
         self.api_state = tk.StringVar()
         ttk.Label(buttons, textvariable=self.api_state).pack(side="left", padx=8)
 
@@ -485,8 +487,7 @@ class SetupApp:
         key = self.key_var.get().strip()
         if not key:
             messagebox.showwarning(APP_TITLE, "请先粘贴 API Key")
-            return
-        # 关键：base_url/model 必须一起写，否则主程序会报 "模型未配置"
+            return        # 关键：base_url/model 必须一起写，否则主程序会报 "模型未配置"
         values = dict(BRAIN_DEFAULTS)
         values["api_key"] = key
         brain = read_config().get("brain") or {}
@@ -496,6 +497,24 @@ class SetupApp:
         merge_config("brain", values)
         self._log_line("✅ API Key 与接口地址/模型已保存（不会显示/上传）")
         self.test_api()
+
+    def clear_api(self) -> None:
+        """把已保存的 API Key 从 config.json 删除（分享文件夹/换电脑前用）。"""
+        data = read_config()
+        brain = data.get("brain") if isinstance(data.get("brain"), dict) else {}
+        had = bool(str(brain.get("api_key") or "").strip())
+        if had:
+            brain["api_key"] = ""
+            data["brain"] = brain
+            try:
+                write_config(data)
+            except OSError as exc:
+                messagebox.showerror(APP_TITLE, f"写入失败：{exc}")
+                return
+        self.key_var.set("")
+        self.api_state.set("已清空" if had else "本来就没有保存 key")
+        self._log_line("🧹 已清除本机保存的 API Key" if had else "本机没有保存 API Key")
+        self.refresh()
 
     def test_api(self) -> None:
         brain = read_config().get("brain") or {}
