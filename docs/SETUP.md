@@ -60,6 +60,15 @@ copy config.example.json config.json
 
 ## 3. 配置 LLM（对话 / 记忆 / 主动问候）
 
+> **推荐用内置小工具**（key 隐藏输入、不回显、不进命令历史，自动写 `config.json` 并现场验证）：
+>
+> ```powershell
+> .venv\Scripts\python.exe tools\set_llm.py          # 交互填写
+> .venv\Scripts\python.exe tools\set_llm.py --check  # 只验证当前配置，不写文件
+> ```
+>
+> `config.example.json` 里 `brain.api_key` 默认为空，仓库与发布包**不含任何 key**；也可以手动编辑下面的 `brain` 段。
+
 编辑 `config.json` 的 `brain` 段：
 
 ```json

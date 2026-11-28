@@ -239,16 +239,46 @@ resources\asr\funasr-llamacpp\
 
 ---
 
-## 6. 填配置并启动
+## 6. 填 API key 并启动
 
-编辑 `config.json`（`setup.cmd` 已生成；它含密钥，**不要提交/上传**）：
+### 6.1 填 API key（必做；仓库/发布包不含任何 key）
+
+对话、记忆、主动问候需要一个 OpenAI 兼容接口的 API key（默认 DeepSeek）。
+`setup.cmd` 生成的 `config.json` 里 **`brain.api_key` 是空字符串**，由你自己填。
+
+**推荐：用内置小工具（key 隐藏输入、不回显、自动写入 config.json 并现场验证）**
+
+```powershell
+.venv\Scripts\python.exe tools\set_llm.py
+# 依次按提示填写 provider / base_url / model / aux_model，最后粘贴 api_key（隐藏输入）
+
+# 只检查当前配置是否可用（不写文件）：
+.venv\Scripts\python.exe tools\set_llm.py --check
+```
+
+- 空 key 时 `--check` 输出 `[FAIL] brain.api_key 为空`；填好后通过即为 `[OK]`。
+- 也支持非交互：`--base-url ... --model ... --aux-model ...`（key 仍会隐藏输入）。
+- 若环境里设置过 `DEEPSEEK_API_KEY` / `BANDORIPET_LLM_*`，它们**优先级高于 config.json**，工具会提示。
+
+**手动方式**：`notepad config.json` → 把 `"api_key": ""` 改成 `"api_key": "sk-..."`。
+
+**DeepSeek key 怎么来**：登录 <https://platform.deepseek.com> →「API keys」→ 创建 → 复制 `sk-...`（只显示一次）。
+**不用 DeepSeek 也行**：任何 OpenAI 兼容服务都行（OpenAI、本地 Ollama / vLLM 等），改 `provider` / `base_url` / `model` / `api_key`；
+例如本地 Ollama：`base_url: http://127.0.0.1:11434/v1`、`model: qwen2.5:7b`、`api_key: ollama`。
+
+> 🔐 `config.json` 已加入 `.gitignore`，**不会进 git / GitHub / Release**。不要把 key 贴到 issue、截图或聊天里；
+> 万一泄露：去平台删除该 key 并重建。**本仓库与发布包中不含任何 API key。**
+
+### 6.2 config.json 其它项（一般不用改）
+
+`config.json` 由 `setup.cmd` 自动生成，其余默认值即可跑；需要时对照下面的片段改：
 
 ```json
 {
   "brain": {
     "provider": "deepseek",
     "base_url": "https://api.deepseek.com/v1",
-    "api_key": "sk-你的key",
+    "api_key": "在这里填你自己的 key（或运行 tools/set_llm.py）",
     "model": "deepseek-chat",
     "aux_model": "deepseek-chat"
   },
@@ -263,7 +293,7 @@ resources\asr\funasr-llamacpp\
 }
 ```
 
-启动：
+### 6.3 启动
 
 ```powershell
 run.cmd --ui --spawn-pet --voice     # 完整形态（语音输入 + 语音输出）
@@ -272,7 +302,9 @@ run.cmd --no-tts                     # 不使用 TTS
 run.cmd --seconds 20                 # 冒烟 20 秒自动退出
 ```
 
-### 验收清单
+> `run.cmd` 启动时会检查 `brain.api_key`：为空会打印一行提示（不阻止启动，只是对话/记忆不可用）。
+
+### 6.4 验收清单
 
 - [ ] 桌宠出现、可拖动/缩放，右键 → 服装 有 59 套且能切换；
 - [ ] 聊天窗能输入、有回复、有动作/表情、气泡正常；
@@ -288,6 +320,7 @@ run.cmd --seconds 20                 # 冒烟 20 秒自动退出
 |---|---|
 | `setup.cmd` 装依赖失败 | 确认 Python 3.12 64 位；网络/代理；`lupa` 必须是带 LuaJIT 的 wheel（`tools\probe_env.py` 会报） |
 | 启动一闪就退 | 用 `.venv\Scripts\python.exe` 手动跑 `-m host.main --ui --spawn-pet` 看 traceback；`tools\probe_env.py` |
+| 对话没反应 / 401 / `brain.api_key 为空` | 运行 `tools\set_llm.py` 填自己的 key；`tools\set_llm.py --check` 验证；确认平台余额与 `base_url` |
 | 没有桌宠画面 | `models.models_dir` 是否 `resources/models_patched`；模型包是否装成**目录形式**；`pet\selfcheck.py --report` |
 | 换装菜单为空 | 装的是 `.zst`（见 §3.3），改装 ZIP；或目录里没有 `model.json` |
 | 没有声音 | 9880 未监听（`start-tts.cmd` 是否指向正确 `GSV_DIR`）；日志搜 `[speak]`；`voice audit` |

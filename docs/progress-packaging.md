@@ -249,6 +249,11 @@ pack cli tests:    ALL PASS      ( 7 项)
 | 文件 | 改动 | 原因 |
 |---|---|---|
 | `pet/selfcheck.py` | venv 布局兼容：接受 `<repo>/.venv`（README 布局）、`<parent>/.venv`（旧开发布局）与 `MASHIRO_VENV` | 旧代码只认 `<parent>/.venv`，GitHub 用户按 README 布局会误报"解释器不对"（实测 exit 2） |
+| `config.example.json` | `_readme` 明确 `brain.api_key` 留空、用 `tools\set_llm.py` 填写、仓库/发布包不含 key | API key 不能进仓库/发布包 |
+| `run.cmd` | 启动时检测空 `brain.api_key` → 打印一行填 key 指引（不阻塞启动） | 首次启动就能看到怎么填，不用翻文档 |
+| `setup.cmd` | NEXT 第 2 步改为 `tools\set_llm.py` 填自己的 key | 同一目的 |
+| `README.md` / `docs/SETUP.md` / `docs/USER-GUIDE.md` | 增加"填 API key"完整指引：`set_llm.py`（隐藏输入/`--check`）、DeepSeek 获取、Ollama 本地模型、安全与泄露处理；USER-GUIDE §6 拆成 6.1 填 key / 6.2 其它配置 / 6.3 启动 / 6.4 验收 | 面向 GitHub 新手 |
+| `config.json`（本机） | **清空 `brain.api_key`**（临时合并的旧 key 已删除，含 key 的临时备份已删除） | 交付的副本不携带任何密钥 |
 
 > 打包工具本身本轮零改动；`tests/test_pack_*.py` 50 用例保持全 PASS。
 

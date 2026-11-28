@@ -70,8 +70,10 @@ setup.cmd
 # 3) 准备素材（模型/可选 TTS 参考音频，见下文；本仓库不分发）
 #    把 Live2D 模型放到 resources\models_patched\mashiro\<costume>\
 
-# 4) 编辑 config.json（至少填 brain.api_key；可选 models.models_dir / asr.* / tts.*）
-notepad config.json
+# 4) 填你自己的 LLM API key（仓库/发布包不含任何 key；config.json 已 gitignore）
+.venv\Scripts\python.exe tools\set_llm.py
+#    交互式：key 隐藏输入、自动写入 config.json 并现场验证
+#    也可手动：notepad config.json → "brain": { "api_key": "sk-..." }
 
 # 5) 启动
 run.cmd --ui --spawn-pet --voice

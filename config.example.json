@@ -195,5 +195,5 @@
     "port": 38480,
     "token": "bandoripet-local"
   },
-  "_readme": "复制本文件为 config.json 后按需修改；config.json 已加入 .gitignore，含 API key 与本机路径，不要提交。 用户个人信息建议写到 resources/characters/仓田真白/用户信息.md（复制 用户信息.example.txt 填写），或修改 persona.user_name 等字段。"
+  "_readme": "复制本文件为 config.json 后按需修改；config.json 已加入 .gitignore，含 API key 与本机路径，不要提交。brain.api_key 默认为空，请运行 .venv\\Scripts\\python.exe tools\\set_llm.py 填写（key 隐藏输入、现场验证），或手动编辑；仓库与发布包不包含任何 key。 用户个人信息建议写到 resources/characters/仓田真白/用户信息.md（复制 用户信息.example.txt 填写），或修改 persona.user_name 等字段。"
 }

@@ -61,6 +61,17 @@ if not exist "config.json" (
     )
 )
 
+rem API key hint: empty brain.api_key -> chat / memory / proactive will not work.
+rem Everything stays local: config.json is gitignored and never shipped.
+"%PY%" -c "import json,sys;d=json.load(open('config.json',encoding='utf-8'));sys.exit(0 if str((d.get('brain') or {}).get('api_key') or '').strip() else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo [config] brain.api_key is EMPTY - chat / memory / proactive will NOT work.
+    echo [config] fill it with:  .venv\Scripts\python.exe tools\set_llm.py
+    echo [config] guide: docs\USER-GUIDE.md section 6. config.json stays local and is gitignored.
+    echo.
+)
+
 if not exist "_data\logs" mkdir "_data\logs"
 
 rem ---------------------------------------------------------------------------

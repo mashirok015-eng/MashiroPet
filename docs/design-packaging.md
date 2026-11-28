@@ -345,7 +345,7 @@ schemas/*.schema.json              # 清单契约（与实现同测）
 <mashiro-models-1.0.0.modelpkg.zst>     # 省空间归档（换装菜单为空，固定服装用）
 <mashiro-voice-1.0.0.voicepkg.zip>      # 语音包（权重 + 参考音频 + 参数）
 *.manifest.json                          # 两份清单（人工核对/二次打包）
-安装指南.md（= docs/USER-GUIDE.md）       # 用户版步骤
+安装指南.md（= docs/USER-GUIDE.md，release 内为 INSTALL-GUIDE.md） # 用户版步骤
 RELEASE-NOTES.md                         # 版本/内容/校验说明
 SHA256SUMS.txt                           # 下载校验（Get-FileHash -Algorithm SHA256）
 LICENSE / NOTICE.md                      # GPL 合规与第三方声明

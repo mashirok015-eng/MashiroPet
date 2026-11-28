@@ -72,8 +72,9 @@ echo  setup finished.
 echo  NEXT:
 echo    1) put your Live2D models under resources\models_patched\mashiro\
 echo       (see docs\SETUP.md - model assets are NOT distributed with this repo)
-echo    2) edit config.json: brain.api_key / brain.base_url / models.models_dir
-echo       optional: ASR (config asr.*) and TTS (start-tts.cmd / resources\tts\voices.json)
+echo    2) fill YOUR OWN LLM API key (config.json is gitignored; never commit it):
+echo         .venv\Scripts\python.exe tools\set_llm.py
+echo       optional: models.models_dir / ASR / TTS - see docs\USER-GUIDE.md
 echo    3) run:  run.cmd --ui --spawn-pet --voice
 echo  logs: _data\logs\
 echo ============================================================
