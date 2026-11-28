@@ -280,7 +280,12 @@ def load_prompt_json(path: Optional[str | Path] = None) -> Optional[dict]:
     这份文件目前不在工作区（只在 APK 的 ``assets/`` 里），缺失时**安静降级**，
     由 :func:`build_vocabulary` 退回「只用模型真实动作 + 不编释义」。
     """
-    candidate = Path(path) if path else (Path(__file__).resolve().parents[2] / "resources" / "prompt.json")
+    if path:
+        candidate = Path(path)
+    else:
+        from shared.paths import app_root
+
+        candidate = app_root() / "resources" / "prompt.json"
     if not candidate.exists():
         return None
     try:
@@ -301,7 +306,12 @@ def load_glossary_entries(path: Optional[str | Path] = None) -> Dict[str, Dict[s
 
     也兼容扁平写法 ``{"smile": "微笑"}``（confidence 记 ``unknown``）。
     """
-    candidate = Path(path) if path else (Path(__file__).resolve().parents[2] / "resources" / "motion_glossary.json")
+    if path:
+        candidate = Path(path)
+    else:
+        from shared.paths import app_root
+
+        candidate = app_root() / "resources" / "motion_glossary.json"
     if not candidate.exists():
         return {}
     try:

@@ -9,11 +9,21 @@ _LUA_BASENAME = "custom_hit_area_state"
 
 def _lua_source_path() -> Path:
     if getattr(sys, "frozen", False):
+        # PyInstaller onedir：数据在 _MEIPASS（_internal）里；允许 exe 同级覆盖（调试/热修）
+        candidates: list[Path] = []
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            base = Path(meipass) / "pet" / "render"
+            candidates += [base / f"{_LUA_BASENAME}.ljbc", base / f"{_LUA_BASENAME}.lua"]
         frozen_dir = Path(sys.executable).resolve().parent
-        bytecode_path = frozen_dir / f"{_LUA_BASENAME}.ljbc"
-        if bytecode_path.exists():
-            return bytecode_path
-        return frozen_dir / f"{_LUA_BASENAME}.lua"
+        candidates += [
+            frozen_dir / f"{_LUA_BASENAME}.ljbc",
+            frozen_dir / f"{_LUA_BASENAME}.lua",
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        return candidates[-1]
     return Path(__file__).resolve().with_name(f"{_LUA_BASENAME}.lua")
 
 

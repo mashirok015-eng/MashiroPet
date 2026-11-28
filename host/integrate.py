@@ -58,9 +58,18 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-APP_ROOT = Path(__file__).resolve().parents[1]
+def _bootstrap_root() -> Path:
+    """源码=仓库根；PyInstaller onedir=exe 所在目录（外部资源/配置/_data 都在这里）。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[1]
+
+
+APP_ROOT = _bootstrap_root()
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
+
+from shared.paths import app_root as _app_root                 # noqa: E402
 
 from shared import bus as busmod                              # noqa: E402
 from shared import contracts                                  # noqa: E402
@@ -921,7 +930,6 @@ class Integration:
             return fallback
 
     def _spawn_pet(self) -> None:
-        pet_main = APP_ROOT / "pet" / "main.py"
         # task-37：运行期换装会把 models.active_costume 写回 config；spawn 前重读一次，
         # 保证 pet 被重新拉起时沿用最新服装（不必重启 host）。读失败就沿用内存里的旧值。
         with contextlib.suppress(Exception):
@@ -929,19 +937,32 @@ class Integration:
             self.costume = str(fresh.get("models.active_costume", self.costume) or self.costume)
             self.models_dir = str(fresh.get("models.models_dir", self.models_dir)
                                   or self.models_dir)
-        cmd = [
-            sys.executable, str(pet_main),
-            "--port", str(self.server.port),
-            "--token", self.token,
-            "--character", self.character,
-        ]
-        if self.costume:
-            cmd += ["--costume", self.costume]
-        if self.models_dir:
-            cmd += ["--models-dir", self.models_dir]
+        cmd = self.pet_command()
         # stdout/stderr 继承：pet 的日志与 host 混排，自证时一眼能看到两侧握手/气泡/动作。
         log.info("[pet] 拉起子进程：%s", " ".join(cmd[1:]))
-        self._pet_proc = subprocess.Popen(cmd, cwd=str(APP_ROOT))  # noqa: S603
+        self._pet_proc = subprocess.Popen(cmd, cwd=str(_app_root()))  # noqa: S603
+
+    #: 便携版 pet 可执行文件名（PyInstaller spec 里定义，与 host exe 同级）
+    PET_EXE_NAME = "MashiroPetPet.exe"
+
+    def pet_command(self) -> list[str]:
+        """pet 子进程命令。
+
+        * 源码形态：``<venv python> pet/main.py --port ...``；
+        * PyInstaller 形态：同目录 ``MashiroPetPet.exe --port ...``（不依赖外部 Python）。
+        """
+        if getattr(sys, "frozen", False):
+            pet_exe = Path(sys.executable).resolve().parent / self.PET_EXE_NAME
+            cmd = [str(pet_exe)]
+        else:
+            cmd = [sys.executable, str(APP_ROOT / "pet" / "main.py")]
+        cmd += ["--port", str(self.server.port), "--token", str(self.token),
+                "--character", str(self.character)]
+        if self.costume:
+            cmd += ["--costume", str(self.costume)]
+        if self.models_dir:
+            cmd += ["--models-dir", str(self.models_dir)]
+        return cmd
 
     async def _wait_pet_ready(self) -> None:
         timeout = max(0.5, self.pet_timeout)

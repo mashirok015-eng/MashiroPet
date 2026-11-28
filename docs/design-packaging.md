@@ -341,60 +341,86 @@ schemas/*.schema.json              # 清单契约（与实现同测）
 面向 GitHub Release 的成品目录（本批已在 `dist/release/` 生成，待用户拍板后上传）：
 
 ```
-<mashiro-models-1.0.0.modelpkg.zip>     # 目录形式模型包（推荐：59 套换装）
-<mashiro-models-1.0.0.modelpkg.zst>     # 省空间归档（换装菜单为空，固定服装用）
-<mashiro-voice-1.0.0.voicepkg.zip>      # 语音包（权重 + 参考音频 + 参数）
+MashiroPet-1.0.0-win64-portable.zip      # 便携版（免装 Python；三 exe + 资源骨架 + 启动器 + 指南）
+mashiro-models-1.0.0.modelpkg.zip        # 目录形式模型包（推荐：59 套换装）
+mashiro-models-1.0.0.modelpkg.zst        # 省空间归档（换装菜单为空，固定服装用）
+mashiro-voice-1.0.0.voicepkg.zip         # 语音包（权重 + 参考音频 + 参数）
 *.manifest.json                          # 两份清单（人工核对/二次打包）
-安装指南.md（= docs/USER-GUIDE.md，release 内为 INSTALL-GUIDE.md） # 用户版步骤
+INSTALL-GUIDE.md（= docs/USER-GUIDE.md）  # 源码版步骤
+PORTABLE-GUIDE.md                        # 便携版步骤（免命令）
 RELEASE-NOTES.md                         # 版本/内容/校验说明
 SHA256SUMS.txt                           # 下载校验（Get-FileHash -Algorithm SHA256）
 LICENSE / NOTICE.md                      # GPL 合规与第三方声明
 ```
 
-规则：release 只放**用户素材包 + 指南**，不放 `config.json`/`data/`/`_data/`/`.venv/`；
+规则：release 只放**应用 + 用户素材包 + 指南**，不放 `config.json`/`data/`/`_data/`/`.venv/`、
+不含任何 API key；便携版 zip 内也不含模型/语音/ASR（由向导从对应资源包导入）。
 模型/语音/权重版权归原权利方，是否公开上传由用户决定。
 
 ---
 
-## 7. V2 便携版（PyInstaller，预研；**用户已决定不做**，2026-11-28）
+## 7. 便携版（PyInstaller onedir，**已实现**，2026-11-28）
 
-> 决策：用户 2026-11-28 明确「exe 那就不做了」。本节保留为历史预研与未来参考，
-> 当前交付形态 = 源码启动器（`setup.cmd` + `run.cmd`）。`portable check/plan/spec` 仍可运行，但不承诺构建。
+> 用户拍板：「做 B（exe）」→ 代码侧冻结支持已实现并完成真机启动验证，交付
+> `MashiroPet-<version>-win64-portable.zip`（见 `docs/PORTABLE-GUIDE.md`）。
+> 设计目标：GitHub 用户**不用装 Python、不用命令行**，解压 → 双击 `1-setup.cmd` → `2-start.cmd`。
 
-### 7.1 形态
+### 7.1 形态（三个 exe）
 
-- **onedir**（不是 onefile）：启动快、便于外部资源；
-- 两个入口：`MashiroPet.exe`（host/UI/托盘）+ `MashiroPetPet.exe`（pet 子进程）；
-- `--noconsole`（双击无黑框，对齐 S6 验收里的"无 console 窗口"）；
+- **onedir**（不是 onefile）：启动快、便于外置资源与调试；
+- `MashiroPet.exe` —— host：托盘 + 聊天窗 + 总线（负责拉起 pet）；
+- `MashiroPetPet.exe` —— pet：Live2D 渲染子进程（host 自动拉起，用户不点）；
+- `MashiroPetSetup.exe` —— **首次配置向导**（Tkinter，无需命令行）：
+  填 API key + 测连接 / 导入模型包 / 导入语音包 / 导入 SenseVoice 目录 / 环境检查 / 打开指南；
+- 全部 `--noconsole`（双击无黑框）；日志落 `_data/logs/run-*.log`；
 - 外置目录约定（COLLECT 同级）：`resources/`、`config.json`、`_data/`。
 
-### 7.2 必须先改的 4 处（`portable check` 会逐条列出）
+### 7.2 代码侧冻结支持（已实现）
 
-| id | 文件 | 冻结后的问题 | 需要的改法 |
-|---|---|---|---|
-| `app-root` | `shared/paths.py` | `app_root()` 用 `Path(__file__).parents[1]`，onedir 下指到 `_internal/` | `sys.frozen` 时用 exe 目录（或 `MASHIRO_APP_ROOT`） |
-| `spawn-pet` | `host/integrate.py` | `_spawn_pet()` 用 `sys.executable + pet/main.py` | 冻结时拉同目录 `MashiroPetPet.exe`，参数/端口/token 不变 |
-| `single-instance` | `run.cmd` | 守卫是 PowerShell 进程名匹配，双击 exe 绕过 | named mutex（`CreateMutexW`）或 `_data/host.lock` + pid |
-| `external-assets` | 打包约定 | 模型/权重几百 MB 不能进 dist | 资源/配置/数据全部外置，spec 只带代码+依赖 |
+| 项 | 实现 |
+|---|---|
+| `app_root` | `shared/paths.py`：`sys.frozen` → exe 目录；`MASHIRO_APP_ROOT` 覆盖；`bundle_root()` → `_MEIPASS`（只读随包数据） |
+| spawn pet | `host/integrate.py::pet_command()`：冻结时同目录 `MashiroPetPet.exe`；源码仍 `python pet/main.py` |
+| 单实例 | `shared/single_instance.py`：`CreateMutexW`（按 exe 目录哈希命名）；默认仅冻结启用，`MASHIRO_SINGLE_INSTANCE=0/1` 可覆盖；双开弹窗退出 |
+| 外部资源 | 配置/数据/模型/语音全走 `app_root`；spec 只打包代码+依赖+Lua 数据，`packaging/stage_portable.ps1` 组装外置骨架 |
+| 其他根路径 | `shared/config.py`、`host/logging_setup.py`、`host/memory/db.py`、`host/brain/*`、`host/senses/*`、`pet/render/pet_compat.py` 等统一改用 `shared.paths.app_root()`（源码行为不变） |
+| Lua 数据 | `pet/render/custom_hit_area_state.lua` 冻结时从 `_MEIPASS/pet/render` 读取（兼容 exe 同级覆盖） |
 
-### 7.3 构建步骤（补完 7.2 之后）
+### 7.3 构建步骤
 
 ```powershell
 .venv\Scripts\python.exe -m pip install pyinstaller
-.venv\Scripts\python.exe tools\pack.py portable spec --out packaging\MashiroPet.spec
-.venv\Scripts\pyinstaller.exe --noconfirm --distpath dist\portable packaging\MashiroPet.spec
-# 手动/脚本把 resources\、config.json、_data\ 放到 dist\portable\MashiroPet\ 同级
+
+# 1) 生成 spec（三 exe；Lua 数据 + 显式 hiddenimports）
+.venv\Scripts\python.exe tools\pack.py portable spec --out packaging\MashiroPet.spec --force
+
+# 2) 冻结（onedir）
+.venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath dist\portable packaging\MashiroPet.spec
+
+# 3) 组装外置资源骨架 + 启动器 + 指南，并打 zip 到 dist\release\
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\stage_portable.ps1 -Version 1.0.0
 ```
 
-验收见 `portable plan` 生成的清单（无 console、pet 子进程、双开被挡、日志落盘、模型/语音包安装后可加载）。
+产物：`dist\portable\MashiroPet\`（exe + `_internal`）、
+`dist\portable\MashiroPet-portable\`（可运行目录）、
+`dist\release\MashiroPet-1.0.0-win64-portable.zip`。
 
-### 7.4 风险
+### 7.4 验收（真机）
 
-- 体积：PySide6 + Qt + onnxruntime 等 onedir 预计 400 MB～1 GB（不含模型）；
-- 杀软误报（PyInstaller 常见）；
-- GPL-3.0：分发便携版需随包 LICENSE/NOTICE 与对应源码（或书面 offer）；
-- 模型/音色素材版权仍归原权利方，**不能随便携版分发**；
-- V2 需要真机验证（本机当前 venv 只有 zstandard/requests，装不齐 GUI 依赖，且无网络装包）。
+- [x] 双击 `MashiroPet.exe`：无 console、托盘/聊天窗创建、pet 子进程被拉起、日志落盘；
+- [x] 冻结 host 从 exe 同级读 `config.json`/`resources/`/`_data`（不是 `_internal`）；
+- [x] pet 能加载 59 套模型中的 casual 并上报 `pet.ready`（修 Lua 数据路径后）；
+- [x] `MashiroPetSetup.exe` 能启动（Tkinter 打包完整）；
+- [ ] 双开被 named mutex 挡住（真机手工验收项；单元测试已覆盖互斥量语义）；
+- [ ] 首次无 key 时向导自动弹出（host 侧 `_maybe_start_first_run_setup`）+ 用户填完后重启生效。
+
+### 7.5 风险 / 注意
+
+- 体积：onedir 约 435 MB（未压缩，含 PySide6/ASR 回退依赖），zip 约 200–300 MB；模型/语音另发；
+- 杀软误报（PyInstaller 未签名 exe 常见）；如需消除要买代码签名证书；
+- GPL-3.0：便携包内已带 `LICENSE` / `NOTICE.md`，发布时同时提供源码（本仓库）；
+- 模型/音色素材版权归原权利方，**不内置**在便携包，用户从 Release 另行下载后导入；
+- GPT-SoVITS 无法内置（独立大程序），便携版只提供下载/配置指南与 `3-start-tts.cmd`。
 
 ---
 

@@ -48,7 +48,9 @@ MEMORY_KINDS: tuple[str, ...] = (
 MEMORY_AUDIT_NAME = "memory-audit.jsonl"
 MEMORY_BACKUP_DIR_NAME = "backups"
 MEMORY_BACKUP_PREFIX = "memories-"
-_APP_ROOT = Path(__file__).resolve().parents[2]
+from shared.paths import app_root as _shared_app_root
+
+_APP_ROOT = _shared_app_root()
 
 
 def default_memory_audit_path() -> Path:
@@ -1754,5 +1756,5 @@ def open_db(path: str | Path) -> MemoryDB:
 
 
 def default_db_path() -> Path:
-    """``app/data/mashiro.db``（不进 git；和 config.json 同级）。"""
-    return Path(__file__).resolve().parents[2] / "data" / "mashiro.db"
+    """``<app_root>/data/mashiro.db``（不进 git；和 config.json 同级）。"""
+    return _shared_app_root() / "data" / "mashiro.db"

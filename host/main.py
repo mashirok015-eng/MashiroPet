@@ -26,19 +26,64 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ctypes
 import logging
+import os
+import subprocess
 import sys
 from pathlib import Path
 
-APP_ROOT = Path(__file__).resolve().parents[1]
+
+def _bootstrap_root() -> Path:
+    """源码=仓库根；PyInstaller onedir=exe 所在目录（外部资源/配置/_data 都在这里）。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[1]
+
+
+APP_ROOT = _bootstrap_root()
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
 from shared import bus as busmod                              # noqa: E402
 from shared.config import ConfigManager                       # noqa: E402
+from shared.single_instance import SingleInstance, single_instance_enabled  # noqa: E402
 from host.logging_setup import setup_logging                  # noqa: E402
 
 log = logging.getLogger("host")
+
+#: 便携版首次配置向导（由 PyInstaller 一起打包，和 host exe 同级）
+SETUP_EXE_NAME = "MashiroPetSetup.exe"
+
+
+def _show_message(text: str, title: str = "MashiroPet") -> None:
+    """无控制台（windowed exe）时也能让用户看到提示。"""
+    if os.name != "nt":                                      # pragma: no cover
+        print(f"[{title}] {text}", file=sys.stderr)
+        return
+    try:
+        ctypes.windll.user32.MessageBoxW(None, str(text), str(title), 0x40)
+    except Exception:                                        # noqa: BLE001 - 提示失败不影响退出
+        print(f"[{title}] {text}", file=sys.stderr)
+
+
+def _maybe_start_first_run_setup(cfg: ConfigManager) -> None:
+    """便携版首次启动且没有 API key → 拉起配置向导（用户填完重启应用即可）。"""
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        if str(cfg.get("brain.api_key", "") or "").strip():
+            return
+    except Exception:                                        # noqa: BLE001
+        return
+    setup = APP_ROOT / SETUP_EXE_NAME
+    if not setup.is_file():
+        return
+    try:
+        subprocess.Popen([str(setup)], cwd=str(APP_ROOT))    # noqa: S603
+        log.info("[host] 首次运行：已拉起配置向导 %s", setup)
+    except Exception:                                        # noqa: BLE001
+        log.warning("[host] 配置向导启动失败：%s", setup)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -120,12 +165,32 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.ui_selfcheck:
         args.ui = True
+    guard: SingleInstance | None = None
+    if single_instance_enabled():
+        guard = SingleInstance()
+        if not guard.acquire():
+            _show_message(
+                "MashiroPet 已经在运行了。\n\n"
+                "请先退出已有实例（托盘图标右键 → 退出，或桌宠右键 → 退出），再启动本程序。",
+                "MashiroPet",
+            )
+            return 3
+    try:
+        return _main_after_guard(args)
+    finally:
+        if guard is not None:
+            guard.release()
+
+
+def _main_after_guard(args: argparse.Namespace) -> int:
     # S6e / task-1：日志由 host 进程内 FileHandler 直写 UTF-8 到
     # ``_data/logs/run-YYYYMMDD-HHMMSS.log``（run.cmd 不再做 PowerShell 重定向：
     # 那套会把中文错码成 UTF-16LE/CP936 并把长行折到 119/120 字符）。
     # ``--ui`` 产品形态不镜像到控制台：控制台拖选会阻塞写 → 冻结 Qt。
     log_path = setup_logging(args.log_level, console=not args.ui)
     log.info("[host] 日志文件：%s", log_path if log_path else "（目录不可写，仅控制台）")
+    if args.ui:
+        _maybe_start_first_run_setup(ConfigManager())
     if args.ui:
         try:
             return _run_ui(args)

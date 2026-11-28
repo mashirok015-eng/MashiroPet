@@ -211,7 +211,8 @@ def test_portable_check_plan_spec() -> None:
         code, out, err = run_cli(["portable", "spec", "--out", str(spec)])
         check(code == 0 and spec.is_file(), f"spec 生成失败：{err}")
         text = spec.read_text(encoding="utf-8")
-        check("MashiroPetPet" in text and "COLLECT" in text, "spec 应含双 exe + COLLECT")
+        check("MashiroPetPet" in text and "MashiroPetSetup" in text and "COLLECT" in text,
+              "spec 应含三个 exe + COLLECT")
         code, _out, err = run_cli(["portable", "spec", "--out", str(spec)])
         check(code == 2 and "--force" in err, f"重复生成应提示 --force：{err}")
 

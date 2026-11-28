@@ -23,8 +23,12 @@ from pathlib import Path
 #: 与 BandoriPet 同名，方便直接用它的调试习惯：设成 1 就开始打交互 trace。
 INTERACTION_TRACE_ENV = "BANDORI_PET_INTERACTION_TRACE"
 
-PET_ROOT = Path(__file__).resolve().parents[1]          # app/pet
-APP_ROOT = PET_ROOT.parent                              # app/
+from shared.paths import app_root as _shared_app_root, bundle_root as _shared_bundle_root
+
+#: 随 exe 打包的 pet 包根（源码=仓库/pet；冻结=_MEIPASS/pet）——Lua 引擎等只读数据
+PET_ROOT = _shared_bundle_root() / "pet"
+#: 外部资源根（resources/、_data/、config.json；源码=仓库根；冻结=exe 同级目录）
+APP_ROOT = _shared_app_root()
 
 
 def app_base_dir() -> Path:

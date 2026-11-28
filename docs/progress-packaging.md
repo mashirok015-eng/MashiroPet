@@ -272,7 +272,64 @@ pack cli tests:    ALL PASS      ( 7 项)
 | # | 事项 | 决定 |
 |---|---|---|
 | 1 | GitHub Release 上传 | **上传**（单角色模型包/语音包/指南/校验和）；本副本负责准备，凭据/仓库由用户提供后执行 |
-| 2 | PyInstaller exe | **不做**；交付形态 = 源码启动器（`setup.cmd` + `run.cmd`） |
+| 2 | PyInstaller exe | **先说不做，后改为做**（2026-11-28 下午用户拍板「做 B」 → §9 已交付便携版） |
 | 3 | 语音包含权重 ≈ 314 MB | **可接受**，维持单包（权重 + 参考音频 + 参数） |
 | 4 | ASR 导入方式 | **能用就行**：维持 `resources/asr/funasr-llamacpp/` 目录 + USER-GUIDE 说明，不做 ASR 包格式 |
+
+---
+
+## 9. 第三轮交付：便携版 exe + 配置向导（2026-11-28 下午）
+
+> 用户拍板「做 B（exe），同意改代码；GSV 只需告诉下载/配置；签名警告可接受；
+> 验收没问题」→ 本轮完成冻结适配、三 exe 构建、首次配置向导、便携包与发布文档。
+
+### 9.1 代码改动（冻结适配，源码行为不变）
+
+| 文件 | 改动 |
+|---|---|
+| `shared/paths.py` | `app_root()` 冻结感知（`sys.frozen` → exe 目录；`MASHIRO_APP_ROOT` 覆盖）；新增 `bundle_root()`（`_MEIPASS`，只读随包数据） |
+| `shared/single_instance.py`（新） | `CreateMutexW` 命名互斥量（按 app_root 哈希），默认仅冻结启用；`MASHIRO_SINGLE_INSTANCE=0/1` 覆盖 |
+| `host/main.py` | bootstrap 根目录；单实例守卫（双开 MessageBox 提示后退出）；便携版无 key 时自动拉起配置向导 |
+| `pet/main.py` | bootstrap 根目录（`_data`/模型路径走 exe 同级） |
+| `host/integrate.py` | `pet_command()`：冻结时拉起同目录 `MashiroPetPet.exe`；cwd 用 `app_root()` |
+| `shared/config.py` / `host/logging_setup.py` / `host/memory/db.py` / `host/brain/{facade,actions,persona}.py` / `host/proactive/rules.py` / `host/senses/{aggregator,classifier}.py` | 外部路径统一改用 `shared.paths.app_root()` |
+| `pet/render/pet_compat.py` | 随包 Lua 数据根 = `bundle_root()/pet`；外部 resources/_data = `app_root()` |
+| `pet/render/live2d_lua_adapter_base.py` | `MODELS_DIR` 改走外部根 |
+| `pet/render/lua_hit_area_projection.py` | 冻结时优先从 `_MEIPASS/pet/render/custom_hit_area_state.lua` 读取（可被 exe 同级覆盖） |
+| `tools/portable_setup.py`（新） | Tkinter 首次配置向导：填/测 API key、导入模型包/语音包、导入 SenseVoice 目录、环境检查、打开指南 |
+| `tools/packaging/portable.py` | spec 生成升级为三 exe + Lua 数据 + hiddenimports；check/plan 文案更新 |
+| `packaging/MashiroPet.spec`（新） | PyInstaller onedir spec（host / pet / setup） |
+| `packaging/stage_portable.ps1`（新） | 组装外置资源骨架 + 启动器 + 指南，打 portable zip |
+| `packaging/portable-readme.txt`（新） | 便携包内 `README-FIRST.txt` 内容 |
+| `tests/test_frozen_support.py`（新） | 12 用例：app_root/bundle_root/config 路径、单实例语义、pet 命令、lua 数据路径 |
+
+### 9.2 构建产物
+
+- `dist/portable/MashiroPet/`：PyInstaller onedir（3 exe + `_internal`，433 MB）
+- `dist/portable/MashiroPet-portable/`：可运行目录（外置资源骨架 + 启动器 + 指南）
+- **`dist/release/MashiroPet-1.0.0-win64-portable.zip`：176.9 MiB**（1879 条目；不含模型/语音/ASR/配置/密钥）
+
+### 9.3 验证
+
+| 检查 | 结果 |
+|---|---|
+| 源码模式回归（改后） | `m0_smoke --no-gui` **ALL PASS**；`pet/selfcheck.py --report` **PASS** |
+| `tests/test_frozen_support.py` | **ALL PASS**（12 项，含互斥量真开/关、冻结路径、lua `_MEIPASS`） |
+| 便携版真实启动 | `MashiroPet.exe --ui --spawn-pet --no-tts --seconds 20`：冻结 host 启动、拉起 `MashiroPetPet.exe`、**`pet.ready mashiro format=moc motions=35 expressions=11 groups=14`**、正常退出 |
+| 修过的冻结问题 | ① pet 模型路径外置（需导入资源，符合设计）② `custom_hit_area_state.lua` 需从 `_MEIPASS` 读（已修+重打包验证） |
+| 配置向导 | `MashiroPetSetup.exe` 能启动（Tkinter 打包完整）；人工点选验收待用户真机 |
+| 便携 zip 内容 | 三 exe + 启动器 + 指南 + 资源骨架；**无** models/voices/asr/config/密钥 |
+
+### 9.4 新增文档
+
+- [`PORTABLE-GUIDE.md`](PORTABLE-GUIDE.md)：便携版用户步骤（解压→1-setup→2-start；GSV 下载/配置；ASR 两种方案；FAQ）
+- [`GITHUB-RELEASE-GUIDE.md`](GITHUB-RELEASE-GUIDE.md)：**新手向**上传教程（网页/GitHub Desktop 手动；PAT+脚本自动；常见错误；版权提示）
+- README / SETUP 增加便携版入口与构建命令；USER-GUIDE 顶部标注源码版并指向便携指南
+
+### 9.5 待办 / 待拍板
+
+1. **GitHub Release 上传**：产物已全部就绪（新增便携 zip，SHA256SUMS 已重算），仍需仓库地址 + PAT 或用户手动上传；
+2. 真机验收：用户双击便携版全流程（向导导入 → 语音/ASR → 双开被挡）；
+3. 杀软误报/签名：未签名 exe 可能触发 SmartScreen，已知可接受；后续可选签名。
+
 

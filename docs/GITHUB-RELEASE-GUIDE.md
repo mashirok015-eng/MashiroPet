@@ -1,0 +1,130 @@
+# 把 MashiroPet 上传到 GitHub（新手版）
+
+> 目标：把**代码**推到 GitHub 仓库，并把 **Release 资源包**（便携版 zip、模型包、语音包、指南、校验和）
+> 挂到仓库的 Releases 页面，让其他人能下载。
+> 本文两条路：**A 网页/GitHub Desktop 手动**（不需要命令，第一次推荐）、**B 令牌 + 脚本自动**。
+
+---
+
+## 0. 先搞清楚：什么放仓库、什么放 Release
+
+| 内容 | 放哪 | 原因 |
+|---|---|---|
+| 代码 / `docs/` / `tools/` / `schemas/` / `tests/` / `LICENSE` / `NOTICE.md` | **仓库**（git） | 体积小，需要版本管理 |
+| `MashiroPet-1.0.0-win64-portable.zip`（便携版） | **Release 资产** | 几百 MB，不适合进 git |
+| `mashiro-models-1.0.0.modelpkg.zip`（69 MB） | **Release 资产** | 版权素材，不进仓库 |
+| `mashiro-voice-1.0.0.voicepkg.zip`（314 MB） | **Release 资产** | 版权 + 大文件 |
+| `INSTALL-GUIDE.md` / `RELEASE-NOTES.md` / `SHA256SUMS.txt` / 两个 manifest / LICENSE / NOTICE | **Release 资产** | 下载者需要的说明与校验 |
+| `config.json` / `data/` / `_data/` / `.venv/` / `resources/models_patched/` / 权重 | **都不放** | 含密钥/本机数据/版权素材，`.gitignore` 已排除 |
+
+> 本仓库的 `.gitignore` 已保证不会被误传；**永远不要** `git add -f config.json`。
+
+---
+
+## 路 A：网页 + GitHub Desktop（第一次推荐，不用命令）
+
+### A1. 建仓库
+
+1. 登录 <https://github.com> → 右上角 `+` → **New repository**；
+2. Repository name 填 `MashiroPet`；
+3. 选 **Public**（私有也能用，但别人看不到）；
+4. 不要勾 Add README / .gitignore / license（本地已有）；
+5. 点 **Create repository**，复制页面上的仓库地址（形如 `https://github.com/你的用户名/MashiroPet`）。
+
+### A2. 装 GitHub Desktop 并推代码
+
+1. 下载安装 <https://desktop.github.com/>，用你的 GitHub 账号登录；
+2. 菜单 **File → Add local repository…** → 选择 `D:\MashiroPet`；
+3. 若提示 “not a Git repository” 说明选错了目录；选对后左侧出现变更列表；
+4. 点 **Publish repository**（右上角）→ 取消勾选 “Keep this code private”（要公开就取消）→ Publish；
+5. 等推送完成，网页刷新能看到代码。
+
+> 本地已经提交好（`dcf80d5`）并打了标签 `v1.0.0`；GitHub Desktop → History 里能看到，
+> 推送时标签也会一起推上去（也可以之后在网页 Releases 里新建标签）。
+
+### A3. 创建 Release 并上传资产
+
+1. 打开仓库网页 → 右侧 **Releases** → **Draft a new release**；
+2. **Choose a tag**：输入 `v1.0.0` → 点 **Create new tag: v1.0.0 on publish**（目标分支选 `main`）；
+3. Release title：`MashiroPet v1.0.0 · 单角色资源包（仓田真白）`；
+4. Description：把 `dist\release\RELEASE-NOTES.md` 的内容整段粘贴进去；
+5. **Attach binaries by dropping them here or selecting them**：
+   把 `D:\MashiroPet\dist\release\` 里这些文件拖进去：
+   - `MashiroPet-1.0.0-win64-portable.zip`（便携版，构建后生成）
+   - `mashiro-models-1.0.0.modelpkg.zip` / `.modelpkg.zst`
+   - `mashiro-voice-1.0.0.voicepkg.zip`
+   - `INSTALL-GUIDE.md`、`RELEASE-NOTES.md`、`SHA256SUMS.txt`
+   - 两个 `*.manifest.json`、`LICENSE`、`NOTICE.md`
+6. 等上传完成（总共约 700 MB–1 GB，视网络；浏览器不要关页面，可分批拖）；
+7. 点 **Publish release**。完成后的页面地址形如 `https://github.com/你的用户名/MashiroPet/releases/tag/v1.0.0`。
+
+> 浏览器上传大文件偶尔失败：可分几次编辑 Release 补传（Release 页面 → Edit → 重新拖缺少的文件）。
+
+---
+
+## 路 B：令牌 + 一键脚本（一条命令完成）
+
+本仓库已备好脚本 `_data\upload_release.ps1`（会做：建仓 → 推 main+标签 → 建 draft Release →
+用 curl 流式上传全部资产 → 正式发布）。**它会用到你的令牌，请按下面步骤申请并只在本机使用。**
+
+### B1. 申请 Personal Access Token（细粒度）
+
+1. GitHub → 右上角头像 → **Settings**；
+2. 左侧最下 **Developer settings** → **Personal access tokens** → **Fine-grained tokens**；
+3. **Generate new token**：
+   - Token name：`mashiro-release-once`
+   - Expiration：`7 days`（越短越安全）
+   - Repository access：**All repositories**（第一次建仓需要）或 `Only select repositories`（已有仓库时选它）
+   - Permissions：**Contents → Read and write**；若要脚本建仓，再加 **Administration → Read and write**
+4. 生成后复制 `github_pat_...`（**只显示一次**）。
+
+### B2. 执行（在 `D:\MashiroPet` 打开 PowerShell）
+
+```powershell
+# 先干跑，确认计划（不联网、不写东西）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\_data\upload_release.ps1 -Token dummy -Repo MashiroPet -CreateRepo -DryRun
+
+# 真正执行：新建公开仓库 + 推代码 + 发 Release + 传资产
+powershell -NoProfile -ExecutionPolicy Bypass -File .\_data\upload_release.ps1 `
+  -Token "把令牌粘在这里" -Repo MashiroPet -CreateRepo -Visibility public
+```
+
+已有仓库则去掉 `-CreateRepo`，加 `-Owner 你的用户名`：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\_data\upload_release.ps1 `
+  -Token "令牌" -Owner 你的用户名 -Repo MashiroPet
+```
+
+脚本结束会打印 Release 地址。**执行完立刻去 GitHub → Settings → Developer settings 撤销该令牌。**
+
+> 不想把令牌贴在对话里？就自己运行上面命令；或者走路 A 网页上传。
+> 不要把令牌写进文件/仓库/截图；泄露就立即 revoke 并重建。
+
+---
+
+## 1. 以后发新版本
+
+1. 改代码 → 本地提交；
+2. 重新构建资源包/便携版（`python tools\pack.py ...` / PyInstaller 构建脚本）；
+3. 打新标签（如 `v1.0.1`）→ 推送；
+4. GitHub Releases → Draft a new release → 选新标签 → 上传新资产 → Publish；
+5. 旧 Release 保留，用户可回退。
+
+## 2. 常见错误
+
+| 现象 | 原因/处理 |
+|---|---|
+| `remote: Permission denied` / 403 | 令牌权限不够（Contents R/W）、过期，或不是该仓库的协作者 |
+| `tag already exists` | 同标签已有 Release：换新版本号，或编辑已有 Release |
+| 上传 422/失败 | 资产名重复（先删旧资产或换版本号）；网络中断（重试/分批） |
+| 网页看不到 Release | Release 是 draft 状态：点 Edit → Publish |
+| 文件超过 2 GB | GitHub 单资产上限 2 GB；本包最大约 1 GB，正常 |
+| 克隆别人看不到大文件 | 大文件在 Release，不在仓库；老师/用户要下载 Release 资产 |
+
+## 3. 版权提醒
+
+模型/贴图/动作/音色权重/参考音频版权归原权利方，公开分发有风险；建议：
+- 仓库公开（GPL 代码），**素材包是否公开上传由你决定**；
+- 若只给朋友用，选 **私有仓库**（Release 也私有）；
+- 发布页写清楚“素材仅供个人同人使用、请勿二次分发”。

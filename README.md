@@ -57,8 +57,13 @@
 
 ## 快速开始
 
-> **从 GitHub 下载的用户**：请先看 **[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)**（模型包/语音包导入、TTS/ASR 配置、验收与排障，一条龙）。
-> 下面的步骤是源码开发的完整流程。
+> **从 GitHub 下载的用户**：有两种用法
+> 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.0.0-win64-portable.zip`，
+>    解压 → 双击 `1-setup.cmd`（向导填 API key + 导入模型/语音包）→ 双击 `2-start.cmd`；
+>    详见 **[`docs/PORTABLE-GUIDE.md`](docs/PORTABLE-GUIDE.md)**。
+> 2. **源码版**：按下面步骤安装，或看 **[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)**。
+>
+> 发布者上传流程见 [`docs/GITHUB-RELEASE-GUIDE.md`](docs/GITHUB-RELEASE-GUIDE.md)。
 
 ```powershell
 # 1) 克隆或解压仓库，进入目录

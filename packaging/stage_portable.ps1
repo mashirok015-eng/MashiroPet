@@ -1,0 +1,136 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+  Stage a PyInstaller onedir build into a GitHub-Release-ready portable folder + zip.
+
+.DESCRIPTION
+  Input : dist\portable\MashiroPet\  (MashiroPet.exe / MashiroPetPet.exe / MashiroPetSetup.exe / _internal)
+  Output: dist\portable\MashiroPet-portable\ (exe + external resources/config skeleton/guide/launchers)
+          dist\release\MashiroPet-<version>-win64-portable.zip
+
+  External resources are STAGED ONLY AS SKELETON: persona/assets that ship with the repo go in;
+  models / voice weights / reference audio / ASR binaries are NOT included (licensing + size);
+  users import them with MashiroPetSetup.exe from release assets.
+
+.EXAMPLE
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\stage_portable.ps1 -Version 1.0.0
+#>
+param(
+    [string]$AppDir = "dist\portable\MashiroPet",
+    [string]$StageDir = "dist\portable\MashiroPet-portable",
+    [string]$OutDir = "dist\release",
+    [string]$Version = "1.0.0",
+    [switch]$NoZip
+)
+
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)  # repo root (packaging\..\..)
+Set-Location $Root
+Write-Host "root     : $Root"
+
+function Need([string]$Path, [string]$What) {
+    if (-not (Test-Path -LiteralPath $Path)) { throw "missing $What : $Path" }
+}
+
+Need $AppDir "PyInstaller app dir"
+Need (Join-Path $AppDir "MashiroPet.exe") "MashiroPet.exe"
+Need (Join-Path $AppDir "MashiroPetPet.exe") "MashiroPetPet.exe"
+Need (Join-Path $AppDir "MashiroPetSetup.exe") "MashiroPetSetup.exe"
+
+# 1) fresh stage dir
+if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
+New-Item -ItemType Directory -Path $StageDir | Out-Null
+Write-Host "stage    : $StageDir"
+
+# 2) copy onedir build (exe + _internal)
+robocopy $AppDir $StageDir /E /NFL /NDL /NJH /NJS /R:1 /W:1 | Out-Null
+Write-Host "copied app files"
+
+# 3) external resources skeleton (no models / no voice weights / no ASR / no personal files)
+$resSrc = Join-Path $Root "resources"
+$resDst = Join-Path $StageDir "resources"
+$allowed = @(
+    "characters", "proactive", "senses",
+    "band.json", "motion_glossary.json", "outfit.json", "prompt.json"
+)
+New-Item -ItemType Directory -Path $resDst -Force | Out-Null
+foreach ($item in $allowed) {
+    $src = Join-Path $resSrc $item
+    if (Test-Path -LiteralPath $src) {
+        Copy-Item -LiteralPath $src -Destination $resDst -Recurse -Force
+    }
+}
+# tts: only config templates/specs, never weights or voices.json
+$ttsDst = Join-Path $resDst "tts"
+New-Item -ItemType Directory -Path $ttsDst -Force | Out-Null
+foreach ($item in @("spec", "tools", "README.md", "VOICE-POLICY.md", "gsv-provider.json", "voices.example.json")) {
+    $src = Join-Path $resSrc "tts\$item"
+    if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $ttsDst -Recurse -Force }
+}
+# empty-ish data dirs so first run has a writable layout
+foreach ($item in @("_data\logs", "data")) {
+    New-Item -ItemType Directory -Path (Join-Path $StageDir $item) -Force | Out-Null
+}
+Write-Host "staged resources skeleton"
+
+# 4) docs / license / config template / tts launcher
+Copy-Item -LiteralPath (Join-Path $Root "docs\USER-GUIDE.md") -Destination (Join-Path $StageDir "INSTALL-GUIDE.md") -Force
+Copy-Item -LiteralPath (Join-Path $Root "docs\PORTABLE-GUIDE.md") -Destination (Join-Path $StageDir "PORTABLE-GUIDE.md") -Force
+foreach ($doc in @("LICENSE", "NOTICE.md", "config.example.json", "start-tts.cmd")) {
+    $src = Join-Path $Root $doc
+    if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $StageDir -Force }
+}
+Write-Host "staged docs/config"
+
+# 5) launchers
+$setupCmd = @'
+@echo off
+cd /d "%~dp0"
+if not exist "MashiroPetSetup.exe" (echo [X] MashiroPetSetup.exe not found & pause & exit /b 1)
+start "" "MashiroPetSetup.exe"
+'@
+Set-Content -LiteralPath (Join-Path $StageDir "1-setup.cmd") -Value $setupCmd -Encoding ASCII
+
+$startCmd = @'
+@echo off
+cd /d "%~dp0"
+if not exist "MashiroPet.exe" (echo [X] MashiroPet.exe not found & pause & exit /b 1)
+if not exist "resources\models_patched\mashiro" (
+    echo [hint] Model pack not imported yet. Run 1-setup.cmd first.
+    pause
+    exit /b 1
+)
+start "" "MashiroPet.exe" --ui --spawn-pet --voice
+'@
+Set-Content -LiteralPath (Join-Path $StageDir "2-start.cmd") -Value $startCmd -Encoding ASCII
+
+if (Test-Path -LiteralPath (Join-Path $Root "start-tts.cmd")) {
+    Copy-Item -LiteralPath (Join-Path $Root "start-tts.cmd") -Destination (Join-Path $StageDir "3-start-tts.cmd") -Force
+}
+
+# user-facing Chinese readme (source file is UTF-8; copied byte-for-byte, never parsed by PS)
+$thisReadme = Join-Path $Root "packaging\portable-readme.txt"
+if (Test-Path -LiteralPath $thisReadme) {
+    Copy-Item -LiteralPath $thisReadme -Destination (Join-Path $StageDir "README-FIRST.txt") -Force
+}
+Write-Host "launchers written"
+
+# 6) zip
+$stageMb = [math]::Round(((Get-ChildItem $StageDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
+Write-Host "stage size: $stageMb MB"
+if (-not $NoZip) {
+    if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
+    $zip = Join-Path $OutDir "MashiroPet-$Version-win64-portable.zip"
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    Write-Host "zipping -> $zip ..."
+    Push-Location (Split-Path -Parent $StageDir)
+    try {
+        & tar.exe -a -c -f (Join-Path $Root $zip) (Split-Path -Leaf $StageDir)
+        if ($LASTEXITCODE -ne 0) { throw "tar zip failed (exit $LASTEXITCODE)" }
+    } finally {
+        Pop-Location
+    }
+    $zipMb = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
+    Write-Host "zip done: $zip ($zipMb MB)"
+}
+Write-Host "OK"

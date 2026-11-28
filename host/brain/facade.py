@@ -41,7 +41,9 @@ def default_db_path() -> Path:
     env = os.environ.get("BANDORIPET_DB")
     if env:
         return Path(env)
-    return Path(__file__).resolve().parents[2] / "data" / "mashiro.db"
+    from shared.paths import app_root
+
+    return app_root() / "data" / "mashiro.db"
 
 
 class Brain:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tarfile
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,30 @@ INDEX_MEMBER = ".bandori_zst_index.json"
 # 根目录
 # --------------------------------------------------------------------------- #
 def app_root() -> Path:
-    """``app/`` 目录（本文件在 ``app/shared/paths.py``）。"""
+    """**外部资源根**（可写运行数据、``resources/``、``config.json`` 所在目录）。
+
+    三种形态（PyInstaller 便携版见 ``docs/design-packaging.md`` §7）：
+    * 环境变量 ``MASHIRO_APP_ROOT`` → 显式指定（测试/特殊部署）；
+    * 冻结（``sys.frozen``）→ **exe 所在目录**（onedir 外壳；不是 ``_internal/``）；
+    * 源码运行 → 仓库根（本文件在 ``<root>/shared/paths.py``）。
+    """
+    override = os.environ.get("MASHIRO_APP_ROOT", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[1]
+
+
+def bundle_root() -> Path:
+    """**打包内置资源根**（PyInstaller ``_MEIPASS``；源码 = 仓库根）。
+
+    仅用于随 exe 一起打包的只读数据（如 ``pet/third_party/live2d-v2-lua``）；
+    不要拿它找模型/配置/日志（那些在 :func:`app_root`）。
+    """
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        return Path(meipass)
     return Path(__file__).resolve().parents[1]
 
 

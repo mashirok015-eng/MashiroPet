@@ -275,7 +275,16 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]
 
 
 def default_config_path() -> Path:
-    return Path(os.environ.get("BANDORIPET_CONFIG") or (Path(__file__).resolve().parents[1] / "config.json"))
+    """配置文件路径：``BANDORIPET_CONFIG`` 覆盖优先，否则 ``<app_root>/config.json``。
+
+    ``app_root`` 冻结感知（PyInstaller 便携版 = exe 同级目录，见 ``shared/paths.py``）。
+    """
+    override = os.environ.get("BANDORIPET_CONFIG")
+    if override:
+        return Path(override)
+    from shared.paths import app_root                         # 延迟 import，避免循环
+
+    return app_root() / "config.json"
 
 
 # --------------------------------------------------------------------------- #

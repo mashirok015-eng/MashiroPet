@@ -50,8 +50,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-#: app 根目录（本文件在 ``app/host/logging_setup.py``）
-APP_ROOT = Path(__file__).resolve().parents[1]
+#: 外部资源根（源码=仓库根；便携版=exe 同级目录；冻结感知见 shared/paths.py）
+from shared.paths import app_root as _shared_app_root  # noqa: E402
+
+APP_ROOT = _shared_app_root()
 
 #: 默认日志目录（真机：``app/_data/logs``；gitignore 已排除 ``_data/``）
 DEFAULT_LOG_SUBDIR = Path("_data") / "logs"

@@ -214,7 +214,7 @@ def _cmd_portable_check(args: argparse.Namespace) -> int:
             _say(f"  [BLOCK] {blocker['id']}（{blocker['file']}）：{blocker['detail']}")
         for note in result["notes"]:
             _say(f"  [note] {note}")
-        _say("[portable] V2 blocker 未清空前不会产出可用便携版；详见 portable plan")
+        _say("[portable] 代码侧冻结支持已实现；下一步见 portable plan")
     return 0
 
 
@@ -230,8 +230,9 @@ def _cmd_portable_spec(args: argparse.Namespace) -> int:
     if path.exists() and not args.force:
         raise PackageError(f"spec 已存在：{path}（覆盖请加 --force）")
     write_bytes_atomic(path, portable.portable_spec_text(args.root).encode("utf-8"))
-    _say(f"[portable] 已生成 spec 草稿：{path}")
-    _say("  注意：V2 blocker（portable check 列出的 4 项）未解决前，构建产物不可用。")
+    _say(f"[portable] 已生成 spec：{path}")
+    _say("  下一步：.venv\\Scripts\\pyinstaller.exe --noconfirm --clean --distpath dist\\portable packaging\\MashiroPet.spec")
+    _say("          powershell -NoProfile -ExecutionPolicy Bypass -File .\\packaging\\stage_portable.ps1 -Version 1.0.0")
     return 0
 
 

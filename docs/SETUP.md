@@ -499,10 +499,21 @@ run.cmd --ui --spawn-pet --voice     # 对她说话，聊天窗应出现「你�
 .venv\Scripts\python.exe -X utf8 tests\test_pack_cli.py
 ```
 
-### 15.4 便携版（可选，尚未实施）
+### 15.4 便携版（PyInstaller onedir，已实现）
 
 ```powershell
-.venv\Scripts\python.exe tools\pack.py portable check   # 预检 + 列出必须先改的 4 处 blocker
-.venv\Scripts\python.exe tools\pack.py portable plan    # 构建/验收步骤
+.venv\Scripts\python.exe -m pip install pyinstaller
+.venv\Scripts\python.exe tools\pack.py portable check       # 构建机预检
+.venv\Scripts\python.exe tools\pack.py portable spec --out packaging\MashiroPet.spec --force
+.venv\Scripts\pyinstaller.exe --noconfirm --clean --distpath dist\portable packaging\MashiroPet.spec
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\stage_portable.ps1 -Version 1.0.0
 ```
+
+产物：`dist\release\MashiroPet-1.0.0-win64-portable.zip`（三个 exe + 外置资源骨架 + 启动器 +
+指南；模型/语音/ASR 由 Release 资源包另行导入）。用户步骤见
+[`PORTABLE-GUIDE.md`](PORTABLE-GUIDE.md)；上传 GitHub Release 见
+[`GITHUB-RELEASE-GUIDE.md`](GITHUB-RELEASE-GUIDE.md)。
+
+便携版首次配置向导 `MashiroPetSetup.exe` 由 `tools/portable_setup.py` 生成，支持：
+填 API key（隐藏输入 + 测试连接）、导入模型包/语音包、导入 SenseVoice 目录、环境检查。
 

@@ -47,7 +47,9 @@ class PersonaText:
 
 
 def _app_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+    from shared.paths import app_root
+
+    return app_root()
 
 
 def _stat_token(directory: Path) -> Tuple[Tuple[str, int, int], ...]:

@@ -68,7 +68,9 @@ def estimate_tokens(text: str) -> int:
 
 
 def _app_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+    from shared.paths import app_root
+
+    return app_root()
 
 
 def _resolve_path(path: str | Path) -> Path:

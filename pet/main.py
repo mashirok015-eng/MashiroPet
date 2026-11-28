@@ -23,7 +23,14 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-APP_ROOT = Path(__file__).resolve().parents[1]
+def _bootstrap_root() -> Path:
+    """源码=仓库根；PyInstaller onedir=exe 所在目录（外部资源/配置/_data 都在这里）。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[1]
+
+
+APP_ROOT = _bootstrap_root()
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
