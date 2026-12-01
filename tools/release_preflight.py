@@ -40,8 +40,8 @@ from typing import Any, Iterable
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RELEASE_DIR = APP_ROOT / "dist" / "release"
-DEFAULT_TAG = "v1.0.0"
-DEFAULT_VERSION = "1.0.0"
+DEFAULT_TAG = "v1.0.1"
+DEFAULT_VERSION = "1.0.1"
 DEFAULT_MAX_ONNX_MB = 50.0
 RECEIPT_NAME = "release_receipt.json"
 
@@ -684,7 +684,6 @@ _RELEASE_NOTES_REQUIRED: tuple[str, ...] = (
     "1-启动与设置.cmd",
     "3-启动语音.cmd",
     "4-换API.cmd",
-    "209.2 MB",
     "使用说明.md",
     *RISK_TOKENS,
 )
@@ -713,6 +712,24 @@ def _check_docs(
             if legacy in text:
                 items.append(f"{label}: 仍含旧口径 {legacy!r}")
 
+    # 动态口径：RELEASE-NOTES 必须写当前 zip 的真实版本号与体积（避免 v1.0.1 仍写 209.2 MB）
+    zip_candidates = sorted(p for p in release_dir.glob("MashiroPet-*-win64-portable.zip") if p.is_file())
+    version_text = ""
+    size_text = ""
+    if len(zip_candidates) == 1:
+        match = _ZIP_NAME_RE.match(zip_candidates[0].name)
+        if match:
+            version = match.group("version")
+            version_text = version
+            size_text = f"{zip_candidates[0].stat().st_size / 1024 / 1024:.1f} MB"
+        notes = release_dir / "RELEASE-NOTES.md"
+        if notes.is_file():
+            notes_text = notes.read_text(encoding="utf-8-sig", errors="replace")
+            if version_text and version_text not in notes_text:
+                items.append(f"RELEASE-NOTES.md: 缺少当前版本号 {version_text!r}")
+            if size_text and size_text not in notes_text:
+                items.append(f"RELEASE-NOTES.md: 缺少当前体积 {size_text!r}")
+
     if items:
         _check(
             checks,
@@ -728,7 +745,7 @@ def _check_docs(
             "docs_consistency",
             "发布文档口径",
             "pass",
-            f"{len(docs)} 份发布文档口径一致（当前 cmd / 209.2 MB / 风险声明 / 更新约定）",
+            f"{len(docs)} 份发布文档口径一致（当前 cmd / {version_text or '?'} / {size_text or '?'} / 风险声明 / 更新约定）",
         )
 
 
