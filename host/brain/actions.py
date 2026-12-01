@@ -30,6 +30,10 @@ log = logging.getLogger("brain.actions")
 
 ACTION_PATTERN = re.compile(r"\[([^\]]+)\]")
 _TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_.\-]+$")
+#: 尾部「像半截标签」的片段：``[`` + 标签字符集，直到文本末尾（P0-1/G2）。
+#: 例：``"你好[smi"`` → 片段 ``"[smi"``。注意**只认 ASCII 标签字符**，
+#: 普通文本里的 ``[世界`` 不匹配，不会被误删。
+_PARTIAL_TAG_RE = re.compile(r"\[[A-Za-z0-9_.\-]*$")
 _MOC3_PREFIX = "mtn_"
 _MOC3_SUFFIXES = ("_c", "_l", "_r")
 
@@ -84,6 +88,16 @@ def strip_action_tags(text: str) -> str:
     return ACTION_PATTERN.sub("", str(text or ""))
 
 
+def is_partial_tag_fragment(text: str) -> bool:
+    """``text`` 整体是不是一个**未闭合**的标签片段（如 ``"[smi"``）。
+
+    P0-1/G2：流式最后一帧可能停在 ``"[smi"``。它既不是完整标签（不该进
+    ``actions``），也**不是台词**（不该进气泡/TTS）。所以 :meth:`TagStreamFilter.flush`
+    直接丢弃它；:func:`host.brain.postprocess.clean_reply` 另有尾部落网兜底。
+    """
+    return bool(_PARTIAL_TAG_RE.fullmatch(str(text or "")))
+
+
 def consume_stream_action_tags(buffer: str, chunk: str) -> Tuple[List[str], str]:
     """纯函数版（参照 bot 原样）：返回 (完整标签, 需要扣到下一块的半截)。
 
@@ -105,8 +119,11 @@ class TagStreamFilter:
     """增量过滤器：``feed()`` 进原文，出 (可见文本, 本块完整标签)。回合结束调 ``flush()``。
 
     可见文本里既没有完整标签，也没有半截标签 —— 这是「半截标签不会进 TTS」的实现：
-    ``[sm`` 先扣住，等下一块拼成 ``[smile]`` 再交出来，拼不成就说明模型真输出了
-    一个孤立的 ``[``，此时按正文放行（宁可多一个方括号，也不能吞掉台词）。
+    ``[sm`` 先扣住，等下一块拼成 ``[smile]`` 再交出来。
+
+    P0-1/G2（2026-12-01）：流结束时扣住的那半截**直接丢弃**（以前 ``flush`` 会把它当正文
+    吐出去 → ``feed("你好[smi")`` 后气泡/TTS 出现 ``[smi``）。孤立 ``[`` 也同理；
+    正常正文（不含未闭合 ASCII 标签片段）不受影响。
 
     ``rejected`` 收的是「模型想当标签、但字符集不合法」的内容（如 ``[微笑]``），
     供上层降级成真动作用（验收：中文标签要降级为随机动作）。
@@ -145,6 +162,11 @@ class TagStreamFilter:
 
     def flush(self) -> Tuple[str, List[str]]:
         rest, self._buffer = self._buffer, ""
+        # P0-1/G2：尾部的未闭合标签片段不是台词。以前这里走 ``strip_action_tags``
+        # 原样返回 ``"[smi"``，会漏进气泡与 TTS；现在整段丢弃（前面的正常文本照常返回）。
+        if rest and is_partial_tag_fragment(rest):
+            log.debug("flush 丢弃尾部未闭合标签片段：%r", rest)
+            rest = ""
         valid, invalid = self._split(rest)
         for tag in invalid:
             if tag not in self.rejected:
@@ -449,8 +471,12 @@ def build_vocabulary(
             }
     else:
         # 源 A 缺失（S2 还没跑起来）：退回源 B / core_tags，保证 prompt 可生成
-        base_tags = [t for t in b_tags if t not in EXCLUDED_GROUPS]
-        excluded = [t for t in b_tags if t in EXCLUDED_GROUPS]
+        # P1-5：``*.exp`` 是表情名（prompt.json 里混着），不是动作组；缺源 A 时也
+        # 不许漏进动作表（否则模型会对着表情发动作标签）。
+        base_tags = [t for t in b_tags
+                     if t not in EXCLUDED_GROUPS and not t.endswith(".exp")]
+        excluded = [t for t in b_tags
+                    if t in EXCLUDED_GROUPS or t.endswith(".exp")]
         if not base_tags:
             base_tags = [normalize_tag(t).lower() for t in (core_tags or ()) if normalize_tag(t)]
             source = "core_tags(no pet.ready/prompt.json)"

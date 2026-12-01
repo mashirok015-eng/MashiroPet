@@ -39,7 +39,7 @@ from shared import contracts                          # noqa: E402
 from shared.config import ConfigManager                # noqa: E402
 
 from pet.bridge import PetBridge                       # noqa: E402
-from pet.modelinfo import list_costumes, load_manifest  # noqa: E402
+from pet.modelinfo import list_costume_entries, load_manifest  # noqa: E402
 from pet.render.protocol import ViewParams             # noqa: E402
 from pet.render.stub import StubRenderer               # noqa: E402
 from pet.scale import canvas_for_scale, clamp_scale    # noqa: E402
@@ -296,11 +296,12 @@ def _build_window(bridge: PetBridge, args: argparse.Namespace):
 
     # task-37（用户 2026-11-27）：右键「服装」子菜单 —— 扫 models_dir 下带 model.json 的服装目录，
     # 当前服装打勾；选中后由 main 调 bridge.switch_costume（主线程、失败保留当前模型）。
-    def _costume_provider() -> tuple[list[str], str]:
+    # P1-8：菜单项显示 outfit.json 的中文名（缺失回落 slug + warning），回调仍用 slug。
+    def _costume_provider() -> tuple[list, str]:
         character = str(getattr(bridge.manifest, "character", "") or args.character)
         active = str(getattr(bridge.manifest, "costume", "") or args.costume)
         try:
-            return list_costumes(character, str(args.models_dir)), active
+            return list_costume_entries(character, str(args.models_dir)), active
         except Exception:                              # noqa: BLE001
             log.exception("扫描服装目录失败（菜单将不显示服装项）")
             return [], active

@@ -588,6 +588,85 @@ def test_standby_expression_kept_with_extra() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# ⑦ P1-4：TTS 边界回归——FakeLLM 产出半截标签 ``你好[smi`` → FakeTTS 的 SpeakRequest 不得带 ``[``
+# --------------------------------------------------------------------------- #
+def test_tts_never_speaks_partial_action_tag() -> None:
+    """P1-4 / P0-1：模型流在 ``[smi`` 处截断时，气泡与 TTS 都只能拿到干净台词。
+
+    真实链路：``Brain(TagStreamFilter.flush) → clean_reply → done.text → _run_turn →
+    _speak_reply(split_sentences) → SpeakRequest``。这里用 FakeLLM 真跑 Brain，
+    再让 FakeTTS 捕获 SpeakRequest（不启动总线/GSV/声卡）。
+    """
+    import re
+    import tempfile
+    from pathlib import Path
+
+    from host.brain.facade import Brain
+    from host.brain.llm_client import LLMClient, LLMConfig
+    from host.brain.selfcheck_s4 import FakeLLM
+    from host.memory.db import MemoryDB
+    from shared.config import ConfigManager
+
+    ready = {
+        "character": "mashiro", "model_format": "moc",
+        "motion_names": ["smile01", "smile02", "idle01"],
+        "expression_names": ["default", "smile01"],
+    }
+    tmp = Path(tempfile.mkdtemp(prefix="d3-tts-tag-"))
+    brain = None
+    try:
+        with FakeLLM(["你", "好[smi"]) as fake:          # SSE 把半截标签切成两块
+            cfg = ConfigManager(tmp / "config.json")
+            cfg.autosave = False
+            cfg.set("brain.base_url", fake.url, save=False)
+            cfg.set("brain.api_key", "sk-fake", save=False)
+            cfg.set("brain.model", "fake-model", save=False)
+            brain = Brain(cfg, db=MemoryDB(tmp / "turn.db"),
+                          llm=LLMClient(LLMConfig.from_config(cfg)),
+                          extractor=None, display_name="仓田真白")
+            brain.set_pet_ready(ready)
+
+            async def scenario() -> dict:
+                inst = _make_integration(cfg=cfg, tts_enabled=True, tts_ready=True)
+                inst.brain = brain
+                inst.tts = _FakeTts(inst)
+                loop_task = asyncio.create_task(inst._tts_event_loop(), name="tts-tag-test")
+                try:
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        done = await inst._run_turn("你好呀", "text")
+                    await asyncio.sleep(0.15)               # 等 SpeakStart/End 落地
+                    return done, inst
+                finally:
+                    with contextlib.suppress(Exception):
+                        inst._tts_events.put_nowait(None)
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(loop_task, timeout=2.0)
+
+            done, inst = asyncio.run(scenario())
+            assert done.get("text") == "你好", f"brain 终稿应清掉半截标签，实际 {done.get('text')!r}"
+            requests = list(inst.tts.requests or [])
+            assert requests, "TTS 应收到 SpeakRequest（录音本回合有语音）"
+            bad = [req.text for req in requests
+                   if "[" in req.text or re.search(r"\[[A-Za-z0-9_.\-]*", req.text)]
+            assert not bad, f"SpeakRequest.text 不得含半截标签，实际 {bad!r}"
+            bubbles = _envs(inst, Msg.PET_BUBBLE)
+            assert bubbles, "有语音时 SpeakStart 应发气泡"
+            bubble_bad = [env.payload.get("text") for env in bubbles
+                          if "[" in str(env.payload.get("text") or "")]
+            assert not bubble_bad, f"气泡文本不得含半截标签，实际 {bubble_bad!r}"
+    finally:
+        import shutil
+
+        if brain is not None:
+            with contextlib.suppress(Exception):
+                brain.db.close()
+            with contextlib.suppress(Exception):
+                brain.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
 # main（自足运行，不依赖 pytest；与 tests/test_bubble_sync.py 同风格）
 # --------------------------------------------------------------------------- #
 def _print_prod_defaults() -> None:

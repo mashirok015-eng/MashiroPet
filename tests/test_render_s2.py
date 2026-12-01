@@ -92,13 +92,19 @@ def test_is_idle_motion() -> None:
 # --------------------------------------------------------------------------- #
 # 2. 真模型回归（不渲染，只读 model.json / *.model3.json）
 # --------------------------------------------------------------------------- #
-def _manifest(character: str, costume: str) -> dict:
-    """按 **config.json** 里的 `models.models_dir` 找清单（D-009：换模型只该改配置）。"""
+def _manifest(character: str, costume: str, *, optional: bool = False) -> dict:
+    """按 **config.json** 里的 `models.models_dir` 找清单（D-009：换模型只该改配置）。
+
+    ``optional=True`` 时（例如 mana/moc3 资产不在本仓库）缺失只打印 SKIP，不记 FAIL。
+    """
     cfg = ConfigManager()
     models_dir = str(cfg.get("models.models_dir", "resources/models"))
     cands = paths.model_candidates(character, costume, models_dir)
     if not cands:
-        FAILS.append(f"manifest 缺失: {models_dir}/{character}/{costume}")
+        if optional:
+            print(f"     SKIP 可选资产缺失: {models_dir}/{character}/{costume}")
+        else:
+            FAILS.append(f"manifest 缺失: {models_dir}/{character}/{costume}")
         return {}
     return paths.parse_model_manifest(cands[0])
 
@@ -224,7 +230,7 @@ def test_换装不改规则() -> None:
 
 
 def test_moc3_model_mana() -> None:
-    manifest = _manifest("mana", "casual_spring_01")
+    manifest = _manifest("mana", "casual_spring_01", optional=True)
     if not manifest:
         return
     check("mana format", manifest["format"], "moc3")

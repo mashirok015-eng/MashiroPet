@@ -1,4 +1,4 @@
-﻿"""动作执行器（M1-4）：标签 → 动作/表情，外加 guard token、硬清、回 idle、点击分桶。
+"""动作执行器（M1-4）：标签 → 动作/表情，外加 guard token、硬清、回 idle、点击分桶。
 
 参数全部来自源码（`pet_window.py`），逐条对照见 `docs/port-notes.md` §3：
 
@@ -701,6 +701,15 @@ class ActExecutor:
         # 并把对称基准写回快照；之后每 tick 的微生命眨眼也只用这个基准（L/R 必然同值）。
         self._symmetrize_hold_eyes(snapshot)
         self._ensure_eye_diag()                    # task-35：hold 期间也采样双眼
+        # P1-13/H2（2026-12-01）：锁脸前清掉这些参数名的引擎索引缓存。引擎的
+        # `paramIndexById` 一旦把名字缓存成 dummy/旧位置，hold 每帧写回都会落空
+        # （真机：EYE_L_OPEN 停在 1.000，像没锁脸）。清一次后 draw 会按真实参数表解析。
+        invalidator = getattr(self.renderer, "invalidate_param_cache", None)
+        if callable(invalidator):
+            try:
+                invalidator(list(snapshot))
+            except Exception:                      # noqa: BLE001
+                log.debug("hold 前清参数索引缓存失败", exc_info=True)
 
         self._hold_snapshot = snapshot
         self._hold_motion = motion_name
@@ -748,19 +757,29 @@ class ActExecutor:
         """
         eye_l = snapshot.get("PARAM_EYE_L_OPEN")
         eye_r = snapshot.get("PARAM_EYE_R_OPEN")
-        if eye_l is not None and eye_r is not None:
-            eye_l, eye_r = float(eye_l), float(eye_r)
-            self._hold_eye_open_base = max(eye_l, eye_r)
-            if abs(eye_l - eye_r) > HOLD_EYE_SYMMETRY_EPS:
+        if eye_l is not None or eye_r is not None:
+            values = [float(value) for value in (eye_l, eye_r) if value is not None]
+            eye_l = None if eye_l is None else float(eye_l)
+            eye_r = None if eye_r is None else float(eye_r)
+            self._hold_eye_open_base = max(values)
+            # P1-13/H2：若末帧采样只拿到一只眼（另一只读取失败/暂时不在参数表），
+            # 也必须把**双眼都**写进快照并锁成同值；否则漏掉的那只眼不写回、
+            # hold 期间会跟引擎回到 1.000（真机 H2 的另一条路径）。
+            if ((eye_l is None) != (eye_r is None)
+                    or (eye_l is not None and eye_r is not None
+                        and abs(eye_l - eye_r) > HOLD_EYE_SYMMETRY_EPS)):
                 self.hold_eye_symmetry_fixes += 1
-                log.info("[pet.act] hold 末帧双眼不对称（L=%.2f R=%.2f）→ 双眼对称化为 %.2f（task-35）",
-                         eye_l, eye_r, self._hold_eye_open_base)
+                log.info("[pet.act] hold 末帧双眼 L=%s R=%s → 对称化为 %.2f（task-35/P1-13）",
+                         "n/a" if eye_l is None else "%.2f" % eye_l,
+                         "n/a" if eye_r is None else "%.2f" % eye_r,
+                         self._hold_eye_open_base)
             snapshot["PARAM_EYE_L_OPEN"] = self._hold_eye_open_base
             snapshot["PARAM_EYE_R_OPEN"] = self._hold_eye_open_base
         smile_l = snapshot.get("PARAM_EYE_L_SMILE")
         smile_r = snapshot.get("PARAM_EYE_R_SMILE")
-        if smile_l is not None and smile_r is not None:
-            self._hold_eye_smile_base = max(float(smile_l), float(smile_r))
+        if smile_l is not None or smile_r is not None:
+            values = [float(value) for value in (smile_l, smile_r) if value is not None]
+            self._hold_eye_smile_base = max(values)
             snapshot["PARAM_EYE_L_SMILE"] = self._hold_eye_smile_base
             snapshot["PARAM_EYE_R_SMILE"] = self._hold_eye_smile_base
 

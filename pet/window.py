@@ -128,6 +128,42 @@ def _qt_single_shot(delay_ms: int, fn) -> None:
     QTimer.singleShot(int(delay_ms), fn)
 
 
+def _normalize_costume_entries(items) -> list[tuple[str, str]]:
+    """把 provider 返回的服装项统一成 ``[(slug, label)]``（**slug 是身份，label 只用于显示**）。
+
+    兼容三种形状（旧测试/旧接线不需要改）::
+
+        "casual"                          → ("casual", "casual")
+        ("casual", "常服")                → ("casual", "常服")
+        CostumeEntry(slug=..., label=...) → ("casual", "常服")
+
+    - 空 slug / 重复 slug（Windows 大小写不敏感）跳过，保证菜单项唯一；
+    - label 空 → 回落 slug（数据层已保证，这里再兜一层，菜单不许出现空项）。
+    """
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for item in items or []:
+        if isinstance(item, (tuple, list)) and len(item) >= 2:
+            slug, label = str(item[0]), str(item[1])
+        else:
+            slug = getattr(item, "slug", None)
+            if slug is None:
+                slug = label = str(item)
+            else:
+                label = getattr(item, "label", None) or slug
+            slug, label = str(slug), str(label)
+        slug, label = slug.strip(), label.strip()
+        if not slug:
+            continue
+        key = slug.casefold()
+        if key in seen:
+            log.warning("换装菜单跳过重复服装 slug：%r", slug)
+            continue
+        seen.add(key)
+        out.append((slug, label or slug))
+    return out
+
+
 class PetWindow(QWidget):
     """装 `Live2DRenderer.widget` 的宿主窗口。"""
 
@@ -602,8 +638,10 @@ class PetWindow(QWidget):
         D-060（契约 v3）：4 项 → **5 项**，在「打开聊天窗」之后加「**记忆库…**」；
         两项都走 `pet.menu{action}` 显式命令（不再靠两次合成 pet.hit 让 host 猜双击）。
         task-37（用户 2026-11-27）：在「记忆库…」之后加「**服装**」子菜单 ——
-        列出 `models_dir/<character>/` 下所有带 model.json 的服装文件夹（**文件夹名=菜单项名**），
-        当前服装 `setCheckable(True)+setChecked(True)` 打勾。
+        列出 `models_dir/<character>/` 下所有带 model.json 的服装目录；**菜单显示中文名**
+        （`outfit.json` 的 slug→中文名，缺失/误填时回落 slug），当前服装
+        `setCheckable(True)+setChecked(True)` 打勾。菜单身份仍是 slug（`action.setData(slug)`），
+        回调拿 slug，目录改名不会串味。
         """
         from PySide6.QtWidgets import QMenu
 
@@ -622,19 +660,21 @@ class PetWindow(QWidget):
             except Exception:                          # noqa: BLE001
                 log.exception("读取服装列表失败")
                 costumes, active = [], ""
-        costumes = [str(name) for name in (costumes or []) if str(name).strip()]
-        if costumes:
+        entries = _normalize_costume_entries(costumes)
+        if entries:
             costume_menu = menu.addMenu("服装")
             costume_actions: dict[str, object] = {}
-            for name in costumes:
-                action = costume_menu.addAction(name)
+            active_text = str(active)
+            for slug, label in entries:
+                action = costume_menu.addAction(label)
                 action.setCheckable(True)
-                action.setChecked(name == str(active))
-                action.setData(name)
-                costume_actions[name] = action
+                # 身份匹配：正常是 slug；兼容旧调用方把显示名当 active 传进来
+                action.setChecked(slug == active_text or label == active_text)
+                action.setData(slug)
+                costume_actions[slug] = action
             actions["costume_menu"] = costume_menu
             actions["costume_actions"] = costume_actions
-            actions["costume_active"] = str(active)
+            actions["costume_active"] = active_text
         menu.addSeparator()
         actions["quit"] = menu.addAction("退出（结束宠物进程）")
         actions["reset_scale"] = menu.addAction("缩放重置为 100%")

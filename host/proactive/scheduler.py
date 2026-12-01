@@ -14,7 +14,8 @@
         · kind=startup：启动延迟是否到点（首 tick 永不触发；quiet_hours 内启动 → 不触发、不补发）
         · kind=return ：是否刚发生「离开 ≥absence_min 后回来」事件
       → 每日总上限 per_day_cap（**所有**开口都计入，问候不例外）
-      → 规则级：每日上限 daily / 冷却 cooldown_min / 间隔 interval_min
+      → 规则级：单会话上限 max_per_session（P0-6；0=不限，按「一次在场」计）
+                 每日上限 daily / 冷却 cooldown_min / 间隔 interval_min
       → 产出 ProactiveCue
 
 **事件型问候（2026-11-28 用户拍板：只加「启动问候 + 回座问候」，默认启用）**
@@ -35,6 +36,12 @@
 **NO_SPEAK 协议**（验收 5）：模型返回 ``NO_SPEAK`` → 本次静默、**不消耗冷却**；
 连续 3 次 → 该规则冷却 30 分钟。为了不把「不耗冷却」变成 token 反弹，另加一条**本地**
 重试闸门：同一规则 NO_SPEAK 后 10 分钟内不再触发（依然零 token）。
+
+**单会话上限（P0-6）**：``Rule.max_per_session`` 限制同一规则在一次「会话」里最多开口几次，
+防止同一类提醒（尤其 water）反复播报。会话边界 = 用户离开后回来（senses 的 away→present，
+复用现有问候状态机）或跨天；因此 water 在一次连续在场里只说一次，离开再回来才会重置。
+``max_per_session=0``（旧规则文件省略该键时）表示不限制，保持向后兼容。
+事件型问候（startup/return）已有「每进程/每事件一次」状态机，不参与本闸门计数。
 
 计数都在内存里（host 重启清零；M4 MVP 取舍，见 ``docs/progress-S5.md``）。
 """
@@ -129,6 +136,7 @@ class _RuleState:
     no_speak_streak: int = 0
     no_speak_last_at: Optional[datetime] = None
     count_today: int = 0
+    session_count: int = 0                              # P0-6：本次会话已开口次数
 
 
 class Scheduler:
@@ -184,6 +192,7 @@ class Scheduler:
         self._rule_state: Dict[str, _RuleState] = {rule.id: _RuleState() for rule in self.rules}
         self._day: Optional[date] = None
         self._spoke_today = 0
+        self._session_epoch = 0                              # P0-6：会话代际（离开-回来/跨天 +1）
         self._last_spoke_at: Optional[datetime] = None      # 任意开口（status/观测用）
         self._last_non_greeting_spoke_at: Optional[datetime] = None   # 普通规则全局冷却桶
         self._last_greeting_spoke_at: Optional[datetime] = None       # 问候独立冷却桶
@@ -368,6 +377,14 @@ class Scheduler:
         now: datetime,
     ) -> Tuple[bool, str]:
         """单条规则的全部本地闸门；返回 (可触发, 不可触发原因)。"""
+        # 0) 单会话上限（P0-6）：**最先**判，保证「同类提醒本会话已说过」的 skip 原因稳定是
+        #    rule_session_cap，而不会被冷却/间隔等更早的闸门盖掉。0 = 不限制（旧配置兼容）。
+        #    事件型问候（startup/return）已有自己的「每进程/每事件一次」状态机，
+        #    这里不重复计数，避免把 startup_done / no_return_event 等既有 skip 原因盖掉。
+        rs = self._rule_state.setdefault(rule.id, _RuleState())
+        session_cap = int(getattr(rule, "max_per_session", 0) or 0)
+        if session_cap > 0 and greeting_kind(rule) is None and rs.session_count >= session_cap:
+            return False, "rule_session_cap(%d/%d)" % (rs.session_count, session_cap)
         # 1) 静默时段（late_night 豁免：规则 + 全局都为真）
         exempt = bool(rule.late_night_exempt and self.late_night_exempt)
         if quiet and not exempt:
@@ -408,7 +425,6 @@ class Scheduler:
         if rule.active_window and not in_time_window(minutes, *rule.active_window):
             return False, "active_window∉%s" % window_text(*rule.active_window)
         # 8) 规则级冷却/每日上限/间隔
-        rs = self._rule_state.setdefault(rule.id, _RuleState())
         if rs.cooldown_until is not None and now < rs.cooldown_until:
             return False, "rule_cooldown(until %s)" % rs.cooldown_until.strftime("%H:%M")
         if rs.count_today >= rule.daily:
@@ -520,6 +536,9 @@ class Scheduler:
             self._presence_known = True
             self._last_present_at = now
             if was_absent:
+                # P0-6：离开后回来 = 新会话 → 清空各规则的单会话计数
+                # （water 等普通提醒可在新一次在场里再说一次；return 问候本身的 cap 也随之重置）。
+                self._begin_new_session("return")
                 absent_since = self._absent_since or now
                 tracked_s = max(0.0, (now - absent_since).total_seconds())
                 # 真实离开时长 ≈ 离开期间最后一次采样看到的 idle_s（idle 秒=距上次输入），
@@ -661,6 +680,7 @@ class Scheduler:
             self._spoke_today += 1
             rs.last_spoke_at = current
             rs.count_today += 1
+            rs.session_count += 1
             rs.no_speak_streak = 0
             rs.no_speak_last_at = None
             self.last_outcome = "spoke"
@@ -766,15 +786,26 @@ class Scheduler:
             data["spoke_today"], data["per_day_cap"], data["last_spoke_min_ago"])
 
     # -- 内部 ---------------------------------------------------------------
+    def _begin_new_session(self, reason: str) -> None:
+        """P0-6：开启新会话 → 清空各规则的 ``session_count``（离开-回来 / 跨天）。"""
+        self._session_epoch += 1
+        for rs in self._rule_state.values():
+            rs.session_count = 0
+        log.debug("[proactive] 新会话（%s）→ 规则单会话计数清零（epoch=%d）",
+                  reason, self._session_epoch)
+
     def _roll_day(self, current: datetime) -> None:
         day = current.date()
         if self._day == day:
             return
         self._day = day
         self._spoke_today = 0
+        # P0-6：跨天也算新会话，重置单会话计数（否则 water 等会因昨天说过而今天哑掉）。
+        self._session_epoch += 1
         for rs in self._rule_state.values():
             rs.count_today = 0
             rs.cooldown_until = None
+            rs.session_count = 0
 
     def _in_quiet(self, minutes: int) -> bool:
         if not self.quiet_hours:

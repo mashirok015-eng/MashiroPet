@@ -9,6 +9,7 @@
      "active_window": ["09:00", "22:00"],        # 可选：允许开口的时段（可跨零点）
      "interval_min": 30,        # 同一规则两次开口的最小间隔
      "daily": 2,                # 同一规则每天最多开口几次
+     "max_per_session": 1,      # 同一规则一个「会话」最多开口几次（P0-6；0/省略=不限）
      "cooldown_min": 30,        # 规则级冷却（默认=interval_min）
      "tone": "关心但不指责",     # tone_hint，进生成 prompt
      "urgency": "high",         # low / normal / high（只是给模型的语气强度）
@@ -70,6 +71,8 @@ VALID_DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun":
 VALID_URGENCY = ("low", "normal", "high")
 MAX_DAILY = 24
 MAX_INTERVAL_MIN = 24 * 60
+#: 单规则单会话上限；0 = 不限制（旧规则文件/测试规则省略该键时的兼容默认）
+MAX_PER_SESSION = 24
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -79,7 +82,7 @@ BUILTIN_RULES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "morning", "kind": "morning",
         "when": {"time": ["08:00", "10:00"], "days": ["mon", "tue", "wed", "thu", "fri"]},
-        "interval_min": 1440, "daily": 1, "cooldown_min": 720,
+        "interval_min": 1440, "daily": 1, "max_per_session": 1, "cooldown_min": 720,
         "tone": "轻轻确认今天要做什么，语气是早安式的自然问候，不说教",
         "urgency": "low",
     },
@@ -87,7 +90,7 @@ BUILTIN_RULES: Tuple[Dict[str, Any], ...] = (
         "id": "water", "kind": "water",
         "when": {"states": ["coding", "work", "gaming"], "min_duration_min": 45},
         "active_window": ["09:00", "22:00"],
-        "interval_min": 90, "daily": 3, "cooldown_min": 90,
+        "interval_min": 90, "daily": 3, "max_per_session": 1, "cooldown_min": 90,
         "tone": "轻声提醒喝水，一句话就好，不说教也不命令",
         "urgency": "normal",
     },
@@ -95,7 +98,7 @@ BUILTIN_RULES: Tuple[Dict[str, Any], ...] = (
         "id": "sedentary", "kind": "sedentary",
         "when": {"states": ["coding", "work"], "min_duration_min": 90},
         "active_window": ["09:00", "22:00"],
-        "interval_min": 60, "daily": 2, "cooldown_min": 60,
+        "interval_min": 60, "daily": 2, "max_per_session": 1, "cooldown_min": 60,
         "tone": "温柔提醒起来动动、护一下肩颈和眼睛，不要像健康播报",
         "urgency": "normal",
     },
@@ -103,14 +106,14 @@ BUILTIN_RULES: Tuple[Dict[str, Any], ...] = (
         "id": "late_night", "kind": "late_night",
         "when": {"states": ["gaming", "media", "coding"], "time": ["23:00", "06:00"],
                  "min_duration_min": 30},
-        "interval_min": 30, "daily": 2, "cooldown_min": 30,
+        "interval_min": 30, "daily": 2, "max_per_session": 1, "cooldown_min": 30,
         "tone": "关心但不指责，明确劝睡；不说『你怎么又熬夜』这种话",
         "urgency": "high", "late_night_exempt": True,
     },
     {
         "id": "bedtime", "kind": "bedtime",
         "when": {"time": ["00:00", "01:30"], "states": ["gaming", "media"]},
-        "interval_min": 1440, "daily": 1, "cooldown_min": 720,
+        "interval_min": 1440, "daily": 1, "max_per_session": 1, "cooldown_min": 720,
         "tone": "催促睡觉但不命令，可以带一点困倦的撒娇感",
         "urgency": "high",
     },
@@ -119,7 +122,7 @@ BUILTIN_RULES: Tuple[Dict[str, Any], ...] = (
         # quiet_hours 内启动不触发、不补发；条件由 scheduler 状态机提供（kind=startup）。
         "id": "startup", "kind": "startup",
         "when": {"greeting": "startup"},
-        "interval_min": 1440, "daily": 1, "cooldown_min": 720,
+        "interval_min": 1440, "daily": 1, "max_per_session": 1, "cooldown_min": 720,
         "tone": "轻轻打个招呼就好，自然、不要求回应，也不要提问",
         "urgency": "low",
     },
@@ -128,7 +131,7 @@ BUILTIN_RULES: Tuple[Dict[str, Any], ...] = (
         # 判定口径见 shared/config.py::proactive.return_greeting 与 docs/progress-greeting.md）。
         "id": "return", "kind": "return",
         "when": {"greeting": "return"},
-        "interval_min": 60, "daily": 3, "cooldown_min": 60,
+        "interval_min": 60, "daily": 3, "max_per_session": 1, "cooldown_min": 60,
         "tone": "欢迎回来式的轻问候，自然、不追问你去做什么、不要求回应",
         "urgency": "low",
     },
@@ -262,6 +265,7 @@ class Rule:
     active_window: Optional[Tuple[int, int]] = None      # 允许开口的时段
     interval_min: int = 30
     daily: int = 1
+    max_per_session: int = 0                              # 0 = 不限制（旧配置兼容）
     cooldown_min: int = 30
     tone: str = ""
     urgency: str = "normal"
@@ -282,6 +286,7 @@ class Rule:
                                format_hhmm(self.active_window[1])] if self.active_window else None),
             "interval_min": self.interval_min,
             "daily": self.daily,
+            "max_per_session": self.max_per_session,
             "cooldown_min": self.cooldown_min,
             "tone": self.tone,
             "urgency": self.urgency,
@@ -319,6 +324,9 @@ def _parse_rule(raw: Any, index: int) -> Rule:
     interval_min = _as_int(raw.get("interval_min"), field="%s 的 interval_min" % rule_id,
                            low=1, high=MAX_INTERVAL_MIN, default=30)
     daily = _as_int(raw.get("daily"), field="%s 的 daily" % rule_id, low=1, high=MAX_DAILY, default=1)
+    max_per_session = _as_int(
+        raw.get("max_per_session"), field="%s 的 max_per_session" % rule_id,
+        low=0, high=MAX_PER_SESSION, default=0)
     cooldown_min = _as_int(raw.get("cooldown_min"), field="%s 的 cooldown_min" % rule_id,
                            low=0, high=MAX_INTERVAL_MIN, default=interval_min)
     urgency = str(raw.get("urgency") or "normal").strip().lower()
@@ -329,7 +337,8 @@ def _parse_rule(raw: Any, index: int) -> Rule:
     return Rule(
         id=rule_id, kind=kind, states=tuple(states), time_window=time_window, days=days,
         min_duration_min=min_duration, active_window=active_window,
-        interval_min=interval_min, daily=daily, cooldown_min=cooldown_min,
+        interval_min=interval_min, daily=daily, max_per_session=max_per_session,
+        cooldown_min=cooldown_min,
         tone=tone, urgency=urgency,
         late_night_exempt=_as_bool(raw.get("late_night_exempt"), False),
     )

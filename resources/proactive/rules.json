@@ -9,6 +9,7 @@
     "active_window": null,
     "interval_min": 1440,
     "daily": 1,
+    "max_per_session": 1,
     "cooldown_min": 720,
     "tone": "轻轻确认今天要做什么，语气是早安式的自然问候，不说教",
     "urgency": "low"
@@ -23,6 +24,7 @@
     "active_window": ["09:00", "22:00"],
     "interval_min": 90,
     "daily": 3,
+    "max_per_session": 1,
     "cooldown_min": 90,
     "tone": "轻声提醒喝水，一句话就好，不说教也不命令",
     "urgency": "normal"
@@ -37,6 +39,7 @@
     "active_window": ["09:00", "22:00"],
     "interval_min": 60,
     "daily": 2,
+    "max_per_session": 1,
     "cooldown_min": 60,
     "tone": "温柔提醒起来动动、护一下肩颈和眼睛，不要像健康播报",
     "urgency": "normal"
@@ -52,6 +55,7 @@
     "active_window": null,
     "interval_min": 30,
     "daily": 2,
+    "max_per_session": 1,
     "cooldown_min": 30,
     "tone": "关心但不指责，明确劝睡；不说『你怎么又熬夜』这种话",
     "urgency": "high",
@@ -67,6 +71,7 @@
     "active_window": null,
     "interval_min": 1440,
     "daily": 1,
+    "max_per_session": 1,
     "cooldown_min": 720,
     "tone": "催促睡觉但不命令，可以带一点困倦的撒娇感",
     "urgency": "high"
@@ -80,6 +85,7 @@
     "active_window": null,
     "interval_min": 1440,
     "daily": 1,
+    "max_per_session": 1,
     "cooldown_min": 720,
     "tone": "轻轻打个招呼就好，自然、不要求回应，也不要提问",
     "urgency": "low"
@@ -93,6 +99,7 @@
     "active_window": null,
     "interval_min": 60,
     "daily": 3,
+    "max_per_session": 1,
     "cooldown_min": 60,
     "tone": "欢迎回来式的轻问候，自然、不追问你去做什么、不要求回应",
     "urgency": "low"

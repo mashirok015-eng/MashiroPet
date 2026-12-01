@@ -294,6 +294,8 @@ class TurnRunner:
             dynamic=dynamic,
             history_rows=rows,
             window_budget=self.window_budget,
+            total_budget=int(self._cfg_get(
+                "brain.prompt_total_budget", context_blocks.DEFAULT_TOTAL_BUDGET) or 0),
             history_tag_resolver=history_tag_resolver,
         )
 
@@ -489,7 +491,8 @@ class TurnRunner:
             outcome=outcome, error=error or None, trace=trace,
         )
         self._commit_relationship(character, text, actions)
-        self._schedule_extraction(character, text, final_text, reply_id)
+        # P1-7a：source_message_id 语义 = **触发本轮的用户消息 id**（trigger_id），不是回复 id。
+        self._schedule_extraction(character, text, final_text, trigger_id)
 
         turn_result = AssistantTurn(
             text=final_text or None,
@@ -668,12 +671,21 @@ class TurnRunner:
         except Exception as exc:                     # noqa: BLE001
             log.warning("关系推进失败（忽略）：%s", exc)
 
-    def _schedule_extraction(self, character: str, user_text: str, reply_text: str, reply_id: Optional[int]) -> None:
+    def _schedule_extraction(
+        self,
+        character: str,
+        user_text: str,
+        reply_text: str,
+        source_message_id: Optional[int],
+    ) -> None:
         """记忆抽取放后台（一次完整生成，绝不能挡在回复路径上）。
 
         S4m task-8：闸门改走 ``extractor.note_turn()`` —— 「累计待抽取轮数」持久化到 ``meta``，
         跨会话/重启累计（旧 ``_turn_index`` 在进程内清零，短会话永远到不了 ``extract_after_turns``）。
         ``note_turn`` 仍是 0 token 的纯本地判断；真正的模型调用只在 ``run_async()`` 里。
+
+        P1-7a：``source_message_id`` = **触发本轮的用户消息 id**（调用点传 ``trigger_id``），
+        不是角色回复 id；它与 ``memory.extract_last_msg`` 水位同源。
         """
         if self.extractor is None:
             return
@@ -693,7 +705,7 @@ class TurnRunner:
         async def _run() -> None:
             try:
                 await self.extractor.run_async(
-                    character, user_text, reply_text, source_message_id=reply_id
+                    character, user_text, reply_text, source_message_id=source_message_id
                 )
             except Exception as exc:                 # noqa: BLE001
                 log.warning("记忆抽取失败（不影响对话）：%s", exc)

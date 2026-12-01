@@ -45,6 +45,33 @@
   单请求 p50 2672ms（D-003）同量级。你听到的「说完到出声」多出来的部分是 LLM 生成 + 翻译，不含在这里。
 - 音色/采样率符合预期（GSV 32k）；两句共 2 次合成、约 6s，未压测、未重启服务。
 
+### 1.3 G3 语音注册表审计（`prompt_text` ⇔ 参考音频；2026-12-01 新增可复跑证据）
+
+> 背景（report P0-3）：`prompt_text` 写错/换音频忘改 = **静默走音**，服务不报错。
+> 真白 8 条参考音频的约定是「文件名就是这句话」；本工具把它变成可复跑的 PASS/FAIL。
+
+```powershell
+cd D:\MashiroPet
+# ① 默认：纯文件名模式（无第三方依赖，秒级）——断言 prompt_text == Path(ref_audio).stem
+.venv\Scripts\python.exe -X utf8 tools\audit_voice_prompt.py
+
+# ② 可选：本地 SenseVoice 回读（需 resources/asr/funasr-llamacpp；不联网、不起 GSV）
+.venv\Scripts\python.exe -X utf8 tools\audit_voice_prompt.py --asr
+
+# ③ 负向自证：改一条 prompt_text 必须非零退出并指出条目
+#    改完再跑 ①，期望 exit=1、输出 FAIL mashiro · ref_audio 与两段文本差异
+```
+
+| 检查 | 判定口径 | 本轮实测 |
+|---|---|---|
+| 文件名模式（硬门禁） | 默认 `ref_audio` 的 `prompt_text` 必须逐字等于文件名 stem；同时枚举 8 条参考音频（默认 + 7 候选）校验文件存在/文件名非占位符/不重复 | **8/8 条通过；prompt_text 逐字断言 1/1；exit=0** |
+| ASR 回读（可选） | 归一化后单条相似度 ≥0.80 记为一致；**条目一致率 = 一致条数/总条数 ≥95%**；平均字符相似度仅作参考（SenseVoice 日语固有误差约 5–8%） | **8/8 条一致 = 100% ≥95%；平均相似度 93.6% / 最低 82.8%；exit=0** |
+| 负向自证 | 故意把 `prompt_text` 改成别的话 → `FAIL`，指出 `mashiro · ref_audio`，exit=1 | **成立**（`tests/test_pack_voice.py::test_voice_prompt_audit_points_at_mutated_entry`） |
+
+- 证据文件：`_data/voice-audit.json`（默认）；本轮 `--asr` 另存 `_data/voice-audit-asr.json`（命令里加 `--json _data/voice-audit-asr.json`，避免覆盖纯文件名结果）。
+- 复用口径：归一化与 `tools/asr_ab.py::normalize_text` 同语义（去标点/空白/全半角），但本工具默认模式**只依赖标准库**，不 import numpy/soundfile。
+- 相关自动测试：`tests/test_voice_probe_matrix.py`（探针 5/5 + 分句 4/31/120 边界）、`tests/test_pack_voice.py`（审计工具 5 条，含真白 8 条回归）。
+
 ## 2. 验收前置检查（30 秒）
 
 ```powershell

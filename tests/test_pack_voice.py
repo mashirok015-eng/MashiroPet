@@ -19,6 +19,7 @@ for candidate in (APP_ROOT, TESTS_DIR):
         sys.path.insert(0, str(candidate))
 
 import pack_fixtures as fx  # noqa: E402
+from tools import audit_voice_prompt as voice_audit  # noqa: E402
 from tools.packaging import voices  # noqa: E402
 from tools.packaging.archive import build_zip_from_paths  # noqa: E402
 from tools.packaging.jsonio import PackageError, sha256_file  # noqa: E402
@@ -268,6 +269,136 @@ def test_build_is_deterministic() -> None:
             sha256_file(Path(first["outputs"][0])) == sha256_file(Path(second["outputs"][0])),
             "同输入应产出同字节包",
         )
+
+
+# --------------------------------------------------------------------------- #
+# G3：tools/audit_voice_prompt.py（prompt_text ⇔ 参考音频文件名）
+# --------------------------------------------------------------------------- #
+def _write_prompt_registry(
+    tmp: Path,
+    *,
+    prompt_text: str = "今日はいい天気ですね。",
+    candidates: tuple[str, ...] = ("明日も晴れるといいね。",),
+) -> Path:
+    """造一份最小音色注册表：默认参考音频 + 候选（文件名=该段文本）。"""
+    audio_dir = tmp / "resources" / "audio_reference"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    ref = audio_dir / f"{prompt_text}.mp3"
+    ref.write_bytes(b"ID3ref")
+    candidate_paths: list[str] = []
+    for stem in candidates:
+        candidate = audio_dir / f"{stem}.mp3"
+        candidate.write_bytes(b"ID3cand")
+        candidate_paths.append(str(candidate))
+    data = {
+        "default_voice": "mashiro",
+        "voices": {
+            "mashiro": {
+                "label": "test",
+                "character": "mashiro",
+                "api_base": "http://127.0.0.1:9880",
+                "timeout_s": 120,
+                "gpt_weights": "",
+                "sovits_weights": "",
+                "ref_audio": str(ref),
+                "ref_audio_candidates": candidate_paths,
+                "prompt_text": prompt_text,
+                "prompt_lang": "ja",
+                "text_lang": "ja",
+                "params": {},
+            }
+        },
+    }
+    return fx.write_json(tmp / "voices.json", data)
+
+
+def test_voice_prompt_audit_filename_mode_passes_and_writes_json() -> None:
+    with fx.TempDir("voice-prompt-audit") as tmp:
+        registry = _write_prompt_registry(tmp)
+        report = voice_audit.audit_voices(registry)
+        check(report.ok, f"文件名模式应 PASS：{report.as_dict()}")
+        check(report.audio_total == 2, f"应枚举 1 + 1 条参考音频：{report.audio_total}")
+        check(report.strict_passed == 1, "默认参考音频的 prompt_text 断言应 1/1")
+        check(report.failures == [], report.failures)
+
+        out = tmp / "voice-audit.json"
+        code = voice_audit.main(["--voices", str(registry), "--json", str(out)])
+        check(code == 0, f"CLI exit 应为 0，实际 {code}")
+        payload = json.loads(out.read_text(encoding="utf-8"))
+        check(payload["schema"] == "mashiropet.voice-audit/v1", payload["schema"])
+        check(payload["ok"] is True and payload["summary"]["failures"] == 0, payload["summary"])
+        check(payload["summary"]["strict_passed"] == 1, payload["summary"])
+        check(len(payload["entries"]) == 2, payload["entries"])
+
+
+def test_voice_prompt_audit_points_at_mutated_entry() -> None:
+    """故意改一条 prompt_text → 非零退出并指出 voice/条目。"""
+    with fx.TempDir("voice-prompt-mutated") as tmp:
+        registry = _write_prompt_registry(tmp)
+        data = json.loads(registry.read_text(encoding="utf-8"))
+        data["voices"]["mashiro"]["prompt_text"] = "故意改错的一句话"
+        registry.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+        report = voice_audit.audit_voices(registry)
+        check(not report.ok, "prompt_text 被改后审计必须 FAIL")
+        check(len(report.failures) == 1, report.failures)
+        failure = report.failures[0]
+        check(failure.voice_id == "mashiro" and failure.role == "ref_audio", failure)
+        check("prompt_text" in failure.detail and "不一致" in failure.detail, failure.detail)
+
+        out = tmp / "audit-fail.json"
+        code = voice_audit.main(["--voices", str(registry), "--json", str(out)])
+        check(code == 1, f"不一致时 exit 应为 1，实际 {code}")
+        payload = json.loads(out.read_text(encoding="utf-8"))
+        check(payload["ok"] is False and payload["summary"]["failures"] == 1, payload["summary"])
+
+
+def test_voice_prompt_audit_flags_missing_candidate() -> None:
+    with fx.TempDir("voice-prompt-missing") as tmp:
+        registry = _write_prompt_registry(tmp)
+        data = json.loads(registry.read_text(encoding="utf-8"))
+        missing = Path(data["voices"]["mashiro"]["ref_audio_candidates"][0])
+        missing.unlink()
+        report = voice_audit.audit_voices(registry)
+        check(not report.ok, "候选参考音频缺失必须 FAIL")
+        check(any(item.role == "ref_audio_candidates[0]" for item in report.failures),
+              [item.role for item in report.failures])
+
+
+def test_voice_prompt_audit_asr_gate_uses_injected_transcriber() -> None:
+    with fx.TempDir("voice-prompt-asr") as tmp:
+        registry = _write_prompt_registry(tmp)
+
+        # 正常回读：文件名即文本 → 相似度 1.0，条目一致率 100%
+        good = voice_audit.audit_voices(registry, asr_transcriber=lambda path: Path(path).stem)
+        check(good.asr["available"] is True, good.asr)
+        check(good.asr["agreement"] == 1.0, good.asr)
+        check(good.asr["mean_similarity"] == 1.0, good.asr)
+        check(good.ok is True, good.as_dict())
+
+        # 回读完全对不上 → 条目一致率 0% < 95%，ASR 门禁必须 FAIL（文件名模式仍 PASS）
+        bad = voice_audit.audit_voices(
+            registry, asr_transcriber=lambda path: "全く関係のない別の文章です。",
+        )
+        check(bad.failures == [], "文件名模式不应被 ASR 噪声改判")
+        check(bad.asr["passed"] == 0 and bad.asr["agreement"] == 0.0, bad.asr)
+        check(bad.ok is False, "ASR 条目一致率 0% 必须整体 FAIL")
+
+
+def test_voice_prompt_audit_real_registry_has_8_reference_entries() -> None:
+    """真白注册表 G3 回归：8 条参考音频存在且 prompt_text 逐字等于默认 ref 的文件名。"""
+    registry = APP_ROOT / "resources" / "tts" / "voices.json"
+    if not registry.is_file():
+        print("      (skip: resources/tts/voices.json 不在)")
+        return
+    report = voice_audit.audit_voices(registry)
+    if not report.entries or not all(entry.audio_exists for entry in report.entries):
+        print("      (skip: 参考音频未随仓库分发)")
+        return
+    check(report.ok, f"真白注册表 G3 应 PASS：{report.failures}")
+    check(report.audio_total >= 8, f"真白应有 8 条参考音频（默认+候选）：{report.audio_total}")
+    check(report.strict_passed == len(report.strict_entries),
+          f"prompt_text 逐字断言应全过：{report.strict_passed}/{len(report.strict_entries)}")
 
 
 # --------------------------------------------------------------------------- #

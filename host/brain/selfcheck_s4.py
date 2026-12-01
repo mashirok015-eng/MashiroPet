@@ -62,7 +62,7 @@ from host.brain.facade import Brain                            # noqa: E402
 from host.brain.llm_client import LLMClient, LLMConfig         # noqa: E402
 from host.brain.persona import PersonaLoader                   # noqa: E402
 from host.brain.ports import NullTts, SpeakEnd, SpeakRequest, split_sentences, speak_text  # noqa: E402
-from host.brain.types import UserTurn                          # noqa: E402
+from host.brain.types import Segment, UserTurn                # noqa: E402
 from host.brain.user_identity import UserIdentity              # noqa: E402
 from host.memory import relationship                           # noqa: E402
 from host.memory.db import MemoryDB                            # noqa: E402
@@ -360,20 +360,28 @@ def check_action_policy(tmp: Path) -> Tuple[bool, str]:
 
 
 def check_persona_first_segment(tmp: Path) -> Tuple[bool, str]:
-    """验收 3（a）：system 第一段逐字等于 characters/<display>/*.md 拼接。"""
+    """验收 3（a）：system 第一段**逐字**等于 characters/<display>/*.md 拼接（不 strip）。"""
     with FakeLLM(["嗯。"]) as fake:
         brain = make_brain(tmp, fake)
         persona = brain.runner.persona()
         system = brain.system_prompt()
-        expected = persona.text.strip()
         problems = []
-        if not system.startswith(expected):
+        # P0-7：不许 strip。真白人设末尾本来就有换行，strip 会让 9053 字变 9052 字。
+        if not system.startswith(persona.text):
             head = system[:60].replace("\n", " ")
             problems.append("第一段与人设不一致（system 开头 %r）" % head)
         if "运行时槽位" in system or "S0 输出铁律" in system:
             problems.append("疑似把 compiled.md 塞进了 system")
-        if persona.files != ("A_仓田真白.md", "soul.md"):
-            problems.append("拼接顺序不对: %r" % (persona.files,))
+        # P1-3：契约 = A_*.md + soul.md + 可选 用户信息.md（排序末尾）。
+        # 旧版要求「恰好双文件」，一放用户信息.md 就误报。
+        a_files = [n for n in persona.files if n.startswith("A_") and n.endswith(".md")]
+        expected = tuple(a_files) + ("soul.md",)
+        if "用户信息.md" in persona.files:
+            expected += ("用户信息.md",)
+        if len(a_files) != 1:
+            problems.append("A_*.md 应恰好 1 个: %r" % (a_files,))
+        if persona.files != expected:
+            problems.append("人设文件/顺序不对: %r（期望 %r）" % (persona.files, expected))
         # 人设 = resources/characters/<display>/ 下的 *.md 全部拼接（原版 BandoriPet 人设）。
         # 额外个人化请写 resources/characters/<display>/用户信息.md（只追加，不改原人设）。
         a_file = Path(persona.directory) / "A_仓田真白.md"
@@ -389,6 +397,8 @@ def check_persona_first_segment(tmp: Path) -> Tuple[bool, str]:
         _close_brain(brain)
         detail = "人设 %d 字 / 指纹 %s / 文件 %s" % (
             persona.chars, persona.fingerprint, "、".join(persona.files))
+        if persona.truncated_user_info:
+            detail += " / 用户信息已截断到 %d 字" % persona.user_info_chars
         return (not problems), "; ".join(problems) or detail
 
 
@@ -921,7 +931,7 @@ def check_memory(tmp: Path) -> Tuple[bool, str]:
 
 
 def check_budget_and_accounting(tmp: Path) -> Tuple[bool, str]:
-    """附：历史窗口成块淘汰 + 前缀预算 + 每轮记账（省 token 的结构性保证）。"""
+    """附：历史窗口成块淘汰 + P0-2 总预算（先裁动态、再裁历史）+ 每轮记账。"""
     db = MemoryDB(tmp / "budget.db")
     problems = []
     conv = db.ensure_conversation("mashiro")
@@ -945,10 +955,30 @@ def check_budget_and_accounting(tmp: Path) -> Tuple[bool, str]:
         problems.append("历史被清空了（保底线 %d 条）" % context_blocks.HISTORY_FLOOR)
     if est > 1200 and len(msgs) > context_blocks.HISTORY_FLOOR:
         problems.append("超预算却还在丢之前停手: %d tok / %d 条" % (est, len(msgs)))
+
+    # P0-2 G1：40×1250 字历史 + 20 段感知，总预算必须兜住（先裁动态、再裁历史）。
+    long_rows = [{"role": "user", "content": "长" * 1250} for _ in range(40)]
+    senses = [Segment(name="dyn:sense%02d" % i, text="感知" * 150, source="senses", dynamic=True)
+              for i in range(20)]
+    total_budget = context_blocks.DEFAULT_TOTAL_BUDGET
+    built = context_blocks.assemble(system_text="SYS", history_rows=long_rows,
+                                    dynamic=senses, total_budget=total_budget)
+    if built.est_input_tokens > total_budget and \
+            len(built.messages) > 1 + context_blocks.HISTORY_FLOOR:
+        problems.append("P0-2 总预算超限却没继续裁: %d tok > %d（%d 条）"
+                        % (built.est_input_tokens, total_budget, len(built.messages) - 1))
+    if not built.degraded or not built.degrade_reason:
+        problems.append("P0-2 裁剪后 degraded/reason 为空")
+    # 保底 6 条（4,668 tok）本身超过 1,200 历史窗口 → 必须在 reason 里写清，且总预算仍兜住。
+    if "history_floor" not in built.degrade_reason:
+        problems.append("P0-2 保底冲突没写 reason: %r" % built.degrade_reason)
     db.close()
     return (not problems), "; ".join(problems) or (
-        "窗口 40 条（floor 前移）/ 20 条长消息 → 留 %d 条 %d tok（成块淘汰 + 保底 %d 条）/ degraded=%s"
-        % (len(msgs), est, context_blocks.HISTORY_FLOOR, degraded))
+        "窗口 40 条（floor 前移）/ 20 条长消息 → 留 %d 条 %d tok（成块淘汰 + 保底 %d 条）/ "
+        "G1 40×1250+20 段感知 → %d tok（预算 %d，丢动态 %d 段，保底 %d 条）"
+        % (len(msgs), est, context_blocks.HISTORY_FLOOR,
+           built.est_input_tokens, total_budget, built.dynamic_dropped,
+           len(built.messages) - 1))
 
 
 CHECKS: List[Tuple[str, str, Callable[[Path], Tuple[bool, str]]]] = [

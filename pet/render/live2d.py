@@ -174,12 +174,6 @@ class Live2DRenderer:
     def draw(self) -> None:
         self.widget.update()
 
-    def set_param(self, param_id: str, value: float, weight: float = 1.0) -> None:
-        model = self.widget.model
-        if model is None:
-            return
-        model.SetParameterValue(str(param_id), float(value), float(weight))
-
     def set_lip(self, level: float, form: float) -> None:
         # 低通（0.55/0.45）与 180 ms 归零都在移植件里；这里只投递目标值。
         self.widget.set_lip_sync_pose(float(level), float(form))
@@ -200,10 +194,19 @@ class Live2DRenderer:
     # D-047：参数读取 / 解锁（hold 面部锁）
     # ------------------------------------------------------------------ #
     def _lua_param_codec(self):
-        """惰性创建「Lua 引擎参数读取器」：``(reader, renderer_table)`` 或 None。
+        """惰性创建「Lua 引擎参数只读解析器」：``(reader, invalidator, renderer_table)`` 或 None。
 
-        移植件的 Python shim **没有**读参数接口；引擎 `ALive2DModel:getParamFloat(id)`
+        移植件的 Python shim **没有**读参数接口；引擎 modelContext 里的参数值
         是 motion/expression/physics 结算后的真实值，正是 hold 快照要抓的东西。
+
+        P1-13/H2（2026-12-01）：**按名字扫描 ``paramIdList``，不再直接调
+        ``live2DModel:getParamFloat(name)``**。原因：`ModelContext:getParamIndex` 查不到
+        名字时会 `extendAndAddParam` **追加一个同名 dummy 参数**，并把
+        ``paramIndexById[name]`` 缓存成 ``nextParamPos``；一旦参数表尚未完整/映射错位，
+        后续读写都会落到 dummy（或别的参数）上 —— 真机表现为 hold 期间
+        ``PARAM_EYE_L_OPEN`` 写不进去、眼睛回到 1.000（H2）。只读扫描既返回真实值，
+        也绝不污染参数表；`set_param` 走 pending 前再用 :meth:`invalidate_param_cache`
+        清掉旧索引缓存，让引擎重新按真实表解析。
 
         task-42：**renderer 表每次现取**（不随 reader 缓存），且缓存以「Lua state 对象」为键——
         换模型/重建 LuaJIT state 后自动重建 reader，绝不会拿旧模型的 Lua 表去读参数。
@@ -217,31 +220,73 @@ class Live2DRenderer:
                 return None
             cached = getattr(self, "_lua_param_codec_cache", None)
             if cached is not None and cached[0] is lua:
-                return cached[1], renderer_table
+                return cached[1], cached[2], renderer_table
             reader = lua.eval(
                 "function(rend, id) "
                 "local lm = rend.model.live2DModel "
-                "local ok, v = pcall(function() return lm:getParamFloat(tostring(id)) end) "
-                "if not ok or v == nil then return nil end "
-                "return v end"
+                "local mc = lm ~= nil and lm.modelContext or nil "
+                "if mc == nil then return nil end "
+                "local target = tostring(id) "
+                "for i = 1, #mc.paramIdList do "
+                "  if tostring(mc.paramIdList[i]) == target then return mc:getParamFloat(i - 1) end "
+                "end "
+                "return nil end"
+            )
+            invalidator = lua.eval(
+                "function(rend, id) "
+                "local lm = rend.model.live2DModel "
+                "local mc = lm ~= nil and lm.modelContext or nil "
+                "if mc ~= nil then mc.paramIndexById[tostring(id)] = nil end "
+                "return true end"
             )
         except Exception:                              # noqa: BLE001
             log.debug("Lua 参数读取器创建失败", exc_info=True)
             return None
-        self._lua_param_codec_cache = (lua, reader)
-        return reader, renderer_table
+        self._lua_param_codec_cache = (lua, reader, invalidator)
+        return reader, invalidator, renderer_table
 
     def get_param(self, param_id: str) -> float | None:
         codec = self._lua_param_codec()
         if codec is None:
             return None
-        reader, renderer_table = codec
+        reader, _invalidator, renderer_table = codec
         try:
             value = reader(renderer_table, str(param_id))
             return None if value is None else float(value)
         except Exception:                              # noqa: BLE001
             log.debug("get_param 失败：%s", param_id, exc_info=True)
             return None
+
+    def set_param(self, param_id: str, value: float, weight: float = 1.0) -> None:
+        """排队一个 host 参数覆盖（hold 面部锁用；draw 时在引擎 update 之后生效）。
+
+        P1-13/H2：先清掉该名字的 ``paramIndexById`` 缓存，再走引擎的 pending 通道。
+        这样即使之前某次查找把索引缓存成了 dummy/旧表位置，draw 时也会按**当前**
+        ``paramIdList`` 重新解析到真实参数（否则 ``EYE_L_OPEN`` 会写不进去）。
+        """
+        model = self.widget.model
+        if model is None:
+            return
+        codec = self._lua_param_codec()
+        if codec is not None:
+            _reader, invalidator, renderer_table = codec
+            try:
+                invalidator(renderer_table, str(param_id))
+            except Exception:                          # noqa: BLE001
+                log.debug("参数索引缓存清理失败：%s", param_id, exc_info=True)
+        model.SetParameterValue(str(param_id), float(value), float(weight))
+
+    def invalidate_param_cache(self, param_ids: list[str]) -> None:
+        """清掉一批参数名的索引缓存（hold 开始时调一次；draw 时重新按真实表解析）。"""
+        codec = self._lua_param_codec()
+        if codec is None:
+            return
+        _reader, invalidator, renderer_table = codec
+        for param_id in param_ids:
+            try:
+                invalidator(renderer_table, str(param_id))
+            except Exception:                          # noqa: BLE001
+                log.debug("参数索引缓存清理失败：%s", param_id, exc_info=True)
 
     def clear_params(self, param_ids: list[str]) -> None:
         """清掉 pending 参数（hold 结束解锁）；口型等其它参数不动。"""

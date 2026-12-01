@@ -1,0 +1,73 @@
+{
+  "_comment": "主动内容轴（P1-11）：care_targets=她此刻在意你的什么；topic_hooks=可以自然聊起的小话题。每条带 source 出处；kinds/states 为空表示通用。generator 只读、按 kind+state 确定性挑选并当日轮换；文件缺失/损坏时【在意】段自动留空。",
+  "care_targets": [
+    {
+      "text": "你的眼睛和肩颈",
+      "source": "soul:健康关心",
+      "kinds": ["sedentary", "water"],
+      "states": ["coding", "work"]
+    },
+    {
+      "text": "你今天累不累",
+      "source": "relationship:恋人基线",
+      "kinds": ["late_night", "bedtime"],
+      "states": ["gaming", "media", "coding"]
+    },
+    {
+      "text": "你的睡眠",
+      "source": "soul:作息",
+      "kinds": ["late_night", "bedtime"],
+      "states": []
+    },
+    {
+      "text": "你手上的事别太赶",
+      "source": "persona:慢性子",
+      "kinds": [],
+      "states": ["coding", "work", "gaming"]
+    },
+    {
+      "text": "你今天的心情",
+      "source": "relationship:亲密关系",
+      "kinds": [],
+      "states": []
+    }
+  ],
+  "topic_hooks": [
+    {
+      "text": "今天有没有什么小事想和我说",
+      "source": "relationship:日常分享",
+      "kinds": ["return"],
+      "states": []
+    },
+    {
+      "text": "刚刚在忙的事情还顺利吗",
+      "source": "senses:情境感知",
+      "kinds": ["return", "water"],
+      "states": ["coding", "work"]
+    },
+    {
+      "text": "今天有什么让你开心的事",
+      "source": "relationship:情绪照顾",
+      "kinds": ["morning"],
+      "states": []
+    },
+    {
+      "text": "要不要一起歇一会儿",
+      "source": "soul:陪伴",
+      "kinds": ["late_night", "bedtime", "sedentary"],
+      "states": []
+    },
+    {
+      "text": "最近有没有想看的动画",
+      "source": "persona:兴趣",
+      "kinds": [],
+      "states": []
+    },
+    {
+      "text": "今天想听你随便说点什么",
+      "source": "persona:安静陪伴",
+      "kinds": [],
+      "states": []
+    }
+  ]
+}

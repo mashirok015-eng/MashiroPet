@@ -176,8 +176,11 @@ def build_system_prompt(
     identity = UserIdentity.from_config(cfg)
     sections: List[Segment] = []
 
-    # 1) 人设（md 拼接结果，原样，不 strip 中间内容）
-    sections.append(Segment(name="1 人设", text=_clean_section(persona_text), source=display_name or character))
+    # 1) 人设（md 拼接结果，**原始字节**，不 strip —— 末尾换行也是人设的一部分）。
+    #    P0-7：旧实现走 _clean_section().strip()，把真白 9053 字削成 9052 字，
+    #    「第一段逐字等于人设 md」验收因此差 1 字符。除了首尾空白，strip 还会吃掉
+    #    人设末尾的换行，这属于改写人设，S4 硬红线禁止。
+    sections.append(Segment(name="1 人设", text=persona_text, source=display_name or character))
 
     # 2) 角色身份句 + 【重要指令】动作表
     role = str(vocab.identity or "").strip()

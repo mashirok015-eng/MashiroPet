@@ -23,10 +23,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .rules import Rule
@@ -36,6 +40,8 @@ log = logging.getLogger("proactive.generator")
 __all__ = [
     "ProactiveGenerator", "ProactiveLine", "build_recent_context",
     "build_relationship_context", "banned_from_snapshot", "DEFAULT_FALLBACKS",
+    "DEFAULT_FALLBACK_ALTERNATES", "GENERIC_FALLBACKS", "texts_too_similar",
+    "load_topics",
 ]
 
 #: 生成上下文预算（与 shared/config.py 的 proactive.max_context_chars 一致）
@@ -46,6 +52,10 @@ MAX_LINE_CHARS = 120
 MAX_OUTPUT_TOKENS = 160
 #: 同一次生成里允许的动作标签数（设计：0–1 个）
 MAX_ACTIONS = 1
+#: 主动内容轴（P1-11）：主题钩子/在意对象；文件缺失 → 【在意】段留空（不报错）
+DEFAULT_TOPICS_FILE = "resources/proactive/topics.json"
+#: 【在意】段字数上限（计入 1200 字总预算）
+TOPICS_MAX_CHARS = 80
 
 _ACTION_RE = re.compile(r"\[\s*([A-Za-z_][A-Za-z0-9_]{0,31})\s*\]")
 _STAGE_RE = re.compile(r"[（(][^）)]{0,40}[）)]")
@@ -53,20 +63,39 @@ _SENTENCE_END_RE = re.compile(r"[。！？!?…]+")
 _QUOTES = "\"'“”‘’「」『』『』"
 _NO_SPEAK_RE = re.compile(r"^[\s\-—_:：\"'“”‘’「」]*NO[_ ]?SPEAK[\s。.!！?？~～]*$", re.I)
 _EXE_RE = re.compile(r"[\w.-]+\.(?:exe|dll|bat|cmd)\b", re.I)
+#: 调度器 ``status_line`` 的片段（P0-6：这是给宿主观测的，**不进 LLM 上下文**）
+_STATUS_SEGMENT_RE = re.compile(r"今日主动|上一次|今天还没主动开口|主动次数")
+#: 归一化时去掉的标点/空白（保留文字与数字，用于重复判断）
+_NORMALIZE_RE = re.compile(r"[\s\W_]+", re.UNICODE)
 
-#: 没有配置 fallback_lines 时的按规则兜底（保证失败也「能说出口」）
+#: 没有配置 fallback_lines 时的按规则兜底（P0-6：预置文案**不带括号神态**，
+#: 且失败链路会再跑一次 ``_STAGE_RE.sub`` 清洗，兼容历史配置里的「（她……）」）
 DEFAULT_FALLBACKS: Dict[str, str] = {
-    "morning": "（她朝你挥挥手）……早上好。",
-    "water": "（她轻声提醒）……记得喝口水哦。",
-    "sedentary": "（她轻轻拉了拉你的袖子）……起来活动一下吧。",
-    "late_night": "（她有点担心地看着你）……很晚了，早点休息好不好。",
-    "bedtime": "（她打了个小小的哈欠）……该睡觉啦。",
-    # 2026-11-28 问候（kind=startup / return）：失败时也要像「打个招呼/欢迎回来」，
-    # 不能落到通用的「还在忙呀/记得喝水」（那两句当问候很怪）。
-    "startup": "（她抬起头，朝你轻轻挥了挥手）……我在这儿呢。",
-    "return": "（她看到你回来，肩膀放松了一点）……你回来啦。",
+    "morning": "早上好……今天也慢慢来。",
+    "water": "记得喝口水哦。",
+    "sedentary": "起来活动一下吧，肩颈和眼睛都歇一会儿。",
+    "late_night": "很晚了，早点休息好不好。",
+    "bedtime": "该睡觉啦。",
+    "startup": "我在这儿呢。",
+    "return": "你回来啦。",
 }
-GENERIC_FALLBACK = "（她歪着头看了看你）……我在这里哦。"
+#: 每个 kind 的第二句（P0-6：同一规则连续两次 fallback 必不同）
+DEFAULT_FALLBACK_ALTERNATES: Dict[str, str] = {
+    "morning": "早安，今天也一起加油。",
+    "water": "水杯就在旁边，喝一口吧。",
+    "sedentary": "先站起来伸个懒腰吧。",
+    "late_night": "夜深了，别硬撑着了。",
+    "bedtime": "眼睛都睁不开了吧，睡吧。",
+    "startup": "你来啦，我一直在。",
+    "return": "回来啦，先歇一会儿吧。",
+}
+#: 与 kind 无关的中性兜底（轮换用；任何规则都不会显得突兀）
+GENERIC_FALLBACKS: Tuple[str, ...] = (
+    "我在这里哦。",
+    "……嗯，陪着你。",
+    "需要的时候叫我就好。",
+)
+GENERIC_FALLBACK = GENERIC_FALLBACKS[0]
 
 #: 问候 kind → shared/config.py 里的配置分组（用于读「按 kind 专用」的 fallback_lines）
 GREETING_FALLBACK_GROUP: Dict[str, str] = {
@@ -120,6 +149,108 @@ def _estimate_tokens(text: str) -> int:
         return int(_est(text))
     except Exception:                                            # noqa: BLE001
         return max(1, int(round(len(text) * 0.62)))
+
+
+def _normalize_text(text: str) -> str:
+    """去括号神态/标点/空白后的文本（用于重复判断）。"""
+    body = _STAGE_RE.sub("", str(text or ""))
+    return _NORMALIZE_RE.sub("", body.lower())
+
+
+def _char_overlap(left: str, right: str) -> float:
+    """字符重合度（Dice 系数；``0.0``–``1.0``）。"""
+    if not left or not right:
+        return 0.0
+    common = sum((Counter(left) & Counter(right)).values())
+    return 2.0 * float(common) / float(len(left) + len(right))
+
+
+def texts_too_similar(left: str, right: str) -> bool:
+    """P0-6：归一化后相等，或字符重合 >0.7 → 视为「同一句提醒」。"""
+    a, b = _normalize_text(left), _normalize_text(right)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if (a in b or b in a) and min(len(a), len(b)) >= 4:
+        return True
+    return _char_overlap(a, b) > 0.7
+
+
+def _sanitize_fallback_text(text: str) -> str:
+    """P0-6：预置文案也要跑 ``_STAGE_RE.sub``，去掉「（她……）」括号神态。"""
+    body = _STAGE_RE.sub("", str(text or ""))
+    return _collapse(body).strip(_QUOTES + " ").strip()
+
+
+def _strip_scheduler_status(state_block: str) -> str:
+    """P0-6：把 ``scheduler.status_line()`` 片段从给 LLM 的 state_block 里摘掉。
+
+    不能在 host/integrate.py 改 ``senses.state_block(extra=status_line)``，所以在生成器
+    拼 prompt 前过滤：按 ``｜`` 分段，丢掉「今日主动 / 上一次主动 / 今天还没主动开口」段落。
+    """
+    lines: List[str] = []
+    for raw_line in str(state_block or "").splitlines():
+        parts = [part.strip() for part in raw_line.split("｜")]
+        kept = [part for part in parts if part and not _STATUS_SEGMENT_RE.search(part)]
+        line = "｜".join(kept).strip("｜ ")
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _resolve_app_path(path: Any) -> Path:
+    target = Path(str(path or DEFAULT_TOPICS_FILE))
+    if target.is_absolute():
+        return target
+    try:
+        from shared.paths import app_root
+
+        return app_root() / target
+    except Exception:                                            # noqa: BLE001
+        return target
+
+
+def load_topics(path: Any = DEFAULT_TOPICS_FILE) -> Dict[str, List[Dict[str, Any]]]:
+    """读取主动内容轴（P1-11）：``care_targets`` / ``topic_hooks``，每条带 ``source``。
+
+    文件缺失 / JSON 坏 / 字段非法 → 对应列表为空（**不抛异常**，【在意】段退化为空）。
+    """
+    empty: Dict[str, List[Dict[str, Any]]] = {"care_targets": [], "topic_hooks": []}
+    target = _resolve_app_path(path)
+    try:
+        if not target.exists():
+            log.debug("[proactive] 内容轴文件不存在（%s）→ 【在意】段留空", target)
+            return empty
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except Exception as exc:                                     # noqa: BLE001
+        log.warning("[proactive] 内容轴文件不可用（%s）：%s → 【在意】段留空", target, exc)
+        return empty
+    if not isinstance(data, dict):
+        log.warning("[proactive] 内容轴根节点不是对象 → 【在意】段留空")
+        return empty
+    result: Dict[str, List[Dict[str, Any]]] = {"care_targets": [], "topic_hooks": []}
+    for key in ("care_targets", "topic_hooks"):
+        raw_items = data.get(key)
+        if not isinstance(raw_items, (list, tuple)):
+            continue
+        items: List[Dict[str, Any]] = []
+        for raw in raw_items:
+            if not isinstance(raw, dict):
+                continue
+            text = str(raw.get("text") or raw.get("target") or raw.get("hook") or "").strip()
+            if not text:
+                continue
+            items.append({
+                "text": text[:60],
+                "source": str(raw.get("source") or "").strip()[:24],
+                "kinds": tuple(str(x).strip().lower() for x in (raw.get("kinds") or [])
+                               if str(x).strip()),
+                "states": tuple(str(x).strip().lower() for x in (raw.get("states") or [])
+                                if str(x).strip()),
+            })
+        result[key] = items
+    return result
 
 
 # --------------------------------------------------------------------------- #
@@ -249,6 +380,19 @@ class ProactiveGenerator:
             except Exception:                                    # noqa: BLE001
                 lines = []
         self.fallback_lines: List[str] = lines
+        # P0-6：fallback 轮换游标 / 同类上一句（进程内；不依赖 rule_id 哈希取模）
+        self._fallback_cursor: Dict[str, int] = {}
+        self._last_emitted: Dict[str, str] = {}
+        # P1-11：主动内容轴（care_targets / topic_hooks）；文件缺失 → 空段
+        topics_file = DEFAULT_TOPICS_FILE
+        if cfg is not None:
+            try:
+                topics_file = str(cfg.get("proactive.topics_file", DEFAULT_TOPICS_FILE)
+                                  or DEFAULT_TOPICS_FILE)
+            except Exception:                                    # noqa: BLE001
+                topics_file = DEFAULT_TOPICS_FILE
+        self.topics: Dict[str, List[Dict[str, Any]]] = load_topics(topics_file)
+        self._topic_cursor: Dict[str, int] = {}
 
     # -- 装配 ---------------------------------------------------------------
     def build_messages(
@@ -263,6 +407,8 @@ class ProactiveGenerator:
         scene_block: str = "",
     ) -> Tuple[List[Dict[str, str]], Dict[str, int]]:
         """拼 system+user，返回 (messages, 统计)；**保证总字符 ≤ max_context_chars**。"""
+        # P0-6：``status_line``（今日主动 x/8、上一次主动 N 分钟前）只给宿主观测，不进 LLM。
+        state_block = _strip_scheduler_status(state_block)
         action_hint = "、".join(list(allowed_actions or [])[:8]) or "如 smile/thinking01"
         system_text = _trim(
             "你是%s，正在和%s相处。只输出她**这一刻会说的台词**：1–2 句口语，短一点。"
@@ -282,8 +428,13 @@ class ProactiveGenerator:
             ("【最近】", _trim(recent, 240), 240),
             ("【关系】", _trim(relationship, 100), 100),
             ("【这次】", _trim(self._cue_hint(cue), 120), 120),
-            ("【要求】", "1–2 句，只说话；【情境】只用于判断场景与语气，不要复述；不要提到具体程序/窗口/文件名。", 120),
+            ("【要求】", "1–2 句，只说话；【此刻】/【情境】只用于判断时机与语气，"
+                         "不要复述连续时长/正在做什么/今日主动次数；"
+                         "不要提到具体程序/窗口/文件名。", 120),
         ]
+        care_text = self._care_section(cue)
+        if care_text:
+            sections.insert(4, ("【在意】", care_text, TOPICS_MAX_CHARS))
         budget = self.max_context_chars - len(system_text)
         user_text = self._assemble_user(sections, budget)
         # 极端情况（system 就快吃满预算）：硬截
@@ -310,7 +461,8 @@ class ProactiveGenerator:
         def _total() -> int:
             return sum(len(label) + len(text) + 1 for label, text, _cap in items)
         while _total() > budget:
-            flexible = [item for item in items if item[0] in ("【最近】", "【关系】", "【此刻】", "【情境】")]
+            flexible = [item for item in items if item[0] in (
+                "【最近】", "【关系】", "【此刻】", "【情境】", "【在意】")]
             if not flexible:
                 break
             # 选当前最长的弹性段缩 20%
@@ -330,6 +482,58 @@ class ProactiveGenerator:
             str(cue.urgency or "normal"), "自然")
         return "%s（紧急度=%s，语气：%s）" % (
             str(cue.kind or cue.rule_id or "关心"), urgency_text, str(cue.tone or "自然、简短"))
+
+    @staticmethod
+    def _dedupe_key(cue: ProactiveCueLike) -> str:
+        """同类去重键：优先 ``kind``（同类提醒），没有 kind 时用 ``rule_id``。"""
+        kind = str(getattr(cue, "kind", "") or "").strip().lower()
+        if kind:
+            return kind
+        return str(getattr(cue, "rule_id", "") or "").strip().lower()
+
+    @staticmethod
+    def _topic_matches(item: Dict[str, Any], kind: str, state: str) -> bool:
+        kinds = tuple(item.get("kinds") or ())
+        states = tuple(item.get("states") or ())
+        if kinds and kind not in kinds:
+            return False
+        if states and state not in states:
+            return False
+        return True
+
+    def _pick_topic(self, bucket: str, kind: str, state: str) -> Optional[Dict[str, Any]]:
+        """按 kind+state 确定性挑一条内容轴；同日按调用次数轮换（无随机）。"""
+        entries = list(self.topics.get(bucket) or [])
+        if not entries:
+            return None
+        pool = [item for item in entries if self._topic_matches(item, kind, state)]
+        if not pool:
+            pool = entries                       # kind/state 不匹配 → 用通用条目兜底
+        key = "%s|%s|%s" % (bucket, kind, state)
+        offset = int(self._topic_cursor.get(key, 0))
+        index = (date.today().toordinal() + offset) % len(pool)
+        self._topic_cursor[key] = offset + 1
+        return pool[index]
+
+    def _care_section(self, cue: ProactiveCueLike) -> str:
+        """P1-11：【在意】段（≤80 字，计入 1200 预算）；无内容轴文件时返回空串。"""
+        kind = str(getattr(cue, "kind", "") or getattr(cue, "rule_id", "")).strip().lower()
+        snapshot = dict(getattr(cue, "snapshot", {}) or {})
+        state = str(snapshot.get("state") or "").strip().lower()
+        care = self._pick_topic("care_targets", kind, state)
+        hook = self._pick_topic("topic_hooks", kind, state)
+        parts: List[str] = []
+        if care:
+            source = str(care.get("source") or "").strip()
+            parts.append("她在意%s%s" % (
+                str(care.get("text") or ""), "（%s）" % source if source else ""))
+        if hook:
+            source = str(hook.get("source") or "").strip()
+            parts.append("也许可以聊聊%s%s" % (
+                str(hook.get("text") or ""), "（%s）" % source if source else ""))
+        if not parts:
+            return ""
+        return _trim("；".join(parts), TOPICS_MAX_CHARS)
 
     # -- 生成 ---------------------------------------------------------------
     def generate(
@@ -388,6 +592,14 @@ class ProactiveGenerator:
                         text[:60])
             return self.fallback(cue, error="privacy_banned", base=base,
                                  source="fallback_privacy")
+        key = self._dedupe_key(cue)
+        previous = self._last_emitted.get(key, "")
+        if previous and texts_too_similar(text, previous):
+            # P0-6：同一类提醒连续两次说同一句 → 换一条预置文案（保证第二次必不同）
+            log.info("[proactive] 台词与上一次同类提醒重复（%r ≈ %r）→ 换预置文案",
+                     text[:40], previous[:40])
+            return self.fallback(cue, error="duplicate_text", base=base)
+        self._last_emitted[key] = text
         base.text, base.action, base.speak, base.source = text, action, True, "llm"
         log.info("[proactive] 生成成功 latency=%dms source=llm text=%r action=%r usage=%s",
                  latency_ms, text, action, usage.get("completion_tokens"))
@@ -455,14 +667,47 @@ class ProactiveGenerator:
     def fallback(self, cue: ProactiveCueLike, *, error: str = "",
                  base: Optional[ProactiveLine] = None,
                  source: str = "fallback") -> ProactiveLine:
-        """预置文案兜底：问候 kind 专用文案 → ``proactive.fallback_lines`` → 按 kind 内置 → 通用。"""
+        """预置文案兜底：问候 kind 专用文案 → ``proactive.fallback_lines`` → 按 kind 内置 → 通用。
+
+        P0-6：
+        * 文本先跑 ``_STAGE_RE.sub``（去掉历史配置里的「（她……）」神态）；
+        * 用**进程内游标**轮换（替代旧的 rule_id 哈希取模）；
+        * 与同一 kind 上一句归一化重复（相等或字符重合 >0.7）时跳到下一条，
+          保证同一规则连续两次 fallback 必不同。
+        """
         kind = str(getattr(cue, "kind", "") or getattr(cue, "rule_id", "")).strip().lower()
-        pool: List[str] = self._kind_fallback_pool(kind) or list(self.fallback_lines or [])
-        if not pool:
-            kind_fallback = DEFAULT_FALLBACKS.get(kind)
-            pool = [kind_fallback] if kind_fallback else [GENERIC_FALLBACK]
-        index = sum(ord(ch) for ch in str(cue.rule_id or "")) % len(pool)
-        text = pool[index]
+        rule_id = str(getattr(cue, "rule_id", "") or kind).strip().lower()
+        pool = self._fallback_pool(kind)
+        key = self._dedupe_key(cue) or rule_id
+        previous = str(self._last_emitted.get(key, "") or "")
+        count = len(pool)
+        cursor = int(self._fallback_cursor.get(rule_id, 0))
+        if count:
+            cursor %= count
+        text = ""
+        if count:
+            for offset in range(count):
+                index = (cursor + offset) % count
+                candidate = pool[index]
+                if not candidate:
+                    continue
+                if previous and texts_too_similar(candidate, previous):
+                    continue
+                text = candidate
+                cursor = (index + 1) % count
+                break
+        if not text:
+            # 池子太小/整池都与上一句太像 → 用中性兜底，仍保证不与上一句逐字重复
+            for candidate in GENERIC_FALLBACKS:
+                if not (previous and texts_too_similar(candidate, previous)):
+                    text = candidate
+                    break
+        if not text:
+            text = pool[cursor % count] if count else GENERIC_FALLBACK
+            if count:
+                cursor = (cursor + 1) % count
+        self._fallback_cursor[rule_id] = cursor
+        self._last_emitted[key] = text
         line = base or ProactiveLine()
         line.text = str(text)
         line.action = ""
@@ -472,6 +717,36 @@ class ProactiveGenerator:
         log.info("[proactive] 使用预置文案（%s%s）：%r",
                  source, "；原因=" + error if error else "", text)
         return line
+
+    def _fallback_pool(self, kind: str) -> List[str]:
+        """按 kind 组 pool：专用文案/配置 → 内置 → 同类第二句 → 中性兜底（全部清洗去括号）。"""
+        raw: List[str] = []
+        if kind in GREETING_FALLBACK_GROUP:
+            raw.extend(self._kind_fallback_pool(kind))
+        if not raw:
+            raw.extend(self.fallback_lines or [])
+        if not raw:
+            primary = DEFAULT_FALLBACKS.get(kind)
+            if primary:
+                raw.append(primary)
+        if not raw:
+            raw.append(GENERIC_FALLBACK)
+        alternate = DEFAULT_FALLBACK_ALTERNATES.get(kind)
+        if alternate:
+            raw.append(alternate)
+        raw.extend(GENERIC_FALLBACKS)
+        pool: List[str] = []
+        seen: set[str] = set()
+        for item in raw:
+            cleaned = _sanitize_fallback_text(item)
+            if not cleaned:
+                continue
+            marker = _normalize_text(cleaned)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            pool.append(cleaned)
+        return pool or [GENERIC_FALLBACK]
 
     def _kind_fallback_pool(self, kind: str) -> List[str]:
         """问候 kind 的专用预置文案（config 分组里的 ``fallback_lines`` 优先，其次内置单句）。

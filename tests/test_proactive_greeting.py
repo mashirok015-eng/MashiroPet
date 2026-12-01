@@ -197,6 +197,9 @@ def test_rules_file_has_seven_rules_and_greetings() -> None:
     assert [by_id["startup"].kind, by_id["return"].kind] == ["startup", "return"]
     assert by_id["startup"].daily == 1, "启动问候每进程/每天只一次"
     assert by_id["return"].daily == 3
+    # P0-6：七条规则都补了 max_per_session（morning/bedtime 外 ≤1；当前全 1）
+    assert all(rule.max_per_session == 1 for rule in rules), \
+        [(rule.id, rule.max_per_session) for rule in rules]
     assert by_id["startup"].tone and by_id["return"].tone
     assert by_id["startup"].urgency == "low" and by_id["return"].urgency == "low"
     # 事件型问候不写 when 常规条件（states/time/duration 都为空 → 不会被场景条件挡住）
@@ -700,10 +703,15 @@ def test_greeting_generator_fallback() -> None:
                              character="mashiro", display_name="仓田真白")
     line = gen.generate(fake_greeting_cue("startup"), "当前：写代码")
     assert line.speak is True and line.source == "fallback"
-    assert line.text in startup_lines, "启动问候失败应退「问候」文案：%r" % line.text
-    assert line.text not in generic, line.text
+    # P0-6：历史配置里的「（她……）」会被清洗后再进聊天/TTS
+    from host.proactive.generator import _sanitize_fallback_text
+    startup_expected = [_sanitize_fallback_text(text) for text in startup_lines]
+    return_expected = [_sanitize_fallback_text(text) for text in return_lines]
+    assert line.text in startup_expected, "启动问候失败应退「问候」文案：%r" % line.text
+    assert "（" not in line.text and "）" not in line.text, line.text
     line2 = gen.generate(fake_greeting_cue("return"), "当前：写代码")
-    assert line2.text in return_lines, line2.text
+    assert line2.text in return_expected, line2.text
+    assert "（" not in line2.text and "）" not in line2.text, line2.text
 
     # 没有配置/没有模型 → 内置 DEFAULT_FALLBACKS 的问候句
     gen2 = ProactiveGenerator(None)
@@ -713,8 +721,10 @@ def test_greeting_generator_fallback() -> None:
     # 非问候规则保持原行为：仍走 proactive.fallback_lines（不能把 water 也换成问候文案）
     water_cue = SimpleNamespace(rule_id="water", kind="water", tone="轻声提醒喝水",
                                 urgency="normal", reason="", snapshot={})
+    generic_expected = [_sanitize_fallback_text(text) for text in generic]
     line3 = gen.generate(water_cue, "当前：写代码")
-    assert line3.text in generic, "非问候规则的兜底行为不应变化：%r" % line3.text
+    assert line3.text in generic_expected, "非问候规则的兜底行为不应变化：%r" % line3.text
+    assert "（" not in line3.text and "）" not in line3.text, line3.text
 
 
 def test_greeting_generator_no_speak() -> None:

@@ -168,25 +168,25 @@ def test_param_codec_rebinds_after_switch() -> None:
     lua = _FakeLuaState()
     delegate = _FakeDelegate(lua, "renderer_A")
     renderer = _new_renderer_for_codec_test(_FakeWidget(delegate))
-    reader_a, table_a = renderer._lua_param_codec()
+    reader_a, _invalidator_a, table_a = renderer._lua_param_codec()
     check("首次绑定 renderer A", table_a, "renderer_A")
-    check("reader 只创建一次", lua.eval_calls, 1)
+    check("reader 只创建一次", lua.eval_calls, 2)   # reader + invalidator 各一次
     check("同 state 再取复用 reader", renderer._lua_param_codec()[0] is reader_a, True)
 
     # 模拟换装：同一个 Lua state，新 delegate / 新 renderer 表（旧实现会返回旧表）
     delegate2 = _FakeDelegate(lua, "renderer_B")
     renderer.widget = _FakeWidget(delegate2)
-    reader_b, table_b = renderer._lua_param_codec()
+    reader_b, _invalidator_b, table_b = renderer._lua_param_codec()
     check("换装后取到新 renderer 表", table_b, "renderer_B")
     check("同 state 复用 reader", reader_b is reader_a, True)
 
     # 模拟 Lua state 重建：reader 必须跟着重建
     lua2 = _FakeLuaState()
     renderer.widget = _FakeWidget(_FakeDelegate(lua2, "renderer_C"))
-    reader_c, table_c = renderer._lua_param_codec()
+    reader_c, _invalidator_c, table_c = renderer._lua_param_codec()
     check("state 重建后取新表", table_c, "renderer_C")
     check("state 重建后重建 reader", reader_c is not reader_a, True)
-    check("新 state 上只 eval 一次", lua2.eval_calls, 1)
+    check("新 state 上只 eval 两次", lua2.eval_calls, 2)
 
 
 def test_recycle_live2d_runtime() -> None:

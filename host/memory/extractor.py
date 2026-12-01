@@ -328,7 +328,7 @@ class MemoryExtractor:
 
     # -- 成功抽取水位（task-24 会话结束补抽用；meta kv，零 schema 迁移）-----
     def last_extracted_message_id(self, character: str) -> int:
-        """「上次**成功**抽取到的最后一条 message id」；0 = 还没有成功抽取过。"""
+        """「上次**成功**抽取到的最后一条用户消息 id」；0 = 还没有成功抽取过。"""
         meta_key = LAST_EXTRACTED_META_KEY % (str(character or "mashiro"),
                                               str(self.user_key or "__default__"))
         try:
@@ -390,7 +390,11 @@ class MemoryExtractor:
         *,
         source_message_id: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """同步跑一次（调用方用 ``asyncio.to_thread`` 包出去，别堵事件循环）。"""
+        """同步跑一次（调用方用 ``asyncio.to_thread`` 包出去，别堵事件循环）。
+
+        ``source_message_id`` = **触发这条记忆的用户消息 id**（P1-7a：``turn.py`` 传
+        ``trigger_id``，不是回复 id）；成功抽取后前移补抽水位。
+        """
         result: Dict[str, Any] = {"called": False, "added": 0, "deleted": 0, "error": "", "reason": ""}
         if self.client is None:
             result["reason"] = "no_model"
@@ -511,6 +515,15 @@ class MemoryExtractor:
         *,
         source_message_id: Optional[int] = None,
     ) -> Dict[str, Any]:
+        """落库一次抽取结果：outdated 删旧（带审计）+ memories 新增（过黑名单）+ 关系增量。
+
+        * ``outdated``：按 content **全库**查（P0-5；旧实现只看 ``list_memories(limit=100)``，
+          库上限 300 时低重要度旧句永远删不到），删除统一走
+          :meth:`MemoryDB.delete_character_memory`（``source="extractor"``，审计落
+          ``_data/memory-audit.jsonl``），不再用无审计的 ``delete_memory``。
+        * ``memories``：复用 :func:`librarian.validate_memory_fields`（P1-7b，单一实现：
+          长度/kind/scope/注入黑名单），被拒条目计入 ``rejected``、**不静默入库**。
+        """
         key = self.user_key
         deleted = 0
         for line in parsed.get("outdated") or ():
@@ -519,21 +532,46 @@ class MemoryExtractor:
                 continue
             owners = (character, "__global__")
             for owner in owners:
-                for row in self.db.list_memories(owner, key, limit=100):
-                    if _normalize_key(row.get("content")) == target:
-                        if self.db.delete_memory(int(row.get("id") or 0)):
-                            deleted += 1
-                        break
+                ids = self.db.find_memory_ids_by_content(owner, key, line, limit=1)
+                if not ids:
+                    continue
+                removed = self.db.delete_character_memory(
+                    ids[0],
+                    owner,
+                    user_key=key,
+                    source="extractor",
+                    trace="extractor.outdated",
+                    note="outdated：旧记忆被新信息取代（抽取器）",
+                )
+                if removed.get("ok"):
+                    deleted += int(removed.get("deleted") or 0)
+
+        # P1-7b：抽取和记忆库窗共用同一份校验（不重复实现黑名单/长度/枚举）。
+        from .librarian import validate_memory_fields
 
         added = 0
+        rejected = 0
         for item in parsed.get("memories") or ():
-            owner = "__global__" if item.get("scope") == "user" else character
+            scope = "global" if str(item.get("scope") or "").strip().lower() == "user" else "character"
+            checked = validate_memory_fields(
+                kind=item.get("kind") or "note",
+                content=item.get("content") or "",
+                importance=item.get("importance"),
+                scope=scope,
+            )
+            if not checked.get("ok"):
+                rejected += 1
+                # 隐私纪律：只记校验原因（不含正文）；正常情况下面向调试。
+                log.info("抽取记忆被校验拒绝：%s", "；".join(checked.get("errors") or [])[:160])
+                continue
+            values = checked["values"]
+            owner = "__global__" if scope == "global" else character
             if self.db.add_memory(
                 owner,
                 key,
-                str(item.get("kind") or "note"),
-                str(item.get("content") or ""),
-                int(item.get("importance") or 60),
+                str(values.get("kind") or "note"),
+                str(values.get("content") or ""),
+                int(values.get("importance") or 60),
                 source_message_id=source_message_id,
             ):
                 added += 1
@@ -557,7 +595,7 @@ class MemoryExtractor:
             cap = int(self.cfg.get("memory.max_memories", 300) or 300)
         self.db.trim_memories(character, key, keep=cap)
         self.db.trim_memories("__global__", key, keep=cap)
-        return {"added": added, "deleted": deleted}
+        return {"added": added, "deleted": deleted, "rejected": rejected}
 
     # -- 兜底 ---------------------------------------------------------------
     def _fallback(self, character: str, user_text: str, result: Dict[str, Any]) -> None:

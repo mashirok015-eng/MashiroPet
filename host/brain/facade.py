@@ -78,7 +78,8 @@ class Brain:
 
         self.llm = llm or LLMClient(LLMConfig.from_config(self.cfg))
         self.persona_loader = persona_loader or PersonaLoader(
-            str(self.cfg.get("models.characters_dir", "resources/characters") or "resources/characters")
+            str(self.cfg.get("models.characters_dir", "resources/characters") or "resources/characters"),
+            cfg=self.cfg,
         )
         self.extractor = extractor
         if self.extractor is None:

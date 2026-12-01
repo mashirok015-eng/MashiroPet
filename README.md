@@ -3,7 +3,7 @@
 一个跑在 Windows 桌面上的 **Live2D 电子伴侣**：透明置顶、可拖可点、会说话、有记忆、能感知你在做什么，并主动开口。
 
 > **二创同人项目，非商业用途，代码以 GPL-3.0 开源。**
-> 角色设计 / Live2D 模型 / 贴图 / 动作 / 语音版权归 Bushiroad / Craft Egg / BanG Dream! Project 等原权利方所有，**本仓库不分发任何模型与音频素材**，需要使用者自备（见 [素材准备](#素材准备重要) 与 `docs/SETUP.md`）。
+> 角色设计 / Live2D 模型 / 贴图 / 动作 / 语音版权归 Bushiroad / Craft Egg / BanG Dream! Project 等原权利方所有，**本仓库与便携包不含任何角色模型与音频素材**，需使用者自备；公共 Release 另附**个人同人用途**的模型包/语音包（`personal-fan-use-only`），**请勿再分发、请勿商用**（见 [素材准备](#素材准备重要)、`docs/SETUP.md` 与 `NOTICE.md`）。
 > 本项目与任何官方实体无关联、无授权、无背书。
 
 ---
@@ -59,8 +59,9 @@
 
 > **从 GitHub 下载的用户**：有两种用法
 > 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.0.0-win64-portable.zip`，
->    解压 → 双击 **`1-首次配置.cmd`**（向导 1→5 步：填 API key、导入模型/语音包、GSV、ASR）→
->    点「✅ 完成，启动桌宠」；以后每次双击 **`2-启动桌宠.cmd`**，要语音先双击 **`3-启动语音.cmd`**。
+>    解压 → 双击 **`1-启动与设置.cmd`**（向导 1→5 步：填 API key、导入模型/语音包、GSV、ASR）→
+>    点「✅ 启动桌宠」；以后每次双击 **`1-启动与设置.cmd`** 再点绿色按钮，要语音先双击 **`3-启动语音.cmd`**，
+>    只换 key 双击 **`4-换API.cmd`**。
 >    详见包内 **`使用说明.md`**（或仓库 [`docs/PORTABLE-GUIDE.md`](docs/PORTABLE-GUIDE.md)）。
 > 2. **源码版**：按下面步骤安装，或看 **[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)**。
 >
@@ -133,7 +134,7 @@ run.cmd --ui --spawn-pet --voice
 
 ## 素材准备（重要）
 
-本仓库 **不含** 模型、贴图、动作、语音、参考音频；人设文件使用 BandoriPet 3.2.0 原版（见下节「填写你的用户信息」）。你需要自己准备（版权原因，请仅用于个人同人用途）：
+本仓库与便携包 **不含** 模型、贴图、动作、语音、参考音频；人设文件使用 BandoriPet 3.2.0 原版（见下节「填写你的用户信息」）。公共 Release 另附**个人同人用途**的模型包/语音包（`personal-fan-use-only`，请勿再分发/商用）；其余素材需自己准备（版权原因，请仅用于个人同人用途）：
 
 ```
 resources/
@@ -217,7 +218,7 @@ notepad resources\characters\仓田真白\用户信息.md
 .venv\Scripts\python.exe tools\pack.py voice install dist\mashiro-voice-1.0.0.voicepkg.zip --set-default
 ```
 
-- 包内含**你自备的版权素材**，只适合个人同人使用；`dist/` 已 gitignore，不会提交。
+- 包内含**你自备的版权素材**，只适合个人同人使用；**请勿再分发、请勿商用**；`dist/` 已 gitignore，不会提交。
 - `.zst` 模型包与运行时同构，安装后 `models.models_dir` 直接识别，无需解包。
 - 语音包默认不含 GPT/SoVITS 权重（`--include-weights` 才带）；安装会合并 `voices.json` 并备份到 `_data/backups/`。
 - 详细命令/校验口径/待拍板事项见 [`docs/design-packaging.md`](docs/design-packaging.md)。
@@ -277,7 +278,8 @@ run.cmd --no-tts
 
 - 代码：**GNU GPL-3.0**（见 [`LICENSE`](LICENSE) 与 [`NOTICE.md`](NOTICE.md)）。
 - 第三方：`pet/third_party/live2d-v2-lua`（LGPL-3.0）、PySide6（LGPL）、GPT-SoVITS（MIT）、faster-whisper（MIT）、sherpa-onnx（Apache-2.0）等，详见 `NOTICE.md`。
-- **模型/立绘/动作/语音/参考音频不随本仓库分发**，请自备并自行确认授权。
+- **仓库与便携包不含角色模型/音频**：`resources/models/`、`resources/audio_reference/` 需使用者自备。
+- **公共 Release 附个人同人用途资源包**（模型包/语音包，manifest `license.name = personal-fan-use-only`），版权归原权利方，**请勿再分发、请勿商用**。
 - 本项目是 BanG Dream! 同人二创，与官方无关联。
 
 ## 更多文档

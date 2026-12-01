@@ -1071,7 +1071,7 @@ class MemoryWindow(QDialog):
         pinned_text = " · 📌 已置顶（不会被 300 上限淘汰）" if row.get("pinned") else ""
         self.detail_meta.setText(
             "类型：%s（%s） · 重要度：%s/100 · 范围：%s（%s） · 创建：%s%s\n"
-            "来源消息 id：%s · 条目 id：%s · user_key：%s"
+            "触发用户消息 id：%s · 条目 id：%s · user_key：%s"
             % (
                 row.get("kind_label") or row.get("kind") or "—",
                 row.get("kind") or "—",

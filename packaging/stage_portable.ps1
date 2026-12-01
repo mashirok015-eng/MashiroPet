@@ -67,17 +67,48 @@ foreach ($item in @("spec", "tools", "README.md", "VOICE-POLICY.md", "gsv-provid
     $src = Join-Path $resSrc "tts\$item"
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $ttsDst -Recurse -Force }
 }
-# asr: bundle the small VAD + KWS models (silero MIT + sherpa kws); weights/runtime are user-imported/downloaded.
+# asr: bundle ONLY runtime files — silero VAD + KWS int8 epoch-12 (3 onnx) + configs.
+# Do NOT ship test_wavs/README or the extra fp32 / epoch-99 onnx: they are not runtime
+# inputs, and the release preflight rejects .wav plus non-whitelisted .onnx.
 $asrSrc = Join-Path $resSrc "asr"
 $asrDst = Join-Path $resDst "asr"
 if (Test-Path -LiteralPath $asrSrc) {
     New-Item -ItemType Directory -Path $asrDst -Force | Out-Null
-    foreach ($item in @("silero-vad", "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01")) {
-        $src = Join-Path $asrSrc $item
-        if (Test-Path -LiteralPath $src) {
-            Copy-Item -LiteralPath $src -Destination (Join-Path $asrDst $item) -Recurse -Force
-            Write-Host "staged asr model: $item"
+
+    $vadSrc = Join-Path $asrSrc "silero-vad"
+    if (Test-Path -LiteralPath $vadSrc) {
+        $vadDst = Join-Path $asrDst "silero-vad\onnx"
+        New-Item -ItemType Directory -Path $vadDst -Force | Out-Null
+        $vadModel = Join-Path $vadSrc "onnx\model.onnx"
+        if (-not (Test-Path -LiteralPath $vadModel)) { throw "missing silero-vad runtime file: $vadModel" }
+        Copy-Item -LiteralPath $vadModel -Destination (Join-Path $vadDst "model.onnx") -Force
+        $vadSource = Join-Path $vadSrc "SOURCE.md"
+        if (Test-Path -LiteralPath $vadSource) {
+            Copy-Item -LiteralPath $vadSource -Destination (Join-Path $asrDst "silero-vad\SOURCE.md") -Force
         }
+        Write-Host "staged asr model: silero-vad (onnx/model.onnx only)"
+    }
+
+    $kwsName = "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"
+    $kwsSrc = Join-Path $asrSrc $kwsName
+    if (Test-Path -LiteralPath $kwsSrc) {
+        $kwsDst = Join-Path $asrDst $kwsName
+        New-Item -ItemType Directory -Path $kwsDst -Force | Out-Null
+        $kwsRuntimeFiles = @(
+            "configuration.json",
+            "keywords.txt",
+            "keywords_raw.txt",
+            "tokens.txt",
+            "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+            "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+            "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+        )
+        foreach ($f in $kwsRuntimeFiles) {
+            $src = Join-Path $kwsSrc $f
+            if (-not (Test-Path -LiteralPath $src)) { throw "missing KWS runtime file: $src" }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $kwsDst $f) -Force
+        }
+        Write-Host "staged asr model: $kwsName (configs + 3 int8 onnx; test_wavs excluded)"
     }
 }
 # empty-ish data dirs so first run has a writable layout

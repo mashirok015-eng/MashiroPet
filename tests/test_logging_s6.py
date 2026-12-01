@@ -248,6 +248,15 @@ def test_setup_is_idempotent() -> None:
 # --------------------------------------------------------------------------- #
 def test_non_run_cmd_launch_writes_log() -> None:
     """``python -m host.main --once … --no-tts`` 短跑 → 也有 UTF-8 日志落盘。"""
+    cfg_path = APP_ROOT / "config.json"
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
+    except Exception:                                          # noqa: BLE001
+        cfg = {}
+    if not str((cfg.get("brain") or {}).get("api_key") or "").strip():
+        print("     SKIP test_non_run_cmd_launch_writes_log：本机没有 API key，"
+              "--once 回合会是 outcome=error（不是产品问题）")
+        return
     _reset()
     case = _case_dir("once-launch")
     log_dir = case / "logs"

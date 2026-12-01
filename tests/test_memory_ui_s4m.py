@@ -293,6 +293,13 @@ def test_librarian_detail_and_stats() -> None:
               and detail["row"]["scope_label"] == "跨角色"
               and detail["row"]["created_text"] != "—",
               f"detail={detail.get('row', {}).get('kind_label')}/{detail.get('row', {}).get('scope_label')}")
+        # P1-7a：source_message_id 的语义是「触发用户消息 id」（不是角色回复 id），
+        # 数据层给出 role/label，UI 详情据此标注。
+        check("detail_source_message_semantics",
+              detail["row"].get("source_message_role") == "user"
+              and detail["row"].get("source_message_label") == "触发用户消息 id",
+              f"role={detail['row'].get('source_message_role')}"
+              f" label={detail['row'].get('source_message_label')}")
         missing = librarian.memory_detail(db, 999999)
         check("detail_not_found", missing["status"] == "not_found",
               f"status={missing['status']}")

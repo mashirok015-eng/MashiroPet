@@ -89,11 +89,24 @@ DEFAULTS: dict[str, Any] = {
         # 可选：用户视角/偏好补全（pov_mode=custom 且正文非空时注入）。
         "pov_mode": "custom",
         "pov_custom_prompt": "",
+        # P1-2（2026-12-01）：人设预算。A_*.md + soul.md 拼接后的字符上限，超限**只告警、
+        # 绝不裁剪人设**（此时拒绝 用户信息.md）；用户信息.md 单文件上限，超限只截断用户文件。
+        # 读取方：PersonaLoader(cfg=...)；不传 cfg 时用同样的模块默认值（上限仍然生效）。
+        "max_chars": 12000,
+        "user_info_max_chars": 2000,
     },
     "brain": {
         "provider": "deepseek", "base_url": "", "api_key": "", "model": "", "aux_model": "",
         "api_mode": "chat_completions", "history_limit": 40, "auto_continue": False,
         "thinking": False, "action_tag_max_per_turn": 1, "timeout_s": 120,
+        # P0-2（2026-12-01）：历史窗口 token 预算（成块淘汰；6 条保底优先，冲突会记
+        # degraded 原因）。0 = 不按 token 截断历史（只受 history_limit 条数限制）。
+        "history_token_budget": 1200,
+        # P0-2：单轮输入**总预算**（system + 历史 + 动态块）。超限先裁动态块、再裁历史；
+        # 保底线与预算冲突时保底优先并记 degraded/reason。0 = 关闭总预算（向后兼容）。
+        # 默认值与 context_blocks.DEFAULT_TOTAL_BUDGET 一致；运行时由调用方传
+        # assemble(total_budget=...)。
+        "prompt_total_budget": 8000,
         # 2026-11-20 真机修复：历史里 assistant 消息都不带 [tag] → 模型模仿历史，也不再输出标签
         # （已用真实历史副本实测：空历史会出标签，真实历史 100% 不出）。给历史回复补标签纠正格式。
         "history_action_tags": True,

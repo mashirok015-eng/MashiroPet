@@ -1347,17 +1347,37 @@ def _lua_param_reader(renderer):
     """返回 ``read(param_id) -> float``：直接读 Lua 引擎里模型的当前参数值。
 
     为什么不用 Python 侧：移植件的 shim **没有** getParameter 接口，而 Lua 的
-    ``ALive2DModel:getParamFloat(id)`` 是引擎真正的当前值（motion/expression/physics 结算后）。
+    modelContext 参数值才是 motion/expression/physics 结算后的真实值。
+
+    P1-13/H2（2026-12-01）：改为走 ``renderer.get_param`` 的**只读扫描**版本。
+    旧实现直接 ``live2DModel:getParamFloat(name)``，名字查不到时引擎会追加一个同名
+    dummy 参数并缓存错误索引（hold 写回会落空，表现为眼睛从末帧恢复 1.000）。
+    ``renderer.get_param`` 现在按 ``paramIdList`` 扫描、绝不污染参数表。
     """
+    getter = getattr(renderer, "get_param", None)
+    if callable(getter):
+        def read(param_id: str) -> float:
+            try:
+                value = getter(str(param_id))
+            except Exception:                          # noqa: BLE001
+                return -1.0
+            return -1.0 if value is None else float(value)
+
+        return read
+    # 兜底：旧渲染器没有 get_param 时才直接用 Lua（只会在自证旧件上走到）
     module = renderer.widget.model._delegate._module
     lua = module._lua
     rend = renderer.widget.model._delegate._renderer
     reader = lua.eval(
         "function(rend, id) "
         "local lm = rend.model.live2DModel "
-        "local ok, v = pcall(function() return lm:getParamFloat(tostring(id)) end) "
-        "if not ok or v == nil then return -1 end "
-        "return v end"
+        "local mc = lm ~= nil and lm.modelContext or nil "
+        "if mc == nil then return -1 end "
+        "local target = tostring(id) "
+        "for i = 1, #mc.paramIdList do "
+        "  if tostring(mc.paramIdList[i]) == target then return mc:getParamFloat(i - 1) end "
+        "end "
+        "return -1 end"
     )
 
     def read(param_id: str) -> float:
@@ -1431,6 +1451,118 @@ def _face_trial(renderer, read, *, label: str, motion: str,
     return {"finished_at": finished_at, "closed_windows": closed_windows, "rows": rows}
 
 
+def _hold_face_trial(renderer, read, executor, *, label: str, motion: str,
+                     expression: str = "", clear_before: bool = False,
+                     hold_s: float = 1.0) -> dict:
+    """B 真机流程：持久表情 → 动作前 clear → ActExecutor 播动作 → **hold 锁脸**期间采样。
+
+    P1-13/H2：旧 ``_face_trial`` 只是 ``renderer.start_motion()``，动作结束后引擎立刻把
+    眼睛写回 1.000（根本没有 hold），所以它打印的「保持末帧」不是产品行为。这里走
+    真实执行器（与 ``pet.window`` 同一条 ``ActExecutor`` 路径），保持期间的
+    ``EYE_L_OPEN`` 才代表用户看到的脸。
+    """
+    import time as _time
+
+    widget = renderer.widget
+    print(f"\n=== TRIAL {label}：motion={motion} expression={expression or '-'} "
+          f"clear_before={clear_before}（ActExecutor hold）===")
+    if expression:
+        applied = executor.apply_idle_expression(expression)
+        print(f"  持久表情：{applied or '（无）'}")
+    if clear_before:
+        executor.clear_expression("face-probe B 真机流程")
+    print("  动作前：" + " ".join(f"{p.replace('PARAM_', '')}={read(p):.3f}"
+                                for p in FACE_PARAMS[:2]))
+
+    baseline = executor.holds_face_locked
+    executor.play_action(motion, source="probe")
+    rows: list[tuple[float, bool, dict]] = []
+    started_at = _time.monotonic()
+    hold_at = None
+    while True:
+        renderer.process_events()
+        widget.grabFramebuffer()
+        now = _time.monotonic()
+        elapsed = now - started_at
+        locked = executor.holds_face_locked > baseline
+        if locked and hold_at is None:
+            hold_at = now
+        rows.append((elapsed, locked, {p: read(p) for p in FACE_PARAMS}))
+        if hold_at is not None and now - hold_at > hold_s:
+            break
+        if elapsed > 14.0:
+            break
+        _time.sleep(0.005)
+
+    snapshot = dict(executor._hold_snapshot)
+    eye_reference = float(snapshot.get("PARAM_EYE_L_OPEN",
+                                       snapshot.get("PARAM_EYE_R_OPEN", float("nan"))))
+    hold_rows = [row for row in rows if row[1]]
+    transition = hold_rows[:2]                       # 进 hold 的头两帧是过渡
+    steady_rows = (hold_rows[2:] or hold_rows)
+    left_values = [row[2]["PARAM_EYE_L_OPEN"] for row in steady_rows
+                   if row[2]["PARAM_EYE_L_OPEN"] == row[2]["PARAM_EYE_L_OPEN"]]
+    right_values = [row[2]["PARAM_EYE_R_OPEN"] for row in steady_rows
+                    if row[2]["PARAM_EYE_R_OPEN"] == row[2]["PARAM_EYE_R_OPEN"]]
+    # 微生命眨眼会把双眼一起压低；取 hold 期间**峰值**代表锁住的脸（眨眼是瞬态）。
+    eye_max_l = max(left_values) if left_values else float("nan")
+    eye_max_r = max(right_values) if right_values else float("nan")
+    held_level = max([value for value in (eye_max_l, eye_max_r) if value == value],
+                     default=float("nan"))
+    breath_values = [row[2]["PARAM_BREATH"] for row in steady_rows
+                     if row[2]["PARAM_BREATH"] == row[2]["PARAM_BREATH"]]
+    breath_span = (max(breath_values) - min(breath_values)) if breath_values else 0.0
+    eye_pair_rows = [(row[2]["PARAM_EYE_L_OPEN"], row[2]["PARAM_EYE_R_OPEN"])
+                     for row in steady_rows]
+    eye_pair_rows = [(left, right) for left, right in eye_pair_rows
+                     if left == left and right == right]
+    hold_triggered = bool(hold_rows)
+    face_ok = hold_triggered and abs(held_level - eye_reference) <= 0.05
+    # H2 的严格判据：末帧眼睛不是睁开的（笑/闭眼），保持期间却回到 >=0.95 → 恢复失败。
+    restored_to_open = (eye_reference == eye_reference and eye_reference < 0.8
+                        and held_level == held_level and held_level >= 0.95)
+    sym_ok = (eye_max_l == eye_max_l and eye_max_r == eye_max_r
+              and abs(eye_max_l - eye_max_r) <= 0.05)
+    motion_finished_at = next((row[0] for row in rows if row[1]), None)
+
+    print(f"  hold 触发              : {executor.holds_face_locked - baseline} 次"
+          f"（进入 hold @ {hold_at - started_at if hold_at else float('nan'):.3f}s）")
+    print(f"  末帧快照 EYE           : L={snapshot.get('PARAM_EYE_L_OPEN')} "
+          f"R={snapshot.get('PARAM_EYE_R_OPEN')}（快照 {len(snapshot)} 项）")
+    print(f"  hold 期间 EYE 峰值      : L={eye_max_l:.3f} R={eye_max_r:.3f}"
+          f"（与末帧差={abs(held_level - eye_reference):.3f}，判据 ≤0.05）")
+    print(f"  hold 期间 PARAM_BREATH  : 幅度 {breath_span:.4f}（判据 >0.01 → 没锁死全身）")
+    print(f"  hold 期间双眼对称       : 峰值差 {abs(eye_max_l - eye_max_r):.3f}（判据 ≤0.05）")
+    if not (hold_triggered and face_ok and not restored_to_open and sym_ok):
+        print("  [hold 前 10 帧 L/R]    :",
+              [(round(row[0], 3), round(row[2]["PARAM_EYE_L_OPEN"], 3),
+                round(row[2]["PARAM_EYE_R_OPEN"], 3)) for row in hold_rows[:10]])
+    print("  B 判定                  : hold=%s 眼睛不被恢复=%s 呼吸仍在动=%s 双眼对称=%s → %s"
+          % ("PASS" if hold_triggered else "FAIL",
+             "FAIL" if restored_to_open else ("PASS" if face_ok else "FAIL"),
+             "PASS" if breath_span > 0.01 else "FAIL",
+             "PASS" if sym_ok else "FAIL",
+             "PASS" if (hold_triggered and face_ok and not restored_to_open
+                        and breath_span > 0.01 and sym_ok) else "FAIL"))
+    return {
+        "label": label,
+        "rows": rows,
+        "hold_rows": hold_rows,
+        "transition_rows": len(transition),
+        "eye_reference": eye_reference,
+        "eye_max_l": eye_max_l,
+        "eye_max_r": eye_max_r,
+        "held_level": held_level,
+        "breath_span": breath_span,
+        "eye_med_diff": abs(eye_max_l - eye_max_r),
+        "hold_triggered": hold_triggered,
+        "face_ok": face_ok,
+        "restored_to_open": restored_to_open,
+        "sym_ok": sym_ok,
+        "motion_finished_at": motion_finished_at,
+    }
+
+
 def cmd_face_probe(args: argparse.Namespace) -> int:
     """D-046 排查：动作播放中/保持期间，脸部参数逐帧采样（定位"提前恢复"发生在哪一帧）。"""
     if not all(_module_ok(name) for name in ("PySide6", "OpenGL", "lupa")):
@@ -1466,6 +1598,7 @@ def cmd_face_probe(args: argparse.Namespace) -> int:
             clock=_time.monotonic,
             hold_max_ms=int(args.hold_max_ms),
         )
+        failures: list[str] = []
         print("\n=== TRIAL A′（D-047：执行器 + hold 面部锁）motion=%s ===" % args.face_motion)
         executor.play_action(args.face_motion, source="probe")
         last_frame_eye = read("PARAM_EYE_L_OPEN")
@@ -1535,37 +1668,55 @@ def cmd_face_probe(args: argparse.Namespace) -> int:
         breath_ok = breath_span > 0.01
         locked_ok = executor.holds_face_locked >= 1
         sym_ok = bool(eye_pair_rows) and eye_med_diff <= 0.05
+        a_prime_ok = face_ok and breath_ok and locked_ok and sym_ok
         print("  A′ 判定                : 面部锁=%s 呼吸仍在动=%s hold 触发=%s 双眼对称=%s → %s"
               % ("PASS" if face_ok else "FAIL", "PASS" if breath_ok else "FAIL",
                  "PASS" if locked_ok else "FAIL", "PASS" if sym_ok else "FAIL",
-                 "PASS" if (face_ok and breath_ok and locked_ok and sym_ok) else "FAIL"))
-        executor.reset("face-probe 收尾")
+                 "PASS" if a_prime_ok else "FAIL"))
+        if not a_prime_ok:
+            failures.append("A′ hold 面部锁/微生命断言失败")
+        executor.reset("face-probe A′ 收尾")
         renderer.widget.grabFramebuffer()
 
-        # A：纯动作（判断动作文件本身是否中途把脸恢复）
+        # A：纯动作（判断动作文件本身是否中途把脸恢复；**没有 hold**，只看动作轨迹）
         trial_a = _face_trial(renderer, read, label="A 纯动作（无表情）", motion=args.face_motion)
-        # B：真机流程（先有持久表情 → 动作前清成 default，与 pet/_handle_action 一致）
-        trial_b = _face_trial(renderer, read, label="B 真机流程（持久 smile01 → 动作前清 default）",
-                              motion=args.face_motion, expression="smile01", clear_before=True)
+        # B：真机流程（先有持久表情 → 动作前清成 default，与 pet/_handle_action 一致）+
+        #    ActExecutor hold 面部锁。P1-13：这里必须走执行器，否则引擎在 finish 后
+        #    立刻把眼睛写回 1.000，打印出来的「保持末帧」不是产品行为。
+        trial_b = _hold_face_trial(
+            renderer, read, executor,
+            label="B 真机流程（持久 smile01 → 动作前清 default）",
+            motion=args.face_motion, expression="smile01", clear_before=True)
         # 结论行（给 progress 直接贴）
         print("\n结论线索：")
         if trial_a["finished_at"]:
             print(f"  A 纯动作：eyes 闭合窗口 {trial_a['closed_windows']}，"
-                  f"motion_finished_at={trial_a['finished_at']:.3f}s")
-        if trial_b["finished_at"]:
-            print(f"  B 真机流程：eyes 闭合窗口 {trial_b['closed_windows']}，"
-                  f"motion_finished_at={trial_b['finished_at']:.3f}s")
-        # 保持末帧是否锁住脸：finished 后 0.1~0.5s 的 EYE_L_OPEN 与 finished 前 0.05s 对比
-        for label, trial in (("A", trial_a), ("B", trial_b)):
-            rows = trial["rows"]
-            finish = trial["finished_at"]
-            if not finish:
-                continue
-            before = min(rows, key=lambda row: abs(row[0] - (finish - 0.05)))[2]["PARAM_EYE_L_OPEN"]
-            after = min(rows, key=lambda row: abs(row[0] - (finish + 0.10)))[2]["PARAM_EYE_L_OPEN"]
-            print(f"  {label} 保持末帧：finish 前 0.05s EYE_L_OPEN={before:.3f} → "
-                  f"finish 后 0.10s={after:.3f} → "
-                  f"{'**脸部参数在保持期间被恢复（H2 成立）**' if abs(after - before) > 0.5 else '保持住了'}")
+                  f"motion_finished_at={trial_a['finished_at']:.3f}s（无 hold，仅动作轨迹）")
+        print(f"  B 真机流程：motion_finished_at={trial_b['motion_finished_at']}，"
+              f"末帧 EYE={trial_b['eye_reference']:.3f} → hold 峰值 L={trial_b['eye_max_l']:.3f} "
+              f"R={trial_b['eye_max_r']:.3f}")
+        if trial_b["restored_to_open"]:
+            print("  B 保持末帧：**H2 成立——动作结束进 hold 后眼睛被恢复成全开（不符合 manual-checks ⑨）**")
+            failures.append("B hold 期间 EYE 被恢复（H2）")
+        elif not trial_b["hold_triggered"]:
+            print("  B 保持末帧：**FAIL——根本没有进入 hold**")
+            failures.append("B 未进入 hold（face-probe 没覆盖到产品路径）")
+        elif not trial_b["face_ok"]:
+            print("  B 保持末帧：**FAIL——hold 稳态与末帧快照不一致**")
+            failures.append("B hold 稳态与末帧快照不一致")
+        elif not trial_b["sym_ok"]:
+            print("  B 保持末帧：**FAIL——hold 期间双眼不对称**")
+            failures.append("B hold 期间双眼不对称")
+        else:
+            print("  B 保持末帧：hold 期间眼睛保持末帧（H2 已修，符合 manual-checks ⑨）")
+        executor.reset("face-probe 收尾")
+        if failures:
+            print("")
+            for item in failures:
+                print(f"  - {item}")
+            print(f"face-probe: FAIL（{len(failures)} 条）")
+            return 1
+        print("face-probe: PASS（A′ 面部锁/微生命 + B 真机流程 hold 眼睛不被恢复）")
         return 0
     finally:
         renderer.dispose()

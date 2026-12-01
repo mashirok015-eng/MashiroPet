@@ -442,11 +442,13 @@ v1 内置 5 条：
 resources/characters/<中文显示名>/        # 目录名 = outfit.json 的 display
   A_<名>.md      # 客观档案 + 人格：PART A 角色记忆 / PART B 角色人格（Layer 1-4 + 弧光 + 台词）
   soul.md        # 内在核心：驱动力/价值观/情感/矛盾/弧光/记忆锚点
+  用户信息.md     # 可选：用户个人化（永远拼在最后，上限 persona.user_info_max_chars=2,000）
 ```
 
 - 62 个角色目录全部是这个结构（来自 BandoriPet v3.2.0，GPL-3.0，`NOTICE.md` 已记）。
-- 加载：`sorted(glob("*.md"))` → `"\n\n".join`（`A_` 在前）→ **放在 system prompt 最前**；`lru_cache(16)`，缓存键含 `(path, mtime_ns, size)`，**改文件即时生效**。
-- 真白实测：`A_仓田真白.md` 7,186 字符 + `soul.md` 1,865 字符。
+- 加载（`host/brain/persona.py::PersonaLoader`）：拼接顺序 `A_*.md`（文件名排序）→ `soul.md` → 多余 md（告警后追加）→ `用户信息.md`（最后）→ **放在 system prompt 最前**；进程内 `dict` 缓存，键含每个文件的 `(name, mtime_ns, size)`（**不是** `lru_cache(16)` —— 旧版文档写错了，实现从来没有 lru_cache），改文件即时生效。
+- 人设预算（P1-2）：`A+soul` 超 `persona.max_chars`（默认 12,000）只告警、**不裁剪人设**并拒绝 `用户信息.md`；`用户信息.md` 超 `persona.user_info_max_chars`（默认 2,000）只截断该用户文件。
+- 真白实测：`A_仓田真白.md` 7,186 字符 / 323 行 + `soul.md` 1,865 字符 / 88 行，拼接后 9,053 字符（7,186 + 1,865 + 2 个分隔换行），system 第一段逐字等于它（不 strip）。
 
 ### 10.2 system prompt 装配顺序（照 pet 的 `build_system_prompt`）
 
@@ -473,7 +475,7 @@ resources/characters/<中文显示名>/        # 目录名 = outfit.json 的 dis
 | `llm_custom_system_prompt`（现成那段「与对话者处于恋爱交往状态……」） | `【最高优先级用户自定义系统指令】` | `build_system_prompt` |
 | `pov_mode = "custom"` + `pov_custom_prompt`（现成那段「用户 · 偏好与关系补全」） | `【用户视角设定】` | `:693-695` |
 
-**人设文件里只加了一节**（不替换、不重排）：`A_仓田真白.md` 末尾追加 `## 与用户（用户本人）`，7,186 → 8,089 字符，其余一字未动。内容来源与取舍见 `resources/characters/persona-notes.md`：
+**人设文件本身不再追加「与用户」节**（2026-12-01 核对）：`A_仓田真白.md` 当前 7,186 字符 / 323 行、`soul.md` 1,865 字符 / 88 行，两者都是 pet 原生内容，一字未动；「与用户的关系」这种个人化只走上面的配置三处（或可选的 `用户信息.md`，永远拼在人设最后），不写进 `A_*.md` / `soul.md`。内容来源与取舍见 `resources/characters/persona-notes.md`：
 
 | 取自用户提供的人设包 | 保留 | 剔除 |
 |---|---|---|
@@ -540,7 +542,8 @@ resources/
   characters/<中文显示名>/                # ★ pet 原生格式（62 个角色已就位）
       A_<名>.md                        # 客观档案 + 人格
       soul.md                          # 内在核心
-      persona-notes.md                 # （仅真白）记录「与用户」一节的来源与取舍
+      用户信息.md                       # 可选：用户个人化，永远拼在最后
+      persona-notes.md                 # （仅真白）记录人设结构/用户信息约定与取舍
   audio_reference/{<voice_id>.mp3…}      # 8 条参考音频
   tts/{voices.json, gsv-provider.json, spec/, tools/}
   outfit.json                            # {characters:{<id>:{display, costumes:{<cid>:<名称>}}}}

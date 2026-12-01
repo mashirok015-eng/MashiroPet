@@ -463,13 +463,18 @@ def test_generator_parse_reply() -> None:
 
 def test_generator_fallback_on_error() -> None:
     """aux 失败 / 超时 / 无模型 → ``proactive.fallback_lines`` 预置文案（仍受同一冷却）。"""
+    from host.proactive.generator import _sanitize_fallback_text
+
     cues = fake_cue()
+    raw_lines = ["（她碰了碰你的手肘）……还在忙呀。",
+                 "（她歪着头）……记得喝水哦。"]
     gen = ProactiveGenerator(FakeLLM(raise_exc=RuntimeError("boom")),
-                             fallback_lines=["（她碰了碰你的手肘）……还在忙呀。",
-                                             "（她歪着头）……记得喝水哦。"])
+                             fallback_lines=raw_lines)
     line = gen.generate(cues, "当前：写代码")
     assert line.speak is True and line.source == "fallback"
-    assert line.text in ("（她碰了碰你的手肘）……还在忙呀。", "（她歪着头）……记得喝水哦。")
+    expected = [_sanitize_fallback_text(text) for text in raw_lines]
+    assert line.text in expected, "P0-6：预置文案应先清洗括号神态：%r" % line.text
+    assert "（" not in line.text and "）" not in line.text, line.text
     assert "boom" in line.error
     # 没有模型
     gen2 = ProactiveGenerator(None)
@@ -959,6 +964,186 @@ def run_e2e_report() -> int:
 
 
 # --------------------------------------------------------------------------- #
+# 5. P0-6：max_per_session / 文本去重 / 状态播报 / 预置文案去括号 / P1-11 内容轴
+# --------------------------------------------------------------------------- #
+def test_rule_max_per_session_parse_and_rules_file() -> None:
+    """Rule 新字段：解析 / to_dict / 旧配置兼容；真实 rules.json 七条补键且 ≤1。"""
+    rule = parse_rules([{
+        "id": "water_x", "kind": "water", "when": {"states": ["coding"]},
+        "interval_min": 1, "daily": 3, "max_per_session": 2,
+    }])[0]
+    assert rule.max_per_session == 2
+    assert rule.to_dict()["max_per_session"] == 2, rule.to_dict()
+    # 省略 = 0（不限制）：旧 rules.json / 测试规则保持原行为
+    legacy = parse_rules([{"id": "legacy_rule", "when": {"states": ["coding"]}}])[0]
+    assert legacy.max_per_session == 0
+    assert legacy.to_dict()["max_per_session"] == 0
+    # 非法值逐条跳过
+    assert parse_rules([{"id": "bad_cap", "max_per_session": -1}]) == []
+    assert parse_rules([{"id": "bad_cap2", "max_per_session": 999}]) == []
+    # 真实资源文件：七条都有键，morning/bedtime 外 ≤1（当前实现全 1）
+    raw = json.loads(RULES_FILE.read_text(encoding="utf-8"))
+    assert len(raw) == 7, "真实 rules.json 应仍是 7 条：%d" % len(raw)
+    for item in raw:
+        assert "max_per_session" in item, "规则 %s 没补 max_per_session" % item.get("id")
+        assert 0 <= int(item["max_per_session"]) <= 1, item["id"]
+        if str(item.get("id")) not in ("morning", "bedtime"):
+            assert int(item["max_per_session"]) <= 1, item["id"]
+    loaded = load_rules(RULES_FILE)
+    assert all(rule.max_per_session == 1 for rule in loaded), \
+        [(rule.id, rule.max_per_session) for rule in loaded]
+
+
+def test_scheduler_rule_session_cap_water() -> None:
+    """验收：water 连开 3 次，第 2 次起 skip 原因含 ``rule_session_cap``（零 token）。"""
+    cal = FakeCalendar(datetime(2026, 11, 19, 15, 0))
+    cfg = cfg_at(scratch("session-cap"))
+    cfg.set("proactive.global_cooldown_min", 1, save=False)      # coding ×2 = 2min
+    cfg.set("proactive.per_day_cap", 9, save=False)
+    rule = make_rule(max_per_session=1, daily=3, interval_min=1, cooldown_min=1)
+    s = Scheduler([rule], cfg, clock=cal)
+
+    cue = s.tick(snap(), now=cal.now)
+    assert cue is not None and cue.rule_id == "test_rule"
+    s.mark_result(cue, "spoke", now=cal.now)
+    assert s.status(now=cal.now)["spoke_today"] == 1
+
+    for attempt in (2, 3):
+        cal.advance(3)                       # 过全局冷却(2min)/interval(1min)，只剩会话上限
+        assert s.tick(snap(), now=cal.now) is None, "第 %d 次应被单会话上限挡住" % attempt
+        assert "rule_session_cap" in s.last_skip_reason, s.last_skip_reason
+    assert s.status(now=cal.now)["spoke_today"] == 1, "被上限挡住的 tick 不应计数"
+
+
+def test_scheduler_session_cap_resets_after_absence() -> None:
+    """会话边界 = 离开后回来：water 在新一次在场里可以再说一次。"""
+    cal = FakeCalendar(datetime(2026, 11, 19, 15, 0))
+    cfg = cfg_at(scratch("session-reset"))
+    cfg.set("proactive.global_cooldown_min", 1, save=False)
+    cfg.set("proactive.per_day_cap", 9, save=False)
+    rule = make_rule(max_per_session=1, daily=3, interval_min=1, cooldown_min=1)
+    s = Scheduler([rule], cfg, clock=cal)
+    cue = s.tick(snap(), now=cal.now)
+    assert cue is not None
+    s.mark_result(cue, "spoke", now=cal.now)
+    cal.advance(3)
+    assert s.tick(snap(), now=cal.now) is None
+    assert "rule_session_cap" in s.last_skip_reason
+    # 离开一次 → 回来 = 新会话（session_count 清零）
+    cal.advance(1)
+    assert s.tick(snap(state="away", active_min=0.0), now=cal.now) is None
+    cal.advance(5)
+    cue2 = s.tick(snap(active_min=45.0), now=cal.now)
+    assert cue2 is not None and cue2.rule_id == "test_rule", s.last_skip_reason
+
+
+def test_texts_too_similar_normalization() -> None:
+    """P0-6 重复判断：归一化后相等，或字符重合 >0.7 → 同一句。"""
+    from host.proactive.generator import texts_too_similar
+
+    assert texts_too_similar("记得喝水哦。", "记得喝水哦") is True
+    assert texts_too_similar("……记得喝水哦。", "记得喝水哦！") is True
+    assert texts_too_similar("记得喝口水哦。", "记得喝水哦。") is True      # >0.7
+    assert texts_too_similar("你回来啦。", "该睡觉啦。") is False
+    assert texts_too_similar("", "随便一句") is False
+
+
+def test_fallback_rotation_and_no_stage_brackets() -> None:
+    """P0-6：fallback 预置文案去括号神态 + 连续两次必不同（单条配置也不重复）。"""
+    from host.proactive.generator import (
+        DEFAULT_FALLBACKS,
+        DEFAULT_FALLBACK_ALTERNATES,
+        GENERIC_FALLBACKS,
+    )
+
+    cue = fake_cue("water", "water", tone="轻声提醒", urgency="normal")
+    gen = ProactiveGenerator(None, fallback_lines=["（她轻声提醒）……记得喝水哦。"])
+    lines = [gen.fallback(cue) for _ in range(3)]
+    texts = [line.text for line in lines]
+    assert all(texts), texts
+    assert texts[0] != texts[1] and texts[1] != texts[2], texts
+    for text in texts:
+        assert "（" not in text and "）" not in text, text
+        assert "(" not in text and ")" not in text, text
+    # 默认常量本身不再带括号神态
+    for text in (list(DEFAULT_FALLBACKS.values())
+                 + list(DEFAULT_FALLBACK_ALTERNATES.values())
+                 + list(GENERIC_FALLBACKS)):
+        assert "（" not in text and "）" not in text, text
+
+
+def test_generator_consecutive_fallback_different_on_error() -> None:
+    """连续两次 aux 失败 → 两条预置文案必不同（旧 rule_id 哈希会固定同一句）。"""
+    gen = ProactiveGenerator(
+        FakeLLM(raise_exc=RuntimeError("boom")),
+        fallback_lines=["（她碰了碰你的手肘）……还在忙呀。"])
+    cue = fake_cue("water", "water", tone="轻声提醒", urgency="normal")
+    first = gen.generate(cue, "当前：写代码")
+    second = gen.generate(cue, "当前：写代码")
+    assert first.source == "fallback" and second.source == "fallback"
+    assert first.text and second.text and first.text != second.text, (first.text, second.text)
+    assert "（" not in first.text and "（" not in second.text
+
+
+def test_generator_llm_duplicate_text_rotates() -> None:
+    """P0-6：LLM 连续两次给同一句同类提醒 → 第二次换预置文案（必不同）。"""
+    gen = ProactiveGenerator(FakeLLM("记得喝水哦。"),
+                             fallback_lines=["（她轻声提醒）……记得喝水哦。"])
+    cue = fake_cue("water", "water", tone="轻声提醒", urgency="normal")
+    first = gen.generate(cue, "当前：写代码")
+    second = gen.generate(cue, "当前：写代码")
+    assert first.source == "llm" and first.text == "记得喝水哦。"
+    assert second.text != first.text, (first.text, second.text)
+    assert second.source.startswith("fallback"), second.source
+
+
+def test_generator_prompt_strips_status_but_keeps_timing() -> None:
+    """P0-6：status_line（今日主动/上一次主动）不进 LLM；【要求】明确禁止复述状态。"""
+    gen = ProactiveGenerator(FakeLLM("嗯。"), cfg_at(scratch("status-filter")))
+    state_block = (
+        "当前：写代码｜连续活跃 47 分钟\n"
+        "时段：22:14（深夜）｜空闲 3 秒｜今日主动 2/8 次｜上一次主动 39 分钟前")
+    messages, stats = gen.build_messages(fake_cue(), state_block)
+    joined = "\n".join(message["content"] for message in messages)
+    assert "今日主动 2/8 次" not in joined and "上一次主动 39 分钟前" not in joined, joined
+    assert "连续活跃 47 分钟" in joined, "时长仍保留给模型判断时机，只要求不复述"
+    assert "只用于判断时机与语气" in joined, joined
+    assert "不要复述连续时长/正在做什么/今日主动次数" in joined, joined
+    assert stats["state_block_chars"] <= 380, stats
+
+
+def test_topics_section_rotation_budget_and_missing_file() -> None:
+    """P1-11：topics.json 的【在意】段 ≤80 字、计入 1200 预算、连续两次不同；文件缺失不崩。"""
+    topics_file = APP_ROOT / "resources" / "proactive" / "topics.json"
+    data = json.loads(topics_file.read_text(encoding="utf-8"))
+    assert data.get("care_targets") and data.get("topic_hooks"), "内容轴应有两条轴"
+    for bucket in ("care_targets", "topic_hooks"):
+        for item in data[bucket]:
+            assert str(item.get("source") or "").strip(), "每条内容轴都要带 source：%r" % item
+    cue = fake_cue("late_night", "late_night", tone="关心但不指责", urgency="high")
+    cue.snapshot = {"state": "gaming"}
+    gen = ProactiveGenerator(FakeLLM("嗯。"), cfg_at(scratch("topics")))
+    messages1, stats1 = gen.build_messages(cue, "当前：游戏")
+    messages2, stats2 = gen.build_messages(cue, "当前：游戏")
+    user1 = messages1[1]["content"]
+    user2 = messages2[1]["content"]
+    assert "【在意】" in user1 and "【在意】" in user2
+    section1 = user1.split("【在意】", 1)[1].split("\n", 1)[0]
+    section2 = user2.split("【在意】", 1)[1].split("\n", 1)[0]
+    assert len(section1) <= 80, (len(section1), section1)
+    assert section1 != section2, "同 kind 连续两次应轮换到不同 hook：%r" % section1
+    assert stats1["chars"] <= 1200 and stats2["chars"] <= 1200
+    # 文件缺失 → 【在意】段留空且不报错
+    tmp = scratch("topics-missing")
+    cfg = cfg_at(tmp)
+    cfg.set("proactive.topics_file", str(tmp / "missing.json"), save=False)
+    gen2 = ProactiveGenerator(FakeLLM("嗯。"), cfg)
+    messages3, stats3 = gen2.build_messages(cue, "当前：游戏")
+    assert "【在意】" not in messages3[1]["content"]
+    assert stats3["chars"] <= 1200
+
+
+# --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1014,7 +1199,7 @@ def test_generator_scene_block_ephemeral() -> None:
     joined = "\n".join(m["content"] for m in messages)
     assert "【情境】" in joined, joined
     assert "时段：晚上" in joined and "正在写代码" in joined, joined
-    assert "只用于判断场景与语气" in joined, joined
+    assert "只用于判断时机与语气" in joined, joined
     assert stats["scene_block_chars"] > 0, stats
     assert stats["chars"] <= 1200, stats
     line = gen.generate(fake_cue("late_night"), "当前：写代码",

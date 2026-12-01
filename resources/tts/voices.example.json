@@ -40,7 +40,7 @@
   "_注意": [
     "ref_audio 必须是绝对路径（GSV 服务端读文件），这里写相对项目根，代码里 resolve 成绝对路径再传。",
     "prompt_text 必须与参考音频逐字一致，否则走音。",
-    "短句（<5 字）不合成；这一点在 voice/policy.py 里已经拦截。",
+    "短句（<4 字）不合成；这一点在 voice/policy.py 里已经拦截（DEFAULT_MIN_CHARS=4）。",
     "权重路径若与本机不同，改这里，不要改代码。",
     "parallel_infer 由 true 改为 false（2026-11 S3b 真机实测）：短句首音快约 25%（25 字 0.85–0.95s vs 1.11–1.26s，30 字 0.92–1.03s）。我们的分句上限是 30 字，并行推理的调度开销压过了收益；若将来支持长文本合成再考虑打开。",
     "aux_ref_audio_paths 必须传 []（不能传 null），否则 api_v2 直接报错——S3b 真机发现，spec/gsv-api.md 已更正。"

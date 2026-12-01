@@ -233,6 +233,10 @@ def _decorate_memory(row: Dict[str, Any]) -> Dict[str, Any]:
         "pinned": pinned,
         "pinned_label": "已置顶" if pinned else "",
         "source_message_id": row.get("source_message_id"),
+        # P1-7a：source_message_id 存的是**触发这次抽取的用户消息**（turn.py 取 trigger_id，
+        # 不是角色回复 id）。详情/列表可据此标注，避免把「回复 id」误当来源。
+        "source_message_role": "user",
+        "source_message_label": "触发用户消息 id",
         "created_at": created_at,
         "created_text": _fmt_time(created_at),
         "scope": scope,

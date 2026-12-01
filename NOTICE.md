@@ -17,10 +17,11 @@
 | sherpa-onnx / silero-vad | https://github.com/k2-fsa/sherpa-onnx · https://github.com/snakers4/silero-vad | Apache-2.0 / MIT | 唤醒词与 VAD |
 | PySide6 / Qt | https://www.qt.io/ | LGPL-3.0 / 商业 | GUI |
 
-## 3. 素材版权（**不随本仓库分发**）
+## 3. 素材版权（**仓库与便携包不随附角色资产**）
 
-- 角色设计、立绘、Live2D 模型、贴图、动作数据、语音：版权归 **Bushiroad / Craft Egg / Cover** 等原权利方所有。
-- 本项目**不分发任何模型与音频**：`resources/models/`、`resources/audio_reference/` 需使用者自备。
+- 角色设计、立绘、Live2D 模型、贴图、动作数据、语音：版权归 **Bushiroad / Craft Egg / BanG Dream! Project** 等原权利方所有。
+- **仓库与便携包不含任何角色模型与音频**：`resources/models/`、`resources/audio_reference/` 为空，需使用者自备。
+- **公共 Release 另附模型包/语音包**（`mashiro-models-*.modelpkg.*`、`mashiro-voice-*.voicepkg.zip`）：manifest 标记 `license.name = personal-fan-use-only`，仅供**个人同人使用**，**请勿再分发、请勿商用**；下载/导入即表示你自行确认所在地区的授权与合法性。
 - 本项目与 Bushiroad、Craft Egg、BanG Dream! Project 及任何官方实体**无关联、无授权、无背书**。
 
 ## 4. AI 生成内容

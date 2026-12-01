@@ -19,6 +19,19 @@
 
 > 本仓库的 `.gitignore` 已保证不会被误传；**永远不要** `git add -f config.json`。
 
+### 0.1 发布前预检（每次发布必做）
+
+在仓库根目录执行：
+
+```powershell
+.venv\Scripts\python.exe -X utf8 tools\release_preflight.py
+```
+
+它会检查：`SHA256SUMS.txt` 与实际文件 hash、tag `v1.0.0` 是否指向 HEAD、便携 zip 是否含角色版权资产/音频/密钥、
+运行时 `.onnx` 是否白名单且不超体积、zip 根是否有 NOTICE/LICENSE/使用说明、资产包 manifest 的
+`license.name = personal-fan-use-only`，并写出 `dist\release\release_receipt.json`。
+**exit 0 才上传**；有失败项先修，不要带着 FAIL 发布。快速单查可用 `--portable-only` 或 `--docs`。
+
 ---
 
 ## 路 A：网页 + GitHub Desktop（第一次推荐，不用命令）
@@ -39,8 +52,9 @@
 4. 点 **Publish repository**（右上角）→ 取消勾选 “Keep this code private”（要公开就取消）→ Publish；
 5. 等推送完成，网页刷新能看到代码。
 
-> 本地已经提交好（`dcf80d5`）并打了标签 `v1.0.0`；GitHub Desktop → History 里能看到，
+> 本地已提交并打了标签 `v1.0.0`；GitHub Desktop → History 里能看到，
 > 推送时标签也会一起推上去（也可以之后在网页 Releases 里新建标签）。
+> 发布前先跑 `tools\release_preflight.py`：它会校验 tag 指向当前 HEAD、SHA256SUMS 与实际文件一致。
 
 ### A3. 创建 Release 并上传资产
 
@@ -103,13 +117,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\_data\upload_release.ps1 `
 
 ---
 
-## 1. 以后发新版本
+## 1. 以后发新版本（更新约定）
 
-1. 改代码 → 本地提交；
-2. 重新构建资源包/便携版（`python tools\pack.py ...` / PyInstaller 构建脚本）；
+### 1.1 版本与资产命名
+
+- **tag 递增**：`v1.0.0` → `v1.0.1`（修 bug）→ `v1.1.0`（加功能）；已发布的 tag 视为只读，不移动、不覆盖。
+- **资产名固定 `<id>-<version>.<ext>`**：
+  - `MashiroPet-<version>-win64-portable.zip`
+  - `mashiro-models-<version>.modelpkg.zip` / `.modelpkg.zst`
+  - `mashiro-voice-<version>.voicepkg.zip`
+  - 对应 `mashiro-models-<version>.manifest.json` / `mashiro-voice-<version>.manifest.json`
+  版本号必须与 tag、manifest、RELEASE-NOTES、SHA256SUMS 全部一致。
+- **同版本不替换**：已发布版本的资产不原地替换（会破坏已分发的 SHA256SUMS，用户也无法判断拿到的是哪一版）；发现问题就升版本重发，旧资产留在旧 Release。
+- **旧版保留**：不删除旧 Release；用户回滚步骤见 [`docs/ROLLBACK.md`](ROLLBACK.md)。
+
+### 1.2 发布步骤
+
+1. 改代码 → 本地提交并跑测试；
+2. 重新构建资源包/便携版（`python tools\pack.py ...` / PyInstaller 构建脚本），更新 `SHA256SUMS.txt`、`RELEASE-NOTES.md`；
 3. 打新标签（如 `v1.0.1`）→ 推送；
-4. GitHub Releases → Draft a new release → 选新标签 → 上传新资产 → Publish；
-5. 旧 Release 保留，用户可回退。
+4. 在 `dist\release` 跑 `python tools\release_preflight.py`，必须 exit 0 且 `release_receipt.json` 为 `"ok": true`；
+5. GitHub Releases → Draft a new release → 选新标签 → 上传新资产 → Publish；
+6. 旧 Release 保留，用户可回退。
 
 ## 2. 常见错误
 

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import sys
 import time
@@ -230,6 +231,38 @@ def test_history_prompt_contains_tags() -> None:
           f"{assistant[0]['content']!r}" if assistant else "no assistant")
 
 
+def test_ten_round_history_each_assistant_has_pool_tag() -> None:
+    """P1-4 3.5：真实历史 10 轮（assistant 全无标签）→ **每条**都补上池内标签。
+
+    只进 system prompt 的历史消息，**不回写**数据库/原始 rows（build_history 是纯函数）：
+    原始历史行必须一字不差。标签必须来自 ``history_tag_pool``（温和池 ∩ 当前词表）。
+    """
+    pool = _pool()
+    assert pool, "动作池不应为空"
+    rows: List[Dict[str, Any]] = []
+    for index in range(10):
+        rows.append({"role": "user", "content": "第 %d 轮：今天也辛苦了。" % index})
+        rows.append({"role": "assistant", "content": "嗯，第 %d 次回应你。" % index,
+                     "actions_json": "[]"})
+    snapshot = [dict(row) for row in rows]
+    resolver = lambda content: prompt_mod.tag_for_text(content, pool)   # noqa: E731
+    built = context_blocks.assemble(
+        system_text="SYS", history_rows=rows, history_tag_resolver=resolver)
+    assistants = [msg for msg in built.messages if msg["role"] == "assistant"]
+    check("ten_round_assistant_count", len(assistants) == 10, f"{len(assistants)}")
+    tagged = 0
+    for offset, msg in enumerate(assistants):
+        content = str(msg["content"])
+        match = re.search(r"\[([^\]]+)\]$", content)
+        ok = bool(match) and match.group(1) in pool
+        if ok:
+            tagged += 1
+        else:
+            check("ten_round_tag_%d" % offset, False, repr(content))
+    check("ten_round_all_tagged", tagged == 10, f"{tagged}/10")
+    check("ten_round_rows_unchanged", rows == snapshot, "历史 rows 未被修改（只进 prompt）")
+
+
 def test_core_tags_fallback_not_leaked() -> None:
     """旧首脑提醒：`prompt.py::CORE_TAGS_FALLBACK`（原版照抄，含 shame/serious/wink）只在源 B
     缺失时兜底用，**不能泄漏进常规词表**（pet.ready + prompt.json 都在时）。"""
@@ -260,6 +293,7 @@ def main() -> int:
     try:
         test_history_tags_added()
         test_history_prompt_contains_tags()
+        test_ten_round_history_each_assistant_has_pool_tag()
         test_model_without_tag_default_no_action()
         test_model_tag_preserved()
         test_fallback_opt_in_rotation_and_semantics()

@@ -28,6 +28,8 @@
   （2026-11-17 真机残留：分句后多出一个 2 字的「那个……」独立句 → 语音里一次卡顿）。
 * 动作标签 —— 它们在此之前已被 :mod:`host.brain.actions` 抽走存进 ``actions``，
   这里再 strip 一次只是兜底（保证标签不会混进台词）。
+* **尾部半截标签**（P0-1/G2）—— ``你好[smi`` 这种流式截断片段整段清掉（只清那个片段，
+  前面的正常台词保留），否则会漏进气泡与 TTS。
 """
 
 from __future__ import annotations
@@ -59,6 +61,10 @@ _MARKUP_RES = (
 
 #: 残留的方括号（模型给了中文标签 ``[微笑]`` 或编造标签时的样子）
 SQUARE_RE = re.compile(r"\[[^\[\]\n]{1,24}\]")
+#: **尾部未闭合标签片段**（P0-1/G2）：流在 ``"[smi"`` 处结束时，``flush`` 之前可能漏出
+#: 半截标签；这里做最终台词的最后一道兜底。只认 ASCII 标签字符（与 actions 的标签字符集
+#: 同源），所以普通正文里的 ``[世界`` 不会被吃掉；``[`` 后面是中文的也不动。
+_TAIL_TAG_FRAGMENT_RE = re.compile(r"\[[A-Za-z0-9_.\-]*[ \t\r\n]*$")
 _INVALID_TAG_TOKEN_RE = re.compile(r"^[^\s]{1,24}$")
 
 
@@ -221,6 +227,9 @@ def clean_reply(text: str, *, names: Iterable[str] = ()) -> str:
     out = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", out)
     out = _WS_RE.sub(" ", out)
     out = _MULTI_NL_RE.sub("\n\n", out)
+    # P0-1/G2：尾部半截标签兜底（`你好[smi` → `你好`）。放最后，保证前面所有清理
+    # （emoji/填充词/省略号）都做过之后仍然落网；正常文本不受影响。
+    out = _TAIL_TAG_FRAGMENT_RE.sub("", out)
     return out.strip()
 
 

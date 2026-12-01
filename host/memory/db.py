@@ -836,6 +836,40 @@ class MemoryDB:
         self.conn.commit()
         return int(cur.rowcount or 0)
 
+    def find_memory_ids_by_content(
+        self,
+        character: str,
+        user_key: str = DEFAULT_USER_KEY,
+        content: str = "",
+        *,
+        limit: int = 1,
+    ) -> List[int]:
+        """按 content **全库**查 id（P0-5：supersede/outdated 不再只看重要度前 100 条）。
+
+        * 匹配口径与抽取器 ``outdated`` 一致：**去空白 + lower 后逐字相等**
+          （模型多打一个空格也能删掉；与 ``extractor._normalize_key`` 同义）。
+        * 不分页、不按重要度截断 —— 旧句即使被 ``trim_memories``/重要度排序压到库尾也能查到；
+          单 scope 上限 300，全表比较 < 1 ms。
+        * 排序 ``importance ASC, id ASC``：重复匹配时优先返回**最不重要、最旧**的那条。
+        * ``limit<=0`` = 返回全部命中；默认 1（outdated 每条只删一条，保持旧行为）。
+        """
+        body = normalize_memory_content(content)
+        if len(body) < MEMORY_CONTENT_MIN:
+            return []
+        key = str(user_key or DEFAULT_USER_KEY).strip() or DEFAULT_USER_KEY
+        target = re.sub(r"\s+", "", body).strip().lower()
+        rows = self._rows(
+            "SELECT id, content FROM character_memories WHERE character=? AND user_key=? "
+            "ORDER BY importance ASC, id ASC",
+            (str(character or ""), key),
+        )
+        ids = [
+            int(row["id"]) for row in rows
+            if re.sub(r"\s+", "", str(row.get("content") or "")).strip().lower() == target
+        ]
+        cap = int(limit or 0)
+        return ids[:cap] if cap > 0 else ids
+
     def count_memories(self, character: str, user_key: str = DEFAULT_USER_KEY) -> int:
         row = self.conn.execute(
             "SELECT COUNT(*) AS c FROM character_memories WHERE character=? AND user_key=?",
