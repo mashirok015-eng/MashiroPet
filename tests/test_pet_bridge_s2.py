@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import json
 import sys
 import threading
 import time
@@ -114,8 +115,22 @@ class SyncLoop:
         return
 
 
+def _models_dir() -> str:
+    """模型目录以 config.json 为准（打包后默认 models_patched，不再硬编码 resources/models）。"""
+    cfg_path = APP_ROOT / "config.json"
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            value = (cfg.get("models") or {}).get("models_dir")
+            if value:
+                return str(value)
+        except Exception:                                   # noqa: BLE001
+            pass
+    return "resources/models_patched"
+
+
 def _manifest():
-    return load_manifest("mashiro", "casual-2023")
+    return load_manifest("mashiro", "casual-2023", _models_dir())
 
 
 def _bridge(**kwargs) -> tuple[PetBridge, FakeClient, StubRenderer, SyncLoop]:

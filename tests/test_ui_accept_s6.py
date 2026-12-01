@@ -612,7 +612,7 @@ def test_single_instance_guard_and_clean_quit() -> None:
     check("run_cmd_single_instance_guard",
           "single instance guard" in run_cmd
           and "'pet.main.py'" in run_cmd
-          and "another mashiro instance is ALREADY running" in run_cmd
+          and "another MashiroPet instance is ALREADY running" in run_cmd
           and "exit /b 2" in run_cmd,
           "run.cmd：检测到已运行的 pet.main.py → 提示并退出（不叠两个桌宠窗口）")
 

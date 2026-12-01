@@ -361,6 +361,7 @@ class MemoryWindow(QDialog):
         #: 子窗口（非阻塞模态）：编辑对话框 / 审计查看器
         self._edit_dialog: Optional["MemoryEditDialog"] = None
         self._audit_dialog: Optional["MemoryAuditDialog"] = None
+        self._profile_dialog: Optional["UserProfileDialog"] = None
 
         # 搜索防抖定时器（daemon 式 QTimer：控件就绪后才连 timeout）
         self._search_timer = QTimer(self)
@@ -451,9 +452,14 @@ class MemoryWindow(QDialog):
         template = base / "用户信息.example.txt"
         dialog = UserProfileDialog(profile, template if template.is_file() else None,
                                    display_name=self.display_name, parent=self)
-        if dialog.exec() == QDialog.Accepted:
-            log.info("[memory] 用户信息已保存：%s（下一轮对话人设热加载生效）", profile)
-            self._set_status("已保存「我的信息」：下一轮对话即生效（全局人设，不受记忆上限影响）")
+        # 非模态：不在主路径 exec()（与记忆库/编辑窗同一约定），保存后回调刷新状态
+        self._profile_dialog = dialog
+        dialog.accepted.connect(lambda p=profile: self._on_profile_saved(p))
+        dialog.open()
+
+    def _on_profile_saved(self, profile) -> None:
+        log.info("[memory] 用户信息已保存：%s（下一轮对话人设热加载生效）", profile)
+        self._set_status("已保存「我的信息」：下一轮对话即生效（全局人设，不受记忆上限影响）")
 
 
     # -- 左栏：搜索 / 筛选 / 列表 / 空态 / 分页 ---------------------------
