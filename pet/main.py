@@ -1149,8 +1149,24 @@ def _force_utf8_stdio() -> None:
             pass
 
 
+def _enable_crash_log() -> None:
+    """原生崩溃（段错误/abort/GPU 驱动）也留证据：faulthandler 写 _data/logs/pet-crash-*.log。"""
+    try:
+        import faulthandler
+
+        log_dir = APP_ROOT / "_data" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        path = log_dir / f"pet-crash-{time.strftime('%Y%m%d-%H%M%S')}.log"
+        handle = open(path, "a", encoding="utf-8")            # noqa: SIM115
+        faulthandler.enable(file=handle, all_threads=True)
+        globals()["_CRASH_LOG_HANDLE"] = handle
+    except Exception:                                          # noqa: BLE001
+        logging.getLogger("pet").debug("faulthandler 启用失败（忽略）", exc_info=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    _enable_crash_log()
     _force_utf8_stdio()
     logging.basicConfig(
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),

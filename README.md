@@ -58,7 +58,7 @@
 ## 快速开始
 
 > **从 GitHub 下载的用户**：有两种用法
-> 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.0.2-win64-portable.zip`，
+> 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.0.3-win64-portable.zip`，
 >    解压 → 双击 **`1-启动与设置.cmd`**（向导 1→5 步：填 API key、导入模型/语音包、GSV、ASR）→
 >    点「✅ 启动桌宠」；以后每次双击 **`1-启动与设置.cmd`** 再点绿色按钮，要语音先双击 **`3-启动语音.cmd`**，
 >    只换 key 双击 **`4-换API.cmd`**。

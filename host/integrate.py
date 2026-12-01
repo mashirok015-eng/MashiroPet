@@ -50,6 +50,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import signal
 import subprocess
 import sys
@@ -232,6 +233,10 @@ class Integration:
         self._pet_peer = ""
         self._pet_ready = asyncio.Event()
         self._pet_proc: Optional[subprocess.Popen] = None
+        #: pet 子进程 stderr/stdout 落盘句柄（GUI 启动时无控制台，否则崩溃证据全丢）
+        self._pet_streams: list[Any] = []
+        #: 运行期 pet 异常退出后的自动重启次数（防一次 GL 崩溃直接“宠物消失”）
+        self._pet_restarts = 0
         self._pet_dropped = 0
 
         # 说：TTS 就绪状态 / 事件
@@ -347,6 +352,7 @@ class Integration:
 
             if self.spawn_pet:
                 self._spawn_pet()
+                bg.append(asyncio.create_task(self._pet_watchdog(), name="pet-watchdog"))
 
             bg.append(asyncio.create_task(self._heartbeat(), name="heartbeat"))
             bg.append(asyncio.create_task(self._tts_event_loop(), name="tts-events"))
@@ -1004,9 +1010,23 @@ class Integration:
             self.models_dir = str(fresh.get("models.models_dir", self.models_dir)
                                   or self.models_dir)
         cmd = self.pet_command()
-        # stdout/stderr 继承：pet 的日志与 host 混排，自证时一眼能看到两侧握手/气泡/动作。
-        log.info("[pet] 拉起子进程：%s", " ".join(cmd[1:]))
-        self._pet_proc = subprocess.Popen(cmd, cwd=str(_app_root()))  # noqa: S603
+        # stdout/stderr 继承在 GUI 形态下没有控制台 → pet 的 traceback/GL 错误全丢；
+        # 统一落 _data/logs/pet-<ts>.err.log（与 host 日志同目录，便于用户回报）。
+        pet_log = None
+        try:
+            log_dir = _app_root() / "_data" / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            pet_log_path = log_dir / f"pet-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.err.log"
+            pet_log = open(pet_log_path, "ab", buffering=0)       # noqa: SIM115
+            self._pet_streams.append(pet_log)
+            log.info("[pet] 子进程日志 → %s", pet_log_path)
+        except Exception:                                          # noqa: BLE001
+            log.exception("[pet] 子进程日志文件创建失败（忽略，继续启动）")
+            pet_log = None
+        self._pet_proc = subprocess.Popen(
+            cmd, cwd=str(_app_root()),
+            stdout=pet_log, stderr=pet_log,  # type: ignore[arg-type]
+        )  # noqa: S603
 
     #: 便携版 pet 可执行文件名（PyInstaller spec 里定义，与 host exe 同级）
     PET_EXE_NAME = "MashiroPetPet.exe"
@@ -1029,6 +1049,31 @@ class Integration:
         if self.models_dir:
             cmd += ["--models-dir", str(self.models_dir)]
         return cmd
+
+    async def _pet_watchdog(self) -> None:
+        """pet 运行期异常退出 → 记录并自动重启（最多 3 次；host 不崩）。"""
+        while not self._stop.is_set():
+            await asyncio.sleep(2.0)
+            proc = self._pet_proc
+            if proc is None or proc.poll() is None:
+                continue
+            if self._stop.is_set():
+                return
+            code = proc.returncode
+            self._pet_restarts += 1
+            log.error("[pet] 子进程异常退出 code=%s（第 %d 次）→ host 继续，2s 后重启",
+                      code, self._pet_restarts)
+            if self._pet_restarts > 3:
+                log.error("[pet] 连续异常退出，停止自动重启；请把 _data/logs/pet-*.err.log 发给开发者")
+                return
+            await asyncio.sleep(2.0)
+            if self._stop.is_set():
+                return
+            try:
+                self._pet_ready.clear()
+                self._spawn_pet()
+            except Exception:                                  # noqa: BLE001
+                log.exception("[pet] 自动重启失败")
 
     async def _wait_pet_ready(self) -> None:
         timeout = max(0.5, self.pet_timeout)
@@ -2562,6 +2607,10 @@ class Integration:
         with contextlib.suppress(Exception):
             await self.server.send(contracts.make(Msg.PET_SHUTDOWN, reason="host exit"))
         await self._wait_pet_exit()
+        for stream in self._pet_streams:
+            with contextlib.suppress(Exception):
+                stream.close()
+        self._pet_streams.clear()
 
         # 5) 收总线 / 库
         await asyncio.sleep(0.1)
