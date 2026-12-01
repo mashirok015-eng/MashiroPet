@@ -530,7 +530,7 @@ run.cmd --ui --spawn-pet --voice     # 对她说话，聊天窗应出现「你�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\stage_portable.ps1 -Version 1.0.0
 ```
 
-产物：`dist\release\MashiroPet-1.0.1-win64-portable.zip`（三个 exe + 外置资源骨架 + 启动器 +
+产物：`dist\release\MashiroPet-1.0.2-win64-portable.zip`（三个 exe + 外置资源骨架 + 启动器 +
 指南；模型/语音/ASR 由 Release 资源包另行导入）。用户步骤见
 [`PORTABLE-GUIDE.md`](PORTABLE-GUIDE.md)；上传 GitHub Release 见
 [`GITHUB-RELEASE-GUIDE.md`](GITHUB-RELEASE-GUIDE.md)。

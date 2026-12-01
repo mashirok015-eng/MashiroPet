@@ -3,7 +3,7 @@
 > 面向：从 GitHub 下载本项目的用户。目标：**装好应用 → 导入模型包 → 导入语音包 → 配好 TTS 与 ASR → 启动桌宠**。
 > 本文只针对本仓库分发的**单角色（仓田真白）**资源；命令都在仓库根目录执行。
 >
-> **不想装 Python / 不想敲命令？** 用便携版 exe：`MashiroPet-1.0.1-win64-portable.zip`
+> **不想装 Python / 不想敲命令？** 用便携版 exe：`MashiroPet-1.0.2-win64-portable.zip`
 > 解压后双击 **`1-启动与设置.cmd`**（向导 1→5 步：API key、模型/语音包、GSV、ASR）→
 > 点「✅ 启动桌宠」；以后每次双击 **`1-启动与设置.cmd`** 再点绿色按钮，要语音先双击 **`3-启动语音.cmd`**。
 > 详见包内 **`使用说明.md`** / [`PORTABLE-GUIDE.md`](PORTABLE-GUIDE.md)。本文余下是源码版流程。
