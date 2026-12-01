@@ -11,7 +11,7 @@
 | 内容 | 放哪 | 原因 |
 |---|---|---|
 | 代码 / `docs/` / `tools/` / `schemas/` / `tests/` / `LICENSE` / `NOTICE.md` | **仓库**（git） | 体积小，需要版本管理 |
-| `MashiroPet-1.0.3-win64-portable.zip`（便携版） | **Release 资产** | 几百 MB，不适合进 git |
+| `MashiroPet-1.0.4-win64-portable.zip`（便携版） | **Release 资产** | 几百 MB，不适合进 git |
 | `mashiro-models-1.0.0.modelpkg.zip`（69 MB） | **Release 资产** | 版权素材，不进仓库 |
 | `mashiro-voice-1.0.0.voicepkg.zip`（314 MB） | **Release 资产** | 版权 + 大文件 |
 | `INSTALL-GUIDE.md` / `RELEASE-NOTES.md` / `SHA256SUMS.txt` / 两个 manifest / LICENSE / NOTICE | **Release 资产** | 下载者需要的说明与校验 |
@@ -64,7 +64,7 @@
 4. Description：把 `dist\release\RELEASE-NOTES.md` 的内容整段粘贴进去；
 5. **Attach binaries by dropping them here or selecting them**：
    把 `D:\MashiroPet\dist\release\` 里这些文件拖进去：
-   - `MashiroPet-1.0.3-win64-portable.zip`（便携版，构建后生成）
+   - `MashiroPet-1.0.4-win64-portable.zip`（便携版，构建后生成）
    - `mashiro-models-1.0.0.modelpkg.zip` / `.modelpkg.zst`
    - `mashiro-voice-1.0.0.voicepkg.zip`
    - `INSTALL-GUIDE.md`、`RELEASE-NOTES.md`、`SHA256SUMS.txt`

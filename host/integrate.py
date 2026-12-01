@@ -1745,6 +1745,10 @@ class Integration:
             usage.get("prompt_tokens"), usage.get("prompt_cache_hit_tokens"),
             usage.get("completion_tokens"), done.get("actions"),
         )
+        # 聊天窗必须**在 TTS 之前**拿到权威终稿：_run_turn 会同步 await 播放，
+        # 等返回再发 turn_done 会让文字拖到语音播完才补全（用户实测）。UI 子类覆盖此钩子。
+        if final and outcome == "ok":
+            self._notify_assistant_final(final)
 
         if interrupted or outcome == "interrupted":
             log.info("[turn #%d] 已打断：不再发终稿气泡/情绪/语音（trace=%s）", n, trace)
@@ -1789,6 +1793,10 @@ class Integration:
             log.info("[turn #%d] 语音播放期间被打断（trace=%s）", n, trace)
         log.debug("[turn #%d] 结束（%.0f ms）", n, _elapsed_ms(t0))
         return done
+
+    def _notify_assistant_final(self, text: str) -> None:
+        """权威终稿钩子（基类无 UI，空实现；UI 子类在 TTS 前推给聊天窗）。"""
+        return None
 
     def _echo(self, text: str) -> None:
         """干净增量打到 stdout（聊天窗的等价物）；日志走 stderr，互不污染。"""

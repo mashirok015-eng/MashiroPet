@@ -209,6 +209,7 @@ class UiIntegration(Integration):
         result: dict[str, Any] = {}
         self._in_run_turn = True
         self._echo_buf = []
+        self._final_text_done = False
         try:
             result = dict(await super()._run_turn(text, source) or {})
             return result
@@ -227,6 +228,15 @@ class UiIntegration(Integration):
                 "actions": list(result.get("actions") or []),
                 "interrupted": bool(result.get("interrupted")),
             })
+
+    def _notify_assistant_final(self, text: str) -> None:
+        """TTS 之前把权威终稿推给聊天窗（避免“语音播完才补全”）。"""
+        body = str(text or "")
+        if not body:
+            return
+        self._final_text_done = True
+        self.inbox.put({"k": "assistant_final", "text": body})
+        log.info("[ui] 权威终稿提前送聊天窗（%d 字，TTS 之前）", len(body))
 
     # -- UI 控制入口（async；由 UiBridge 从 Qt 线程 submit 进来）------------
     async def apply_mute(self, muted: bool) -> dict[str, Any]:
@@ -450,6 +460,8 @@ class UiBridge:
         self._ready_announced = False
         self._turn_done_count = 0
         self._stream_delta_count = 0
+        #: 权威终稿是否已在 TTS 前送过聊天窗（避免 turn_done 重复校正/插两遍）
+        self._final_text_done = False
         self._quit_poll: Optional[QTimer] = None
         self._quit_deadline = 0.0
         self._autoclose_timer: Optional[QTimer] = None
@@ -931,13 +943,20 @@ class UiBridge:
             log.info("[ui] 收到「打开记忆库」事件（%s）→ 记忆库只读窗（与托盘入口共用）",
                      event.get("reason") or "-")
             self.open_memory()
+        elif kind == "assistant_final":
+            # TTS 开始前就拿到权威终稿 → 立刻校正聊天窗（否则要等语音播完的 turn_done）
+            self._finish_stream(str(event.get("text") or ""))
+            self._final_text_done = True
         elif kind == "turn_done":
             self._turn_done_count += 1
             outcome = str(event.get("outcome") or "")
             error = str(event.get("error") or "").strip()
             actions = list(event.get("actions") or [])
-            # task-20：先按**权威最终文本**校正流式正文（气泡/DB 同源），再考虑系统行
-            self._finish_stream(str(event.get("reply") or ""))
+            # task-20：先按**权威最终文本**校正流式正文（气泡/DB 同源），再考虑系统行；
+            # 若 assistant_final 已经提前校正过，这里不再重复插入整行。
+            if not getattr(self, "_final_text_done", False):
+                self._finish_stream(str(event.get("reply") or ""))
+            self._final_text_done = False
             if outcome == "error":
                 # 之前只在日志里报错，聊天窗看起来"没反应"；这里明确告诉用户下一步怎么做。
                 detail = error or "未知错误"
