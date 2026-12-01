@@ -7,9 +7,10 @@
    有模型时由 :mod:`host.memory.extractor` 的结果覆盖。
 2. **长期记忆**（``character_memories``）：只存「关于他的稳定信息」，
    注入时按**字符二元组重叠**打分取最相关的几条（不引向量库，检索 0 成本）。
-3. **恋人关系基线**（用户 2026-11-20 19:46 指示）：BandoriPet 的「通用关系递增」不适配
-   「我和真白是恋人」的人设 → 好感/信任/熟悉度默认拉满 **100**，且今后规则/LLM 推进
-   **只能升不能降**（下限保护，``floors``）；**心情 mood 保持动态**。
+3. **关系基线 / 模式**（用户 2026-12-01 实测修正）：默认 **generic 通用递增**——好感/信任/
+   熟悉度从低值开始，随每轮互动**可升可降**（不再锁死 100）；mood 始终保持动态。
+   「恋人拉满 + 只升不降」保留为**显式可选**：``relationship.preset="lover"`` 且
+   ``enforce_floor=true`` 时三值默认 100，并由 ``floors`` 施加下限保护。
    配置见 ``relationship.*``；:func:`baseline_from_config` / :func:`apply_floor` 是本层纯函数，
    真值写入与持久化在 :mod:`host.memory.db`（``ensure_relationship_baseline`` / ``floors``）。
 4. **动作 → mood（9 mood 枚举，旧首脑第十七轮 2026-11-24 定稿）**：:func:`mood_from_actions`
@@ -45,15 +46,18 @@ GLOBAL_CHARACTER = "__global__"
 MEMORY_CANDIDATE_LIMIT = 600
 
 # --------------------------------------------------------------------------- #
-# 恋人关系基线（用户 2026-11-20 19:46 指示）
+# 关系基线 / 模式（默认 generic 递增；lover 为显式可选）
 # --------------------------------------------------------------------------- #
 #: 可做下限保护的三个关系维度。**mood / mood_intensity 不在此列**（用户：心情保持动态）。
 RELATIONSHIP_METRIC_KEYS: Tuple[str, ...] = ("affection", "trust", "familiarity")
 
-#: 恋人预设名（``relationship.preset``）。
+#: 默认模式：通用递增（三值随互动变化；用户 2026-12-01 实测要求，不再锁死 100）。
+GENERIC_PRESET = "generic"
+
+#: 可选模式：恋人预设（``relationship.preset``；需同时 ``enforce_floor=true`` 才生效）。
 LOVER_PRESET = "lover"
 
-#: 恋人基线默认值：三项拉满（用户 2026-11-20：「好感度/信任度/熟悉度拉满 100」）。
+#: 恋人基线默认值：三项拉满（显式 lover + enforce_floor=true 时使用）。
 DEFAULT_LOVER_FLOORS: Dict[str, int] = {"affection": 100, "trust": 100, "familiarity": 100}
 
 MOOD_LABELS = {
@@ -173,7 +177,7 @@ def display_user_name(user_name: str = "") -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 恋人关系基线（用户 2026-11-20 19:46 指示）
+# 关系基线 / 模式（默认 generic；lover 为显式可选）
 # --------------------------------------------------------------------------- #
 def _bounded_metric(value: Any, default: int = 0) -> int:
     """关系维度归一化：非数字 → default；否则钳到 0..100。"""
@@ -187,29 +191,37 @@ def _bounded_metric(value: Any, default: int = 0) -> int:
 def baseline_from_config(cfg: Any = None) -> Dict[str, int]:
     """从配置读「关系基线（下限）」，返回 ``{affection, trust, familiarity}``（均 0..100）。
 
-    用户 2026-11-20 19:46 指示：BandoriPet 的通用关系递增不适配恋人关系 →
-    好感/信任/熟悉度拉满 100，且今后推进**不能降下来**（下限保护）；心情保持动态。
+    用户 2026-12-01 实测修正：默认不再把三项锁死 100，改为 **generic 通用递增**
+    （返回 0 → 不做下限保护，数值随每轮互动可升可降）；「恋人拉满、只升不降」保留为
+    显式可选（``preset="lover"`` + ``enforce_floor=true``）。
 
     防御性语义（任何异常都不影响对话）：
-    * ``cfg=None`` / 读配置抛异常 → 回退恋人默认 **100/100/100**（与 ``config.json`` 出厂一致）；
+    * ``cfg=None`` / 默认配置 / 读配置抛异常 → **通用默认 0/0/0**（动态递增）；
     * ``relationship.preset != "lover"`` 或 ``relationship.enforce_floor=False`` →
-      三项都返回 **0**（= 不做下限保护，退回 BandoriPet 式通用递增）；
-    * 三项数值可单独覆盖（例如 60），越界按 0..100 钳制。
+      三项都返回 **0**（= 不做下限保护）；
+    * 显式 ``preset="lover"`` + ``enforce_floor=True`` → 三项默认 **100/100/100**；
+      三项可单独覆盖（例如 60），越界按 0..100 钳制。
+    * lover 预设下三项**全为 0** 视为「只开了 preset、没自定义数值」→ 回退 100
+      （与旧版 ``config.json`` 的 lover 块语义一致；确实要 0 请用 generic / 关 enforce）。
     """
-    fallback = dict(DEFAULT_LOVER_FLOORS)
+    zeros = {key: 0 for key in RELATIONSHIP_METRIC_KEYS}
     try:
         if cfg is None:
-            return fallback
-        preset = str(cfg.get("relationship.preset", LOVER_PRESET) or "").strip().lower()
-        enforce = bool(cfg.get("relationship.enforce_floor", True))
-        if preset != LOVER_PRESET or not enforce:
-            return {key: 0 for key in RELATIONSHIP_METRIC_KEYS}
-        return {
-            key: _bounded_metric(cfg.get("relationship." + key, fallback[key]), fallback[key])
+            return zeros
+        preset = str(cfg.get("relationship.preset", GENERIC_PRESET) or "").strip().lower()
+        if preset != LOVER_PRESET:
+            return zeros
+        if not bool(cfg.get("relationship.enforce_floor", True)):
+            return zeros
+        values = {
+            key: _bounded_metric(cfg.get("relationship." + key, 0), 0)
             for key in RELATIONSHIP_METRIC_KEYS
         }
+        if not any(values.values()):
+            return dict(DEFAULT_LOVER_FLOORS)
+        return values
     except Exception:                                # noqa: BLE001 —— 坏配置不许影响对话
-        return fallback
+        return zeros
 
 
 def apply_floor(values: Mapping[str, Any], floors: Optional[Mapping[str, Any]]) -> Dict[str, Any]:

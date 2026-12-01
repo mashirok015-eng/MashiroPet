@@ -641,73 +641,102 @@ $code | & $py -X utf8 -
 
 ---
 
-## 11. 关系基线（恋人预设）——用户 2026-11-20 19:46 指示
+## 11. 关系模式（默认 generic 通用递增；lover 为显式可选）
 
-> **用户原话（19:46）**：BandoriPet 那套「通用关系递增」不适配「我和真白是恋人」的人设 →
-> **好感度/信任度/熟悉度拉满 100**，且今后对话推进**不能把数值降下来**（下限保护）；**心情保持动态**。
-> 现状真库（只读 @19:46）：affection **52** / trust **83** / familiarity **82** / mood calm（种子后 → 100/100/100）。
+> **2026-12-01 用户实测修正**：旧版默认「恋人拉满 + 下限保护」导致记忆库好感/信任/熟悉度
+> 锁死 **100/100/100**，只有 mood 变化。用户要求三项也能随互动变化 → 默认改为
+> **generic 通用递增**（0 起、可升可降）；2026-11-20 19:46 的恋人预设保留为**显式可选**
+> （`preset=lover` + `enforce_floor=true`），能力不删。历史记录见 §11.6。
 
-### 11.1 与 BandoriPet 通用模型的差异
+### 11.1 两种模式
 
-| 维度 | BandoriPet 原版 | 我们（恋人预设） |
+| 维度 | `generic`（默认） | `lover`（显式开启） |
 |---|---|---|
-| 好感/信任/熟悉度 | LLM 打分后**双向**夹取（可以降） | **只升不降**：每次推进后 `max(值, floor)` 再钳 0..100；默认 floor = **100/100/100** |
-| 心情 mood/mood_intensity | LLM 判定（动态） | **保持动态**（不在 floor 保护范围内，负面对话仍会 hurt/annoyed，正面仍 happy/shy） |
-| 语义定位 | 通用陪伴关系（慢慢变熟） | 用户与真白**已是恋人** → 起点即满值；之后的对话只影响「心情」与「记忆」，不影响关系分数 |
-
-→ 这是**我们的增强**（原版没有基线/下限概念），与 §10「supersede/分档标签」等适配决定并列。
+| 好感/信任/熟悉度 | 从低值开始，规则/LLM 增量**双向**推进（0..100） | 基线 **100/100/100**，推进后 `max(值, floor)` → **只升不降** |
+| 下限保护 | 无（`floors=0`，且启动种子清空旧 floor） | 有（floor 持久化到 `meta`，所有推进路径自动生效） |
+| 心情 mood | 动态 | **同样动态**（不受 floor 影响） |
+| 适用 | 通用陪伴、希望关系值有变化（默认） | 已有恋人设定、明确希望数值拉满的用户 |
 
 ### 11.2 配置（`shared/config.py` DEFAULTS + `config.json` 可覆盖）
 
+默认（generic，随互动变化）：
+
 ```python
 "relationship": {
-    "preset": "lover",          # 恋人预设；非 lover → 不做下限保护
-    "affection": 100,           # 好感度基线（0..100）
-    "trust": 100,               # 信任度基线
-    "familiarity": 100,         # 熟悉度基线
-    "enforce_floor": True,      # False = 退回 BandoriPet 式通用递增（数值可回落）
+    "preset": "generic",        # 默认通用递增；三项随互动可升可降
+    "affection": 0,
+    "trust": 0,
+    "familiarity": 0,
+    "enforce_floor": False,     # 不做下限保护
 },
 ```
 
-- `preset != "lover"` 或 `enforce_floor=False` → 三项 floor 均为 **0**（= 不保护，行为同旧版）；
-- 三项数值可单独覆盖（例如临时用 60 做灰度），越界按 0..100 钳制；
-- `cfg=None`/配置读取抛异常 → 回退恋人默认 100（防御性，绝不影响对话）。
+想切回旧版恋人行为（拉满 + 只升不降）：
+
+```python
+"relationship": {
+    "preset": "lover",
+    "affection": 100,
+    "trust": 100,
+    "familiarity": 100,
+    "enforce_floor": True,
+},
+```
+
+- `preset != "lover"` 或 `enforce_floor=False` → 三项 floor 均为 **0**（= 不保护）；
+- 显式 lover + enforce：三项默认 **100**（全 0 视为未自定义）；可单独覆盖（如 60），越界钳 0..100；
+- `cfg=None` / 默认配置 / 读取抛异常 → **generic 0/0/0**（防御性，绝不影响对话）；
+- **老配置迁移**：旧 `config.json` 里的 lover 块会覆盖新默认（仍锁 100）→ 删除该块或改成 generic
+  块；旧库持久化的 100 floor 会在下次启动时被 generic 种子清空。
 
 ### 11.3 数据流（一处写、全链路生效）
 
 ```text
 [host 启动 · asyncio 线程]  integrate._build_brain()
    └ _ensure_relationship_baseline()
-       ├ relationship.baseline_from_config(cfg)            # 纯函数：100/100/100 或 0
+       ├ relationship.baseline_from_config(cfg)            # 纯函数：generic→0 / lover→100
        └ db.ensure_relationship_baseline(character,user_key,floors)   # 幂等种子
            ├ floors 持久化到 meta：relationship.floors.<character>.<user_key>
-           │   （配置关闭时写空 → 清掉旧保护，避免「关了还在保护」）
-           ├ 当前值低于 floor → update_relationship_state(..., event_type="baseline_init") 写一行
+           │   （generic/关闭时写空 → **清掉旧版 100 下限**，避免「改了默认还在保护」）
+           ├ lover 且当前值低于 floor → update_relationship_state(..., event_type="baseline_init")
            │   + 一条 mood_events（deltas 便于追溯）；**mood/intensity 原样保留**
-           └ 已满足 → 什么都不写（重启不重复写）
+           └ generic/已满足 → 不写关系行（重启不重复写；generic 不把值抬到 100）
 [每轮对话]
    ├ turn._commit_relationship → apply_relationship_delta(..., floors=baseline_from_config(cfg))
    ├ extractor.apply（LLM 关系 JSON）→ apply_relationship_delta（不传 floors）
-   │      └ db 自动读 meta 里的 floors → 同样只升不降（覆盖 LLM 负 delta）
-   └ 读：relationship.build_memory_block / memory UI 关系卡 → 直接读库（100/100/100）
+   │      └ db 自动读 meta 里的 floors：generic 为 0 → 正常双向；lover 才只升不降
+   └ 读：relationship.build_memory_block / memory UI 关系卡 → 直接读库（generic 下数值会变）
 ```
 
 - **零 schema 迁移**：floors 存 `meta` 通用 KV（`relationship.floors.*`），不新增列/表；
 - **种子只在 host 启动时执行**（不碰运行中实例；测试用临时库）；
-- **真库首次生效**：重启后日志打出 `关系基线初始化：52/83/82 → 100/100/100`；之后每次重启走「已满足」分支（幂等）。
+- generic 启动日志：`关系模式：通用递增（preset='generic' / enforce_floor=False）→ …不做下限保护`；
+  lover 启动日志：`关系基线初始化：50/50/0 → 100/100/100（恋人预设，下限保护生效；mood 保持动态）`。
 
 ### 11.4 边界与不做
 
-- 只保护 **affection/trust/familiarity** 三项；`mood`/`mood_intensity` 保持动态（用户明确要求）。
-- 不改 `mood_events`/`relationship_states` 表结构；不改记忆库 UI（关系卡直接读库，天然显示 100）。
+- 只对 **affection/trust/familiarity** 施加（或清除）floor；`mood`/`mood_intensity` 始终动态。
+- 不改 `mood_events`/`relationship_states` 表结构；不改记忆库 UI（关系卡直接读库）。
 - 不做「手动调关系 UI」（v2 若要做，复用 `update_relationship_state(floors=...)`，属另一期）。
-- 不做「按角色不同预设」的多角色基线（当前单角色 + 用户 `__default__`；未来多角色可把 floors 按 character 分开写 meta，键已含 character）。
+- 不做「按角色不同预设」的多角色基线（当前单角色 + 用户 `__default__`；meta 键已含 character）。
+- **旧用户配置需手动迁移**：`config.json` 中残留的 lover 块会覆盖默认；代码不会静默改用户配置。
 
 ### 11.5 测试与验收
 
-- `tests/test_relationship_baseline_s4.py`（7 条，临时库）：默认 lover 100 / 坏 cfg 回退 / preset 与 enforce 开关 / `apply_floor` 不动 mood / 种子只升不降 + `baseline_init` 事件 + 幂等 / 规则与 LLM 负 delta 不跌破 / 配置覆盖 60 / `enforce_floor=False` 可回落 / turn 集成关系行显示「好感度 100/100（非常亲近）」且 mood 动态 / host 启动集成日志 + 重启幂等。
-- 回归：`tests/test_brain_s4.py`（38）、`tests/test_memory_throttle_s4.py`（10）、`tests/test_memory_ui_s4m.py`（138）、`tests/test_ui_s6.py`（60）、`tests/test_integrate_quit.py`（6）、`selfcheck_s4 --report` 15/15。
-- **重启后真机预期**：日志 `[brain] 关系基线初始化：52/83/82 → 100/100/100（恋人预设，下限保护生效；mood 保持动态）`；记忆库窗关系卡显示 100/100/100（好感度「非常亲近」）；之后即使说负面话，数值也不跌，只有心情会变差。
+- `tests/test_relationship_baseline_s4.py`（10 条，临时库）：默认 generic 0 / 坏 cfg 回退 0 /
+  lover 开关与覆盖 / `apply_floor` 不动 mood / 种子只升不降 + `baseline_init` + 幂等 /
+  lover 规则+LLM 负 delta 不跌破 / **generic 从 0 连续 3 轮递增、负面可回落** /
+  老库 100 + 旧 floor 在 generic 下可下调 / 配置覆盖 60 / turn 集成 lover 关系行 100 /
+  host 启动 lover 与 generic 两种日志 + 重启幂等。
+- 回归：`tests/test_brain_s4.py`（55 项全部通过；其中关系断言使用 DB 默认 50/50/0，generic 下无需改）。
+- **真机验收（generic）**：重启日志显示「关系模式：通用递增」；记忆库关系卡不再是 100/100/100，
+  每聊几轮数值有升/有降；lover 用户显式配置后仍显示 100/非常亲近。
+
+### 11.6 历史（2026-11-20 旧默认，已被本节取代）
+
+> 旧版按用户 2026-11-20 19:46 指示把 `preset` 默认设为 `lover`、三值 100、`enforce_floor=True`，
+> 导致记忆库三项长期锁死 100、只有 mood 变化（用户 2026-12-01 实测反馈）。现仅作为
+> **显式可选**保留；相关 `apply_floor` / `ensure_relationship_baseline` / meta floors 实现未删除。
 
 ---
 

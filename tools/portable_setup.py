@@ -32,6 +32,13 @@ except Exception as exc:                                   # pragma: no cover
     raise SystemExit(f"Tkinter 不可用：{exc}")
 
 APP_TITLE = "MashiroPet 设置"
+#: 96 DPI = 100% 缩放；Tk 的缩放单位是“每点像素数”（1 点 = 1/72 英寸）
+DPI_BASELINE = 96.0
+MIN_WINDOW_WIDTH = 740
+MIN_WINDOW_HEIGHT = 650
+#: 语音包缺失时的口径（第 3 步没做 = TTS 一定不出声，GSV 在线也没用）
+TTS_NEED_VOICEPACK = (
+    "⚠ 语音包未导入 → TTS 无法工作（先完成第 3 步）；GSV 服务在线也没用")
 # GPT-SoVITS 整合包官方发布在 HuggingFace（GitHub Releases 里没有整合包）
 GSV_DOWNLOAD_URL = "https://huggingface.co/lj1995/GPT-SoVITS-windows-package"
 GSV_MIRROR_URL = "https://hf-mirror.com/lj1995/GPT-SoVITS-windows-package"
@@ -226,6 +233,102 @@ def _emit(text: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# 高分屏清晰化 / TTS 状态（纯函数，便于无界面测试）
+# --------------------------------------------------------------------------- #
+def enable_dpi_awareness(ctypes_module=None) -> bool:
+    """创建 ``tk.Tk()`` **之前**声明 Windows DPI 感知。
+
+    不声明时 Windows 会把 1100×950 的窗口按 100% 位图拉伸到 150%/200%，
+    整个界面和字体都会发糊。优先 per-monitor（``shcore.SetProcessDpiAwareness(2)``，
+    Windows 8.1+），失败退回 ``user32.SetProcessDPIAware()``（Vista+）。
+    非 Windows、缺少 API 或已被设置过都静默处理（返回是否确认成功）。
+    """
+    if os.name != "nt":
+        return False
+    ctypes = ctypes_module
+    if ctypes is None:
+        try:
+            import ctypes as ctypes_module_inner
+        except Exception:                                  # noqa: BLE001
+            return False
+        ctypes = ctypes_module_inner
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return False
+    try:
+        # 2 = PROCESS_PER_MONITOR_DPI_AWARE；返回 HRESULT，0 = S_OK
+        result = windll.shcore.SetProcessDpiAwareness(2)
+        if result == 0:
+            return True
+        # 已经被清单/其他方式设置过（E_ACCESSDENIED）也算达成目标
+        if result == -2147024891:
+            return True
+    except Exception:                                      # noqa: BLE001
+        pass
+    try:
+        return bool(windll.user32.SetProcessDPIAware())
+    except Exception:                                      # noqa: BLE001
+        return False
+
+
+def dpi_to_tk_scaling(dpi: float) -> float:
+    """DPI → Tk 的 ``tk scaling`` 值（像素/点 = dpi/72），不再写死固定倍数。"""
+    return float(dpi) / 72.0
+
+
+def probe_dpi(root) -> float:
+    """读真实 DPI（每英寸像素）；异常/离谱值回退 96。"""
+    try:
+        dpi = float(root.winfo_fpixels("1i"))
+    except Exception:                                      # noqa: BLE001
+        return DPI_BASELINE
+    if not 48.0 <= dpi <= 480.0:
+        return DPI_BASELINE
+    return dpi
+
+
+def apply_tk_scaling(root) -> float:
+    """按实际 DPI 设置 Tk 缩放（1 点 = 1/72 英寸），返回探测到的 DPI。"""
+    dpi = probe_dpi(root)
+    try:
+        root.tk.call("tk", "scaling", dpi_to_tk_scaling(dpi))
+    except Exception:                                      # noqa: BLE001
+        pass
+    return dpi
+
+
+def compute_window_size(screen_width: int, screen_height: int) -> tuple[int, int]:
+    """按屏幕可用区域算初始窗口尺寸（2560×1600 不铺满、1366×768 也用得上）。"""
+    try:
+        width = int(screen_width)
+        height = int(screen_height)
+    except (TypeError, ValueError):
+        width, height = 1920, 1080
+    if width <= 0 or height <= 0:
+        width, height = 1920, 1080
+    return (max(MIN_WINDOW_WIDTH, min(1100, int(width * 0.8))),
+            max(MIN_WINDOW_HEIGHT, min(950, int(height * 0.85))))
+
+
+def tts_status_text(voicepack_ready: bool, gsv_online_now: bool,
+                    gsv_dir: str, gsv_dir_valid: bool) -> str:
+    """第 4 步状态文案：语音包 + GSV 服务缺一不可。
+
+    语音包（``resources/tts/voices.json``）不存在时，即使 9880 在线也明确说
+    “TTS 无法工作”，避免用户以为已经能出声。
+    """
+    if not voicepack_ready:
+        return TTS_NEED_VOICEPACK
+    if gsv_online_now:
+        return "✅ 语音服务已启动（9880 在线，语音包已导入）"
+    if gsv_dir_valid:
+        return f"✅ 已找到 GPT-SoVITS：{gsv_dir}（下一步双击“启动语音.cmd”）"
+    if gsv_dir:
+        return f"⚠ 这个目录不像 GPT-SoVITS：{gsv_dir}（需要 runtime\\python.exe 和 api_v2.py）"
+    return "尚未选择 GPT-SoVITS 文件夹"
+
+
+# --------------------------------------------------------------------------- #
 # UI
 # --------------------------------------------------------------------------- #
 class SetupApp:
@@ -233,14 +336,27 @@ class SetupApp:
         self.root = root
         self.base = app_root()
         self._log: list[str] = []
+        self._voicepack_hint_shown = False
         root.title(f"{APP_TITLE}（设置与启动）")
-        root.geometry("800x800")
-        root.minsize(740, 650)
+        self._apply_window_geometry()
         self._build()
         self.refresh()
         self._log_line("设置窗口已打开：第一次按 1→5 配置；以后直接点最下面的绿色按钮启动。")
+        dpi = probe_dpi(root)
+        self._log_line(f"界面缩放：{dpi:.0f} DPI（tk scaling {dpi_to_tk_scaling(dpi):.2f}）")
 
     # ---------------------------------------------------------------- helpers --
+    def _apply_window_geometry(self) -> None:
+        """初始尺寸按屏幕可用区域自适应；小屏靠中间滚动区，绿色按钮固定底部。"""
+        screen_width = self.root.winfo_screenwidth()
+        screen_height = self.root.winfo_screenheight()
+        width, height = compute_window_size(screen_width, screen_height)
+        # 水平居中、垂直略偏上（避免压住任务栏/托盘）
+        left = max(0, (screen_width - width) // 2)
+        top = max(0, (screen_height - height) // 3)
+        self.root.geometry(f"{width}x{height}+{left}+{top}")
+        self.root.minsize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+
     def _log_line(self, text: str) -> None:
         self._log.append(str(text))
         if len(self._log) > 300:
@@ -355,6 +471,9 @@ class SetupApp:
         box = self._labelframe(parent, "4. 语音输出（可选；需要先安装 GPT-SoVITS）")
         ttk.Label(box, text="GPT-SoVITS 只是“发声引擎”；真白的声音来自第 3 步导入的语音包。",
                   foreground="#555").pack(anchor="w")
+        ttk.Label(box, text="TTS = GSV 服务 + 语音包，两者缺一不可：只启动 9880、没导入语音包，"
+                            "她一样不会出声。",
+                  foreground="#b26a00", wraplength=720, justify="left").pack(anchor="w")
         ttk.Label(box, text="① 从官网下载安装 GPT-SoVITS（v2Pro 整合包）→ 解压到一个文件夹").pack(anchor="w")
         link_row = ttk.Frame(box)
         link_row.pack(fill="x", pady=3)
@@ -495,14 +614,8 @@ class SetupApp:
                 self._log_line(f"✅ 已自动找到 GPT-SoVITS：{gsv}")
             except OSError:
                 pass
-        if gsv_online():
-            self.gsv_state.set("✅ 语音服务已启动（9880 在线）")
-        elif gsv_dir_ok(gsv):
-            self.gsv_state.set(f"✅ 已找到 GPT-SoVITS：{gsv}（下一步双击“启动语音.cmd”）")
-        elif gsv:
-            self.gsv_state.set(f"⚠ 这个目录不像 GPT-SoVITS：{gsv}（需要 runtime\\python.exe 和 api_v2.py）")
-        else:
-            self.gsv_state.set("尚未选择 GPT-SoVITS 文件夹")
+        online = gsv_online()
+        self.gsv_state.set(tts_status_text(ok, online, gsv, gsv_dir_ok(gsv)))
         backend = asr_backend()
         if asr_enabled():
             self.asr_choice.set(backend if backend in ("sensevoice", "faster-whisper")
@@ -634,8 +747,17 @@ class SetupApp:
 
     def check_gsv(self) -> None:
         self.refresh()
-        if gsv_online():
-            messagebox.showinfo(APP_TITLE, "语音服务已启动（9880 在线），可以直接启动桌宠了。")
+        online = gsv_online()
+        voicepack_ready = voice_status()[0]
+        if online and not voicepack_ready:
+            messagebox.showwarning(
+                APP_TITLE,
+                "9880 端口在线，但语音包还没导入（第 3 步）→ TTS 仍然不会出声。\n"
+                "请先到第 3 步点“选择语音包并导入…”，再启动桌宠。")
+            return
+        if online:
+            messagebox.showinfo(
+                APP_TITLE, "语音服务已启动（9880 在线）且语音包已导入，可以直接启动桌宠了。")
         else:
             messagebox.showinfo(
                 APP_TITLE,
@@ -801,6 +923,20 @@ class SetupApp:
             except Exception:                               # noqa: BLE001
                 pass
 
+    def _voicepack_missing_hint(self) -> None:
+        """点启动时若语音包缺失，只提示一次（不阻止启动：可以先用文字聊天）。"""
+        if self._voicepack_hint_shown:
+            return
+        if voice_status()[0]:
+            return
+        self._voicepack_hint_shown = True
+        self._log_line("⚠ 语音包未导入：本次启动只有文字、不会出声（第 3 步导入后可出声）")
+        messagebox.showinfo(
+            APP_TITLE,
+            "提示：语音包还没导入（第 3 步），所以这次启动只有文字、不会出声。\n\n"
+            "想让她说话：先到第 3 步导入语音包，再启动 GPT-SoVITS（第 4 步）。\n\n"
+            "（此提示只弹一次，启动照常继续。）")
+
     def finish_and_launch(self) -> None:
         if not api_key_configured():
             messagebox.showwarning(APP_TITLE, "还没填 API Key。")
@@ -812,6 +948,7 @@ class SetupApp:
         if not exe.is_file():
             messagebox.showerror(APP_TITLE, f"找不到 {exe}")
             return
+        self._voicepack_missing_hint()
         # 兼容旧配置：曾把 wake_word_enabled 写成 true 的用户，启动前改回“直接说话”
         if asr_enabled():
             merge_config("asr", {"enabled": True, "wake_word_enabled": False})
@@ -908,11 +1045,14 @@ def run_import_test(argv: list[str]) -> int:
 
 
 def main() -> int:
+    # 必须在创建 Tk() 之前声明 DPI 感知：否则 Windows 按 100% 位图拉伸窗口，
+    # 2560×1600 / 150% 缩放下字体和图标都会发糊。
+    enable_dpi_awareness()
     root = tk.Tk()
-    try:
-        root.call("tk", "scaling", 1.15)
-    except Exception:                                       # noqa: BLE001
-        pass
+    # 按真实 DPI 算 tk scaling（1 点 = 1/72 英寸），不再写死固定倍数。
+    # 正文字号是“点”，Tk 会按此缩放自动换算像素，所以不再另外放大命名字体
+    # （叠加会二次放大，ttk 正文反而超过显式 13pt 的标题）。
+    apply_tk_scaling(root)
     SetupApp(root)
     root.mainloop()
     return 0

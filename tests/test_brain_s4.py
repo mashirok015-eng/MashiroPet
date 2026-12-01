@@ -442,7 +442,9 @@ def test_emotion_motion_rotation_and_pairs() -> None:
     assert bye["motion_tags"] == [] and bye["expression_tags"] == ["smile01"]
     plain = E.refine_for_display(E.behavior_for("happy"), ["smile01"])
     assert plain["motion_tags"] == [] and plain["expression_tags"] == []
-    # 用户 2026-11-23 修订：uziuzi 组一律不配表情（01/02 不安、03 害羞、04 伤心都靠动作自带）
+    # 用户 2026-11-23 修订 + 2026-12-01 修正：uziuzi 组无搭配 → 非负面情绪不叠表情；
+    # **负面情绪例外**（见 test_refine_negative_emotion_with_unpaired_action_keeps_expression）：
+    # hurt 必须给 cry01。
     E.reset_display_rotation()
     hurt_behavior = {"emotion": "hurt"}
     shy_behavior = {"emotion": "shy"}
@@ -450,7 +452,7 @@ def test_emotion_motion_rotation_and_pairs() -> None:
     for _ in range(12):
         got = E.refine_for_display(hurt_behavior, [])
         if got["motion_tags"] == ["uziuzi02"]:
-            assert got["expression_tags"] == [], got
+            assert got["expression_tags"] == ["cry01"], got
             found_hurt = True
     for _ in range(12):
         got = E.refine_for_display(shy_behavior, [])
@@ -458,19 +460,19 @@ def test_emotion_motion_rotation_and_pairs() -> None:
             assert got["expression_tags"] == [], got
             found_shy = True
     assert found_hurt and found_shy, (found_hurt, found_shy)
-    # 自带表情的动作：sad01 选中时不叠表情
+    # 自带表情的动作：sad01 选中时本可不叠，但 sad 是负面情绪 → 兜底给 sad01（用户 2026-12-01）
     for _ in range(6):
         got = E.refine_for_display(E.behavior_for("sad"), [])
         if got["motion_tags"] == ["sad01"]:
-            assert got["expression_tags"] == []
+            assert got["expression_tags"] == ["sad01"]
             break
     E.reset_display_rotation()
 
 
 def test_action_expression_pairs_user_20261123_revision() -> None:
-    """用户 2026-11-23 修订：uziuzi 组一律不配表情；shy 去掉 uziuzi01/idle01；其余搭配保持。"""
+    """用户 2026-11-23 修订：uziuzi 组不配表情（**非负面情绪**）；shy 去掉 uziuzi01/idle01。"""
     E = emotion_mod
-    # --- A 组（模型给动作标签路径）：uziuzi 组（01/02 不安、03 害羞、04 伤心）都不叠表情 ---
+    # --- A 组（模型给动作标签路径）：uziuzi 组（01/02 不安、03 害羞、04 伤心）没有搭配 ---
     assert "uziuzi02" not in E.MOTION_EXPRESSION_PAIRS
     assert "uziuzi03" not in E.MOTION_EXPRESSION_PAIRS
     for tag in ("uziuzi", "uziuzi01", "uziuzi02", "uziuzi03", "uziuzi04"):
@@ -500,6 +502,48 @@ def test_action_expression_pairs_user_20261123_revision() -> None:
             assert got["expression_tags"] == []
             seen_uzi = True
     assert seen_uzi
+    E.reset_display_rotation()
+
+
+def test_refine_negative_emotion_with_unpaired_action_keeps_expression() -> None:
+    """用户 2026-12-01 实测：负面台词不能一直挂 smile01。
+
+    现场：``情绪 annoyed/angry ... 表情搭配=[]`` —— LLM 给了动作（``uziuzi``），
+    动作在 ``MOTION_EXPRESSION_PAIRS`` 里没有搭配，旧实现把表情清空 → pet 保持上一张脸。
+    现在：**负面/强情绪** 且动作没有搭配时，按情绪表取第一个可用表情（angry01/sad01/cry01）；
+    happy/calm/shy 等非负面情绪仍保留「动作自带表情，不叠」。
+    """
+    E = emotion_mod
+    assert set(E.NEGATIVE_EMOTIONS) >= {"angry", "annoyed", "sad", "hurt"}
+    allowed = {"angry01", "sad01", "cry01"}
+    E.reset_display_rotation()
+    # 1) 用户复现路径：actions=['uziuzi'] + 负面情绪 → 表情非空且是负面表情
+    for emotion in ("angry", "annoyed", "sad", "hurt"):
+        for action in ("uziuzi", "uziuzi04", "smile02", "idle01"):
+            got = E.refine_for_display({"emotion": emotion}, [action])
+            assert got["motion_tags"] == [], (emotion, action, got)
+            assert got["expression_tags"], "负面情绪 %s + 动作 %s 不该清空表情：%r" % (
+                emotion, action, got)
+            assert got["expression_tags"][0] in allowed, (emotion, action, got)
+    # 2) 逐情绪的具体映射（覆盖层第一个可用表情，过滤 serious01）
+    assert E.refine_for_display({"emotion": "angry"}, ["uziuzi"])["expression_tags"] == ["angry01"]
+    assert E.refine_for_display({"emotion": "annoyed"}, ["uziuzi"])["expression_tags"] == ["angry01"]
+    assert E.refine_for_display({"emotion": "sad"}, ["uziuzi"])["expression_tags"] == ["sad01"]
+    assert E.refine_for_display({"emotion": "hurt"}, ["uziuzi"])["expression_tags"] == ["cry01"]
+    # surprised（强情绪，用户口径「可含」）→ 用模型真实表情 surprised01
+    assert E.refine_for_display(
+        {"emotion": "surprised"}, ["uziuzi"])["expression_tags"] == ["surprised01"]
+    # 3) 动作确实有搭配时 → 仍用搭配（不被情绪兜底覆盖）
+    assert E.refine_for_display({"emotion": "angry"}, ["bye"])["expression_tags"] == ["smile01"]
+    assert E.refine_for_display({"emotion": "sad"}, ["nf"])["expression_tags"] == ["smile01"]
+    # 4) 非负面情绪保持旧规则：动作无搭配 → 不叠表情（happy/calm/shy 不会每轮硬刷）
+    for emotion in ("happy", "calm", "soft", "shy", "thoughtful", "tired", "concerned"):
+        got = E.refine_for_display({"emotion": emotion}, ["uziuzi"])
+        assert got["expression_tags"] == [], (emotion, got)
+    # 5) 负面情绪 + 无动作 → 仍按情绪表轮换（原行为，不回归）
+    got = E.refine_for_display({"emotion": "sad"}, [])
+    assert got["motion_tags"] and got["expression_tags"], got
+    assert got["expression_tags"][0] in allowed, got
     E.reset_display_rotation()
 
 

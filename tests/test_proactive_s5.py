@@ -1144,6 +1144,63 @@ def test_topics_section_rotation_budget_and_missing_file() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# P1-13（用户 2026-12-01 实测）：主动人设 —— 片段不再只有 160 字 + prompt 明写风格约束
+# --------------------------------------------------------------------------- #
+def test_generator_persona_snippet_budget_and_style_rule() -> None:
+    """人设片段 >160 字但仍守 1200 预算；system 明写「第一人称/内向/礼貌/不要客服式安慰」。
+
+    实测背景：主动走了 LLM（``source=llm``），但输出"晚上好呀，我就这样安静地陪着你一会儿。"
+    完全不像真白 —— 因为人设片段被压到 160 字、prompt 也没有任何风格约束。
+    """
+    from host.proactive.generator import PERSONA_MAX_CHARS, STYLE_RULE
+
+    persona = (
+        "仓田真白：月之森女子学园高一，Morfonica 主唱。"
+        "性格文静稳重、认生、容易紧张、缺乏自信；说话礼貌，声音不大，常用「那个……」开头。")
+    persona = persona * 12                                   # 远超上限 → 必须被压到预算内
+    gen = ProactiveGenerator(FakeLLM("嗯。"), cfg_at(scratch("persona")),
+                             character="mashiro", display_name="仓田真白")
+    messages, stats = gen.build_messages(fake_cue(), "当前：写代码", persona=persona)
+    system = messages[0]["content"]
+    assert "【人设片段】" in system, system
+    snippet = system.split("【人设片段】", 1)[1]
+    assert len(snippet) > 160, "人设片段还是旧上限 160 字：%d" % len(snippet)
+    assert len(snippet) <= PERSONA_MAX_CHARS, len(snippet)
+    assert "仓田真白" in snippet and "容易紧张" in snippet, snippet[:120]
+    # 预算不变：system + user ≤ 1200
+    assert stats["chars"] <= 1200, stats
+    assert len(system) + len(messages[1]["content"]) <= 1200
+    # 明确的人设风格约束（用户原文口径）
+    for needle in ("第一人称", "内向", "温柔", "容易紧张", "礼貌",
+                   "客服式安慰", "AI", "助手"):
+        assert needle in system, (needle, system)
+    assert STYLE_RULE % "仓田真白" in system, system
+    assert "NO_SPEAK" in system, "风格约束变长后不能把 NO_SPEAK 挤出 system：%r" % system
+
+
+def test_host_persona_snippet_is_richer_than_160() -> None:
+    """host `_persona_snippet()`：真实人设 → 身份档案 + 性格标签（>160 字、≤600）。"""
+    from host.integrate import PERSONA_SNIPPET_CHARS
+
+    tmp = scratch("persona-host")
+    inst = _make_capture_integration(tmp)
+    _attach_real_brain(inst, tmp)
+    snippet = inst._persona_snippet()
+    assert len(snippet) > 160, "主动人设摘要仍是旧的 160 字：%d" % len(snippet)
+    assert len(snippet) <= PERSONA_SNIPPET_CHARS, len(snippet)
+    assert "仓田真白" in snippet, snippet[:120]
+    assert "性格标签" in snippet, "人设摘要应带性格标签：%r" % snippet[:120]
+    # 摘要进 system：拼 prompt 时总预算仍 ≤1200（且人设段没被截成 160）
+    gen = ProactiveGenerator(FakeLLM("嗯。"), inst.cfg, character="mashiro",
+                             display_name="仓田真白")
+    messages, stats = gen.build_messages(fake_cue(), "当前：写代码", persona=snippet)
+    system = messages[0]["content"]
+    assert "【人设片段】" in system, system
+    assert len(system.split("【人设片段】", 1)[1]) > 160, system
+    assert stats["chars"] <= 1200, stats
+
+
+# --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
 def main(argv: Optional[List[str]] = None) -> int:

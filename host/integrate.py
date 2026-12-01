@@ -109,6 +109,60 @@ def _addr_in_use(exc: BaseException) -> bool:
     return getattr(exc, "errno", None) in (98, 10048)
 
 
+#: 主动生成用的人设片段预算（P1-13，用户 2026-12-01 实测）。
+#: 只取 system prompt 的开头（身份档案 + 性格标签）会占掉 generator 的 1200 字预算，
+#: 所以这里给一个**硬上限**：``≤600`` 字，generator 再按自己的预算（560）收口。
+PERSONA_SNIPPET_CHARS = 600
+#: 人设开头取这么多字（A 卡前 ~400 字正好是「基础身份表 + 性格标签」）。
+PERSONA_HEAD_CHARS = 400
+#: soul 里「她为什么这样说话」的锚点段落标记（找不到就只用人设开头）。
+PERSONA_SOUL_MARKER = "核心驱动力"
+#: soul 锚点段落进 prompt 的字数上限。
+PERSONA_SOUL_CHARS = 150
+
+
+def _trim_to_line(text: str, limit: int) -> str:
+    """截到 ``limit`` 字以内，尽量在换行/句末边界收尾（不把表格/句子切成半截）。"""
+    body = str(text or "").strip()
+    if len(body) <= limit:
+        return body
+    head = body[:limit]
+    cut = max(head.rfind("\n"), head.rfind("。"), head.rfind("；"))
+    if cut >= max(80, limit // 2):
+        head = head[: cut + 1]
+    return head.strip()
+
+
+def _persona_snippet_from(system_prompt: str) -> str:
+    """从完整 system prompt 里抽一段**主动生成用**的人设摘要（纯函数，便于测试）。
+
+    P1-13（用户 2026-12-01）：原实现是 ``system_prompt()[:160]``，主动台词因此完全没有人设。
+    现在按「身份档案 + 性格标签 + soul 核心驱动力首段」抽，总长 ``≤ PERSONA_SNIPPET_CHARS``：
+
+    1. 人设开头 ``PERSONA_HEAD_CHARS`` 字（在行/句边界收尾）——含角色名、学校、乐队、性格标签；
+    2. soul 里 ``核心驱动力`` 后的第一段（``≤ PERSONA_SOUL_CHARS``）——她「想要改变平凡的自己」
+       「想看到闪闪发光的景色」的动机；找不到标记就跳过（缺文件也不报错）。
+    """
+    full = str(system_prompt or "").strip()
+    if not full:
+        return ""
+    head = _trim_to_line(full, PERSONA_HEAD_CHARS)
+    # 去掉结尾的孤立 Markdown 标题（如「### 核心经历时间线」后面没内容，直接接 soul 会串段）
+    lines = head.splitlines()
+    while lines and (not lines[-1].strip() or lines[-1].lstrip().startswith("#")):
+        lines.pop()
+    head = "\n".join(lines).strip()
+    soul = ""
+    index = full.find(PERSONA_SOUL_MARKER)
+    if index >= 0:
+        body = full[index + len(PERSONA_SOUL_MARKER):].lstrip("# \t\r\n")
+        first_para = body.split("\n\n", 1)[0].strip()
+        if first_para:
+            soul = _trim_to_line(first_para, PERSONA_SOUL_CHARS)
+    text = head + ("\n" + soul if soul else "")
+    return text if len(text) <= PERSONA_SNIPPET_CHARS else _trim_to_line(text, PERSONA_SNIPPET_CHARS)
+
+
 class Integration:
     """把 bus / pet 子进程 / brain / TTS / ASR 绑成一个可运行的宿主。"""
 
@@ -378,19 +432,20 @@ class Integration:
             # 预先读一次 system（人设 ~10 KB）：首轮不再吃这段 IO，也顺手证明人设可读。
             log.info("[brain] 就绪：display=%s 人设=%d 字 character=%s",
                      self.brain.display_name, len(self.brain.system_prompt()), self.character)
-            # 恋人关系基线（用户 2026-11-20 19:46）：启动时幂等抬到 100 并持久化下限保护。
+            # 关系模式同步（用户 2026-12-01）：默认 generic 递增；显式 lover 才抬 100 + 下限保护。
             self._ensure_relationship_baseline()
         except Exception as exc:                                   # noqa: BLE001
             log.error("[brain] 初始化失败（本次不能对话，只能演示总线）：%s", exc)
             self.brain = None
 
     def _ensure_relationship_baseline(self) -> None:
-        """启动种子（asyncio 线程）：恋人关系基线拉满 + 下限保护持久化；**幂等**。
+        """启动同步关系模式（asyncio 线程）：默认 generic 递增；lover 才拉满 + 下限保护。
 
-        用户 2026-11-20 19:46：好感/信任/熟悉度拉满 100，今后对话推进不能把它们降下来，
-        心情保持动态。真值写入由 ``brain.db.ensure_relationship_baseline`` 完成（只升不降、
-        低于 floor 才写、写一条 ``baseline_init`` 事件）；floors 同时落到 ``meta``，此后
-        **所有** ``apply_relationship_delta``（含 LLM 抽取路径）自动受保护。
+        用户 2026-12-01 实测修正：默认不再把好感/信任/熟悉度锁死 100，改为随互动变化的
+        generic 模式（``baseline_from_config`` 返回 0）。调用 ``ensure_relationship_baseline``
+        仍是必要的：它会把 floors 持久化到 ``meta``；generic 时写入空 payload → **清掉旧版
+        遗留的 100 下限**，此后规则/LLM 推进都能正常升/降。显式 ``preset=lover`` +
+        ``enforce_floor=true`` 时才抬到 100 并由 floors 保护。
 
         失败只 warning，不影响对话；重启第二次调用 ``updated=False``（不再写库）。
         """
@@ -404,20 +459,26 @@ class Integration:
             info = brain.db.ensure_relationship_baseline(self.character, brain.user_key, floors)
             before = dict(info.get("before") or {})
             after = dict(info.get("after") or {})
+            preset = self.cfg.get("relationship.preset", "")
             if info.get("updated"):
+                mode = "恋人预设，下限保护生效" if any(int(v or 0) > 0 for v in floors.values()) \
+                    else "通用递增"
                 log.info("[brain] 关系基线初始化：%d/%d/%d → %d/%d/%d"
-                         "（恋人预设，下限保护生效；mood 保持动态）",
+                         "（%s；mood 保持动态）",
                          before.get("affection", 0), before.get("trust", 0),
                          before.get("familiarity", 0), after.get("affection", 0),
-                         after.get("trust", 0), after.get("familiarity", 0))
+                         after.get("trust", 0), after.get("familiarity", 0), mode)
             elif any(int(value or 0) > 0 for value in floors.values()):
-                log.info("[brain] 关系基线已满足：%d/%d/%d（无需写入；下限保护 %d/%d/%d）",
+                log.info("[brain] 关系基线已满足：%d/%d/%d（无需写入；下限保护 %d/%d/%d）"
+                         "；当前为显式恋人模式，如需三项随互动变化请改 config.json："
+                         "relationship.preset=generic / enforce_floor=false",
                          after.get("affection", 0), after.get("trust", 0),
                          after.get("familiarity", 0), floors["affection"], floors["trust"],
                          floors["familiarity"])
             else:
-                log.info("[brain] 关系基线未启用（preset=%r / enforce_floor=False）→ 沿用通用关系递增",
-                         self.cfg.get("relationship.preset", ""))
+                log.info("[brain] 关系模式：通用递增（preset=%r / enforce_floor=%r）"
+                         "→ 好感/信任/熟悉度随互动变化，不做下限保护",
+                         preset, self.cfg.get("relationship.enforce_floor", False))
         except Exception:                                          # noqa: BLE001 —— 种子失败不许挡对话
             log.warning("[brain] 关系基线种子失败（忽略；对话/记忆不受影响）", exc_info=True)
 
@@ -622,11 +683,16 @@ class Integration:
         )
 
     def _persona_snippet(self) -> str:
-        """人设摘要（只读复用 brain.system_prompt 的前 160 字；人设始终在 system 最前）。"""
+        """人设摘要（只读复用 brain.system_prompt；P1-13，用户 2026-12-01）。
+
+        原来只取前 160 字 —— 主动回复"晚上好呀，我就这样安静地陪着你一会儿。"没有任何
+        真白的影子（内向/容易紧张/礼貌）。现在抽「身份档案 + 性格标签 + soul 核心驱动力首段」
+        （见 :func:`_persona_snippet_from`，``≤600`` 字）；generator 再按 1200 字预算收到 560 字内。
+        """
         if self.brain is None:
             return ""
         try:
-            return str(self.brain.system_prompt() or "")[:160]
+            return _persona_snippet_from(str(self.brain.system_prompt() or ""))
         except Exception:                                          # noqa: BLE001
             log.debug("[proactive] 人设摘要读取失败（忽略）", exc_info=True)
             return ""

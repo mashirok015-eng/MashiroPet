@@ -46,6 +46,7 @@ __all__ = [
     "MOTION_BANNED",
     "MOTION_EXPRESSION_PAIRS",
     "MOTION_OVERRIDE",
+    "NEGATIVE_EMOTIONS",
     "behavior_for",
     "emotion_tts_rate",
     "refine_for_display",
@@ -217,6 +218,17 @@ EXPRESSION_OVERRIDE: Dict[str, tuple[str, ...]] = {
 #: **全局禁用的表情**（用户 2026-11-17：「serious01 表情极其严厉，不可使用」）。
 EXPRESSION_BANNED: tuple[str, ...] = ("serious01",)
 
+#: 用户 2026-12-01 实测：负面/强情绪**必须有对应表情**，不能一直挂 smile01。
+#:
+#: 现场日志：``情绪 annoyed/angry ... 表情搭配=[]`` —— LLM 给了动作（如 ``uziuzi``），
+#: 动作在 :data:`MOTION_EXPRESSION_PAIRS` 里没有搭配，旧规则就**清空**表情，
+#: 于是 pet 端保持上一张脸（smile01），负面台词全程微笑。
+#:
+#: 命中这些情绪且动作没有搭配时，按 :func:`_expressions_for` 取第一个可用表情
+#: （过滤 ``default`` 与 :data:`EXPRESSION_BANNED`）；``happy`` / ``calm`` / ``soft`` /
+#: ``shy`` / ``concerned`` / ``thoughtful`` / ``tired`` 仍是旧规则「动作自带表情，不叠」。
+NEGATIVE_EMOTIONS: tuple[str, ...] = ("angry", "annoyed", "sad", "hurt", "surprised")
+
 #: 当前模型可用表情（casual_winter-2023 的 11 个 .exp.json）。仅用于自检/测试断言，运行时不依赖。
 MASHIRO_EXPRESSIONS: tuple[str, ...] = (
     "angry01", "cry01", "default", "idle01", "kime01", "sad01",
@@ -331,6 +343,9 @@ def _pair_for_action(actions: Sequence[str]) -> List[str]:
 
     用户 2026-11-23 修订后 ``uziuzi`` 组（01/02/03/04，含组标签 ``uziuzi`` 的 alias）**没有**
     任何搭配 → 一律返回空（不叠表情，依赖动作自带）。
+
+    注意：**「空」只是本函数的结论**；负面/强情绪的空结果会被
+    :func:`refine_for_display` 用 :func:`_negative_expression_for` 补上表情（用户 2026-12-01）。
     """
     for raw in reversed(list(actions or [])):
         tag = str(raw).strip().lower()
@@ -344,6 +359,25 @@ def _pair_for_action(actions: Sequence[str]) -> List[str]:
     return []
 
 
+def _negative_expression_for(emotion: str) -> List[str]:
+    """负面/强情绪的表情兜底（用户 2026-12-01）：**永不返回空**给负面情绪。
+
+    * 情绪不在 :data:`NEGATIVE_EMOTIONS` → ``[]``（保留旧规则：动作自带表情，不叠）；
+    * 在 → 取 :func:`_expressions_for` 里第一个可用表情（跳过 ``default`` 与
+      :data:`EXPRESSION_BANNED`），例如 ``angry``/``annoyed`` → ``angry01``、
+      ``sad`` → ``sad01``、``hurt`` → ``cry01``。
+    """
+    key = str(emotion or "").strip().lower()
+    if key not in NEGATIVE_EMOTIONS:
+        return []
+    for raw in _expressions_for(key):
+        tag = str(raw or "").strip()
+        if not tag or tag == "default" or tag in EXPRESSION_BANNED:
+            continue
+        return [tag]
+    return []
+
+
 def refine_for_display(behavior: Dict[str, Any], actions: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """v2 展示规则（D-043，用户 2026-11-18 00:17 确认）：动作随机轮换 + 表情搭配。
 
@@ -351,12 +385,16 @@ def refine_for_display(behavior: Dict[str, Any], actions: Optional[Sequence[str]
 
     * ``motion_tags``：**单个**动作（先按情绪表随机轮换；``""`` → 本轮不播动作）；
     * ``expression_tags``：
-        - LLM 已给动作标签 → 动作固定搭配（如 bye01→smile01）；没有搭配 → **空**（动作自带表情，不叠）；
+        - LLM 已给动作标签 → 动作固定搭配（如 bye01→smile01）；
+        - **动作没有搭配**（如 ``uziuzi`` 组）→ 旧规则「不叠表情」（动作自带表情）；
+          **但负面/强情绪例外**（用户 2026-12-01，见 :func:`_negative_expression_for`）：
+          angry/annoyed/sad/hurt/surprised 必须有对应表情，否则 pet 会一直保持 smile01；
         - 情绪动作在 :data:`MOTION_EXPRESSION_PAIRS` → 用搭配；
-        - 情绪动作自带表情 → **空**（不叠）；
+        - 情绪动作自带表情 → **空**（不叠；负面/强情绪同样按上面的例外补表情）；
         - 本轮无动作 → 按情绪表轮换出一个表情（如 calm→smile01）。
 
-    这样动作之间会轮换（不会每轮都一样），且不会拿表情去盖动作自带的表演。
+    这样动作之间会轮换（不会每轮都一样），且不会拿表情去盖动作自带的表演 ——
+    只有「负面/强情绪 + 动作不在搭配表里」这一种情况会补表情，happy/calm 不会被每轮硬刷。
     """
     data = dict(behavior or {})
     emotion = str(data.get("emotion") or FALLBACK_EMOTION)
@@ -364,7 +402,10 @@ def refine_for_display(behavior: Dict[str, Any], actions: Optional[Sequence[str]
 
     if acts:                                     # LLM 显式动作：不再叠加情绪动作
         data["motion_tags"] = []
-        data["expression_tags"] = _pair_for_action(acts)
+        expression = _pair_for_action(acts)
+        if not expression:                       # 用户 2026-12-01：负面情绪不清空表情
+            expression = _negative_expression_for(emotion)
+        data["expression_tags"] = expression
         return data
 
     motion = _rotating("motion", emotion, _motions_for(emotion))
@@ -373,7 +414,9 @@ def refine_for_display(behavior: Dict[str, Any], actions: Optional[Sequence[str]
         pairs = MOTION_EXPRESSION_PAIRS.get(motion)
         if pairs:
             expression = [pairs[-1] if emotion == "hurt" else pairs[0]]
-        # 无搭配 → 动作自带表情，留空
+        else:
+            # 无搭配 → 动作自带表情，留空；负面/强情绪例外（用户 2026-12-01）
+            expression = _negative_expression_for(emotion)
     else:
         expression = [_rotating("expression", emotion, _expressions_for(emotion))] if _expressions_for(emotion) else []
     data["motion_tags"] = [motion] if motion else []

@@ -108,6 +108,17 @@ PRIVACY_RULE = (
     "只用「你还在忙」「屏幕」这类泛称。"
 )
 
+#: 人设风格约束（P1-13，用户 2026-12-01 实测：主动回复"晚上好呀，我就这样安静地陪着你一会儿。"
+#: 完全不像真白）。system prompt 里必须**明写**，不能只靠【人设片段】让模型自己体会。
+STYLE_RULE = (
+    "用%s的第一人称说话：内向、温柔、容易紧张、礼貌；"
+    "不要泛泛的客服式安慰，不要自称 AI/助手。"
+)
+#: 人设片段上限（P1-13）：原来 160 字只够「姓名+身高」，现在给到 ~560 字（含性格标签/soul 锚点）。
+PERSONA_MAX_CHARS = 560
+#: 人设片段下限（预算再小也至少给人设留这么多；``max_context_chars`` 很小时才会触到）。
+PERSONA_MIN_CHARS = 160
+
 
 @dataclass
 class ProactiveLine:
@@ -412,13 +423,18 @@ class ProactiveGenerator:
         action_hint = "、".join(list(allowed_actions or [])[:8]) or "如 smile/thinking01"
         system_text = _trim(
             "你是%s，正在和%s相处。只输出她**这一刻会说的台词**：1–2 句口语，短一点。"
-            "不要写神态/心理/旁白，不要用括号或星号；不要解释设定，不要提 AI/模型/程序。%s"
+            "不要写神态/心理/旁白，不要用括号或星号；不要解释设定，不要提 AI/模型/程序。%s%s"
             "可以带 0–1 个方括号动作标签（例如 [%s]）放在句首或句尾。"
             "如果你觉得此刻不该开口，就只输出 NO_SPEAK。"
-            % (self.display_name, self.user_name, PRIVACY_RULE, action_hint),
-            min(320, max(120, self.max_context_chars // 3)),
+            % (self.display_name, self.user_name, STYLE_RULE % self.display_name,
+               PRIVACY_RULE, action_hint),
+            min(360, max(160, self.max_context_chars // 3)),
         )
-        persona_text = _trim(persona, min(160, max(60, self.max_context_chars // 8)))
+        persona_text = _trim(
+            persona,
+            min(PERSONA_MAX_CHARS,
+                max(PERSONA_MIN_CHARS, self.max_context_chars // 2)),
+        )
         if persona_text:
             system_text += "\n【人设片段】" + persona_text
 
@@ -464,6 +480,10 @@ class ProactiveGenerator:
             flexible = [item for item in items if item[0] in (
                 "【最近】", "【关系】", "【此刻】", "【情境】", "【在意】")]
             if not flexible:
+                break
+            # P1-13：人设片段变大后 budget 可能小于「标签+固定段」——弹性段全空时收手，
+            # 否则下面的 20% 收缩对空串是空操作（新旧长度都是 0）→ 死循环。
+            if not any(item[1] for item in flexible):
                 break
             # 选当前最长的弹性段缩 20%
             target = max(flexible, key=lambda item: len(item[1]))

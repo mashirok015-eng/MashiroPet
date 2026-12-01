@@ -1,16 +1,21 @@
-"""S4m task-15：恋人关系基线（好感/信任/熟悉度拉满 100 + 下限保护）测试。
+"""关系模式/基线测试（用户 2026-12-01 实测修正后）。
 
-覆盖（task-15 验收）：
-1. ``baseline_from_config``：默认 lover 100/100/100；坏 cfg 回退 100；``preset != lover`` /
-   ``enforce_floor=False`` → 三项 0（退回通用递增）；三项可单独覆盖（如 60）；越界钳 0..100。
+覆盖：
+1. ``baseline_from_config``：默认 **generic 三值 0**；``preset != lover`` / ``enforce_floor=False``
+   → 0；显式 ``preset=lover + enforce_floor=true`` → 100（可三项覆盖、越界钳 0..100）；
+   坏 cfg 回退 **generic 0**（不再回退 100）。
 2. ``apply_floor`` 纯函数：只动三项、**mood 不动**、floor 钳制、不修改入参。
-3. ``ensure_relationship_baseline``：低于 floor 才写且**只升不降**；mood/intensity 不变；
+3. ``ensure_relationship_baseline``（lover）：低于 floor 才写且**只升不降**；mood/intensity 不变；
    写一条 ``baseline_init`` mood_event；**幂等**（第二次调用不写库/事件）。
-4. **下限保护**：规则负 delta / LLM 抽取负 delta 都不能把 100 降下来（持久化 floors 自动生效）。
-5. 配置覆盖：基线 60；``enforce_floor=False`` → 不保护（数值可回落）。
-6. turn 集成：``TurnRunner._commit_relationship`` 后关系行显示 100/非常亲近；mood 仍动态。
+4. **lover 下限保护**：规则负 delta / LLM 抽取负 delta 都不能把 100 降下来。
+5. **generic 动态变化**：从 0/0/0 起连续 3 轮互动，三项逐步上升；负面一轮后能回落（不锁死）。
+6. **老库迁移**：已有 100/100/100 + 旧 floor，generic 启动种子清空 floor → 负向 delta 能下调。
+7. 配置覆盖：lover 基线 60；``enforce_floor=False`` → 不保护（数值可回落）。
+8. turn 集成（显式 lover）：``_commit_relationship`` 后关系行仍 100/非常亲近；mood 动态。
+9. host 启动集成（lover）：自动种子 + 日志 + 重启幂等。
+10. host 启动集成（generic）：默认不打 100，日志说明通用递增，旧 floor 清空。
 
-全部用临时库、0 联网、不碰真实 DB（种子只在 host 启动时对真库执行）。
+全部用临时库、0 联网、不碰真实 DB/真实 config.json。
 
 跑法::
 
@@ -26,7 +31,7 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 if str(APP_ROOT) not in sys.path:
@@ -42,6 +47,7 @@ from host.memory.extractor import MemoryExtractor, parse_response      # noqa: E
 
 _SCRATCH = APP_ROOT / ".s4m-t15-tests"
 LOVER = {"affection": 100, "trust": 100, "familiarity": 100}
+ZEROS = {"affection": 0, "trust": 0, "familiarity": 0}
 
 
 def scratch(name: str) -> Path:
@@ -58,43 +64,61 @@ def cfg_at(tmp: Path, name: str = "config", **relationship_overrides: Any) -> Co
     return cfg
 
 
+def lover_cfg(tmp: Path, name: str = "lover", **overrides: Any) -> ConfigManager:
+    """显式恋人预设（新默认是 generic，必须同时开 preset + enforce_floor）。"""
+    payload: Dict[str, Any] = {"preset": "lover", "enforce_floor": True}
+    payload.update(overrides)
+    return cfg_at(tmp, name, **payload)
+
+
+def metrics(state: Dict[str, Any]) -> Tuple[int, int, int]:
+    return (int(state["affection"]), int(state["trust"]), int(state["familiarity"]))
+
+
 # --------------------------------------------------------------------------- #
-# 1. baseline_from_config（纯配置读取，防御性）
+# 1. baseline_from_config（纯配置读取，防御性；默认 generic）
 # --------------------------------------------------------------------------- #
 def test_baseline_from_config_contract() -> None:
     tmp = scratch("baseline-config")
     try:
-        # 无 cfg / 默认 cfg → 恋人 100
-        assert relationship.baseline_from_config(None) == LOVER
-        assert relationship.baseline_from_config(cfg_at(tmp)) == LOVER
+        # 无 cfg / 默认 cfg → **generic 0/0/0**（不再锁死 100）
+        assert relationship.baseline_from_config(None) == ZEROS
+        assert relationship.baseline_from_config(cfg_at(tmp)) == ZEROS
 
         # preset 非 lover / enforce_floor=False → 三项 0（不保护）
-        zeros = {"affection": 0, "trust": 0, "familiarity": 0}
         assert relationship.baseline_from_config(
-            cfg_at(tmp, "generic", preset="generic")) == zeros
+            cfg_at(tmp, "generic", preset="generic")) == ZEROS
         assert relationship.baseline_from_config(
-            cfg_at(tmp, "off", enforce_floor=False)) == zeros
+            cfg_at(tmp, "off", enforce_floor=False)) == ZEROS
 
-        # 三项可单独覆盖（60），越界钳 0..100
-        assert relationship.baseline_from_config(cfg_at(
+        # 显式 lover + enforce_floor=true → 100/100/100（三项全 0 = 未自定义 → 恋人默认）
+        assert relationship.baseline_from_config(lover_cfg(tmp)) == LOVER
+        # 缺省映射只给 preset 时，enforce_floor 默认 true → 仍然 100（兼容旧调用方）
+        assert relationship.baseline_from_config({"relationship.preset": "lover"}) == LOVER
+        # lover 但显式关掉下限 → 0
+        assert relationship.baseline_from_config(
+            lover_cfg(tmp, "lover-off", enforce_floor=False)) == ZEROS
+
+        # 三项可单独覆盖（60/70/0），越界钳 0..100
+        assert relationship.baseline_from_config(lover_cfg(
             tmp, "custom", affection=60, trust=70, familiarity=0)) == \
             {"affection": 60, "trust": 70, "familiarity": 0}
-        assert relationship.baseline_from_config(cfg_at(
+        assert relationship.baseline_from_config(lover_cfg(
             tmp, "clamp", affection=150, trust=-20, familiarity=100)) == \
             {"affection": 100, "trust": 0, "familiarity": 100}
 
-        # 坏 cfg（读配置抛异常）→ 回退恋人默认 100，不抛
+        # 坏 cfg（读配置抛异常）→ 回退 generic 0，不抛
         class _BrokenCfg:
             def get(self, *_args: Any, **_kwargs: Any) -> Any:
                 raise RuntimeError("模拟配置读取故障")
 
-        assert relationship.baseline_from_config(_BrokenCfg()) == LOVER
+        assert relationship.baseline_from_config(_BrokenCfg()) == ZEROS
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- #
-# 2. apply_floor（纯函数）
+# 2. apply_floor（纯函数；lover 模式下仍然可用）
 # --------------------------------------------------------------------------- #
 def test_apply_floor_only_metrics_mood_untouched() -> None:
     values = {"affection": 52, "trust": 83, "familiarity": 82,
@@ -112,10 +136,12 @@ def test_apply_floor_only_metrics_mood_untouched() -> None:
     # floors 坏值/None 都不抛
     assert relationship.apply_floor({"affection": 52}, None)["affection"] == 52
     assert relationship.apply_floor({}, {"affection": "bad"})["affection"] == 0
+    # generic 的 floors=0 = 原样返回（动态变化的关键）
+    assert relationship.apply_floor({"affection": 52}, ZEROS)["affection"] == 52
 
 
 # --------------------------------------------------------------------------- #
-# 3. ensure_relationship_baseline（种子：只升不降 / mood 不动 / 幂等）
+# 3. ensure_relationship_baseline（显式 lover：只升不降 / mood 不动 / 幂等）
 # --------------------------------------------------------------------------- #
 def test_seed_raises_only_and_is_idempotent() -> None:
     tmp = scratch("seed")
@@ -133,7 +159,7 @@ def test_seed_raises_only_and_is_idempotent() -> None:
         assert info["before"] == {"affection": 52, "trust": 83, "familiarity": 82}
         assert info["after"] == LOVER
         state = db.get_relationship_state("mashiro", "__default__")
-        assert (state["affection"], state["trust"], state["familiarity"]) == (100, 100, 100)
+        assert metrics(state) == (100, 100, 100)
         assert state["mood"] == "thoughtful" and int(state["mood_intensity"]) == 40  # mood 不动
 
         events = db.recent_mood_events("mashiro", limit=100)
@@ -156,15 +182,16 @@ def test_seed_raises_only_and_is_idempotent() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 4. 下限保护：规则 + LLM 抽取的负 delta 都不能跌破 100
+# 4. lover 下限保护：规则 + LLM 抽取的负 delta 都不能跌破 100
 # --------------------------------------------------------------------------- #
 def test_negative_deltas_cannot_drop_below_floor() -> None:
     tmp = scratch("floor")
     try:
         db = MemoryDB(tmp / "m.db")
-        cfg = cfg_at(tmp)
+        cfg = lover_cfg(tmp)
         db.ensure_relationship_baseline("mashiro", "__default__",
                                         relationship.baseline_from_config(cfg))
+        assert metrics(db.get_relationship_state("mashiro")) == (100, 100, 100)
 
         # 4a) 规则路径（turn 用的 analyze_interaction）：负面文本 → 仍 100，mood 动态变 hurt
         deltas = relationship.analyze_interaction("烦死了，闭嘴，你真讨厌", [])
@@ -178,7 +205,7 @@ def test_negative_deltas_cannot_drop_below_floor() -> None:
             reason=str(deltas["reason"]), event_type="interaction",
             floors=relationship.baseline_from_config(cfg),
         )
-        assert (state["affection"], state["trust"], state["familiarity"]) == (100, 100, 100)
+        assert metrics(state) == (100, 100, 100)
         assert state["mood"] == "hurt"                          # 心情仍动态
         assert int(state["mood_intensity"]) == 70
 
@@ -186,7 +213,7 @@ def test_negative_deltas_cannot_drop_below_floor() -> None:
         state2 = db.apply_relationship_delta(
             "mashiro", "__default__", affection_delta=-5, trust_delta=-3,
             familiarity_delta=-2, mood="sad")
-        assert (state2["affection"], state2["trust"], state2["familiarity"]) == (100, 100, 100)
+        assert metrics(state2) == (100, 100, 100)
         assert state2["mood"] == "sad"
 
         # 4c) 抽取器 apply（LLM 关系 JSON 里的负 delta）→ 仍 100
@@ -199,20 +226,97 @@ def test_negative_deltas_cannot_drop_below_floor() -> None:
         }, ensure_ascii=False))
         extractor.apply("mashiro", parsed)
         state3 = db.get_relationship_state("mashiro", "__default__")
-        assert (state3["affection"], state3["trust"], state3["familiarity"]) == (100, 100, 100)
+        assert metrics(state3) == (100, 100, 100)
         db.close()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- #
-# 5. 配置覆盖：基线 60 / enforce_floor=False 不保护
+# 5. **核心修复**：generic 从 0 开始连续 3 轮互动，三值逐步变化（不锁死）
+# --------------------------------------------------------------------------- #
+def test_generic_mode_moves_from_zero_over_three_rounds() -> None:
+    tmp = scratch("generic-dynamic")
+    try:
+        cfg = cfg_at(tmp)                                   # 默认 generic
+        assert relationship.baseline_from_config(cfg) == ZEROS
+
+        db = MemoryDB(tmp / "m.db")
+        db.update_relationship_state("mashiro", "__default__",
+                                     affection=0, trust=0, familiarity=0,
+                                     mood="calm", mood_intensity=20)
+        runner = TurnRunner(cfg=cfg, db=db, llm=LLMClient(LLMConfig()), character="mashiro",
+                            display_name="仓田真白")
+
+        # 每轮都走 turn 的真实提交路径（规则增量 + generic floors=0）
+        previous = (0, 0, 0)
+        for index, text in enumerate(("谢谢你一直陪着我", "喜欢你，抱抱", "辛苦了，谢谢你"), 1):
+            runner._commit_relationship("mashiro", text, [])
+            state = db.get_relationship_state("mashiro", "__default__")
+            current = metrics(state)
+            assert current[0] > previous[0], (index, "好感度必须上升", current)
+            assert current[1] > previous[1], (index, "信任必须上升", current)
+            assert current[2] > previous[2], (index, "熟悉度必须上升", current)
+            assert max(current) < 100, (index, "不能一轮就锁死 100", current)
+            previous = current
+
+        assert previous == (11, 8, 3), previous              # 3 轮累计增量可解释
+
+        block, _refs = relationship.build_memory_block(
+            db, character="mashiro", user_key="__default__", query="")
+        assert "好感度 11/100" in block and "信任 8/100" in block, block
+
+        # 负面一轮：generic 无 floor → 三项可以回落（熟悉度仍按规则 +1）
+        runner._commit_relationship("mashiro", "烦死了，闭嘴，你真讨厌", [])
+        state = db.get_relationship_state("mashiro", "__default__")
+        assert metrics(state) == (6, 5, 4), metrics(state)
+        assert state["mood"] == "hurt"
+        db.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
+# 6. 老库迁移：已有 100 + 旧 lover floor → generic 启动种子清 floor、可下调
+# --------------------------------------------------------------------------- #
+def test_generic_clears_legacy_lover_floors() -> None:
+    tmp = scratch("generic-migrate")
+    try:
+        db = MemoryDB(tmp / "m.db")
+        # 模拟旧版本留下的库：100/100/100 + meta 里持久化 lover floor
+        db.ensure_relationship_baseline("mashiro", "__default__", LOVER)
+        assert db.relationship_floors("mashiro", "__default__") == LOVER
+        assert metrics(db.get_relationship_state("mashiro")) == (100, 100, 100)
+
+        # 新默认 generic：启动种子写空 floors（清旧保护），但不强行下调当前值
+        info = db.ensure_relationship_baseline("mashiro", "__default__", ZEROS)
+        assert info["updated"] is False
+        assert db.relationship_floors("mashiro", "__default__") == ZEROS
+        assert metrics(db.get_relationship_state("mashiro")) == (100, 100, 100)
+
+        # 之后负向 delta 不再被 100 挡住 → 可以下调
+        state = db.apply_relationship_delta("mashiro", "__default__",
+                                            affection_delta=-5, trust_delta=-3,
+                                            familiarity_delta=0, mood="hurt")
+        assert metrics(state) == (95, 97, 100), metrics(state)
+        # 正向也能从低位回升
+        state2 = db.apply_relationship_delta("mashiro", "__default__",
+                                             affection_delta=2, trust_delta=1,
+                                             familiarity_delta=1)
+        assert metrics(state2) == (97, 98, 100), metrics(state2)
+        db.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
+# 7. 配置覆盖：lover 基线 60 / enforce_floor=False 不保护
 # --------------------------------------------------------------------------- #
 def test_config_override_baseline_60_and_enforce_off() -> None:
     tmp = scratch("override")
     try:
-        # 基线 60：默认 50/50/0 → 抬到 60；负 delta 不跌破 60
-        cfg60 = cfg_at(tmp, "c60", affection=60, trust=60, familiarity=60)
+        # 显式 lover 基线 60：默认 50/50/0 → 抬到 60；负 delta 不跌破 60
+        cfg60 = lover_cfg(tmp, "c60", affection=60, trust=60, familiarity=60)
         floors60 = relationship.baseline_from_config(cfg60)
         assert floors60 == {"affection": 60, "trust": 60, "familiarity": 60}
         db = MemoryDB(tmp / "m60.db")
@@ -226,15 +330,13 @@ def test_config_override_baseline_60_and_enforce_off() -> None:
 
         # enforce_floor=False：不做下限保护（退回通用递增，数值可以回落）
         cfg_off = cfg_at(tmp, "off", enforce_floor=False)
-        assert relationship.baseline_from_config(cfg_off) == {"affection": 0, "trust": 0,
-                                                              "familiarity": 0}
+        assert relationship.baseline_from_config(cfg_off) == ZEROS
         db2 = MemoryDB(tmp / "moff.db")
         db2.update_relationship_state("mashiro", "__default__", affection=52, trust=83, familiarity=82)
         info2 = db2.ensure_relationship_baseline("mashiro", "__default__",
                                                  relationship.baseline_from_config(cfg_off))
         assert info2["updated"] is False
-        assert db2.relationship_floors("mashiro", "__default__") == {"affection": 0, "trust": 0,
-                                                                     "familiarity": 0}
+        assert db2.relationship_floors("mashiro", "__default__") == ZEROS
         state2 = db2.apply_relationship_delta("mashiro", "__default__", affection_delta=-5,
                                               trust_delta=-3)
         assert state2["affection"] == 47 and state2["trust"] == 80   # 无保护时会回落
@@ -244,12 +346,12 @@ def test_config_override_baseline_60_and_enforce_off() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 6. turn 集成：关系推进后关系行显示 100 / 非常亲近，mood 仍动态
+# 8. turn 集成（显式 lover）：关系行仍是 100/非常亲近，mood 动态
 # --------------------------------------------------------------------------- #
 def test_turn_commit_relationship_floored_and_line_100() -> None:
     tmp = scratch("turn")
     try:
-        cfg = cfg_at(tmp)
+        cfg = lover_cfg(tmp)
         db = MemoryDB(tmp / "turn.db")
         db.ensure_relationship_baseline("mashiro", "__default__",
                                         relationship.baseline_from_config(cfg))
@@ -259,7 +361,7 @@ def test_turn_commit_relationship_floored_and_line_100() -> None:
         # 负面文本：规则有负 delta，但被 floors 挡住
         runner._commit_relationship("mashiro", "烦死了，闭嘴，你真讨厌", [])
         state = db.get_relationship_state("mashiro", "__default__")
-        assert (state["affection"], state["trust"], state["familiarity"]) == (100, 100, 100)
+        assert metrics(state) == (100, 100, 100)
         assert state["mood"] == "hurt"                           # mood 不受 floor 影响（动态）
 
         block, _refs = relationship.build_memory_block(
@@ -271,7 +373,7 @@ def test_turn_commit_relationship_floored_and_line_100() -> None:
         # 正面文本：数值仍 100，心情转好（动态）
         runner._commit_relationship("mashiro", "谢谢你，最喜欢你了", [])
         state2 = db.get_relationship_state("mashiro", "__default__")
-        assert (state2["affection"], state2["trust"], state2["familiarity"]) == (100, 100, 100)
+        assert metrics(state2) == (100, 100, 100)
         assert state2["mood"] in ("shy", "happy", "soft")        # 心情随文本动态变化
         db.close()
     finally:
@@ -279,7 +381,7 @@ def test_turn_commit_relationship_floored_and_line_100() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 7. host 启动集成：integrate._build_brain 后自动种子 + 日志 + 重启幂等
+# 9. host 启动集成（lover）：自动种子 + 日志 + 重启幂等
 # --------------------------------------------------------------------------- #
 class _Capture(logging.Handler):
     def __init__(self) -> None:
@@ -299,7 +401,7 @@ def test_integrate_startup_seed_log_and_idempotent() -> None:
     logger.addHandler(cap)
     logger.setLevel(logging.INFO)          # 默认 root=WARNING 会过滤 INFO，这里显式开
     try:
-        cfg = cfg_at(tmp)
+        cfg = lover_cfg(tmp)
         from host.integrate import Integration
 
         def build(db_path: Path) -> Any:
@@ -311,7 +413,7 @@ def test_integrate_startup_seed_log_and_idempotent() -> None:
 
         inst = build(tmp / "m.db")
         state = inst.brain.db.get_relationship_state("mashiro")
-        assert (state["affection"], state["trust"], state["familiarity"]) == (100, 100, 100)
+        assert metrics(state) == (100, 100, 100)
         assert any("关系基线初始化：50/50/0 → 100/100/100" in msg for msg in cap.messages), \
             cap.messages
         inst.brain.close()
@@ -324,6 +426,40 @@ def test_integrate_startup_seed_log_and_idempotent() -> None:
         assert [e["event_type"] for e in events].count("baseline_init") == 1
         assert inst2.brain.db.relationship_floors("mashiro") == LOVER
         inst2.brain.close()
+    finally:
+        logger.removeHandler(cap)
+        logger.setLevel(old_level)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- #
+# 10. host 启动集成（默认 generic）：不打到 100、日志说明通用递增、floor 清空
+# --------------------------------------------------------------------------- #
+def test_integrate_startup_generic_does_not_lock_100() -> None:
+    tmp = scratch("integrate-generic")
+    logger = logging.getLogger("host.integrate")
+    cap = _Capture()
+    old_level = logger.level
+    logger.addHandler(cap)
+    logger.setLevel(logging.INFO)
+    try:
+        cfg = cfg_at(tmp)                                  # 默认 generic
+        from host.integrate import Integration
+
+        inst = Integration(cfg, character="mashiro", once="你好", no_tts=True,
+                           db_path=str(tmp / "m.db"), port=0, token="task15-token")
+        inst._build_brain()
+        assert inst.brain is not None
+        try:
+            state = inst.brain.db.get_relationship_state("mashiro")
+            assert metrics(state) == (50, 50, 0), metrics(state)   # 不再被种子抬到 100
+            assert inst.brain.db.relationship_floors("mashiro") == ZEROS
+            assert any("关系模式：通用递增" in msg for msg in cap.messages), cap.messages
+            assert not any("关系基线初始化" in msg for msg in cap.messages), cap.messages
+            events = inst.brain.db.recent_mood_events("mashiro", limit=20)
+            assert [e["event_type"] for e in events].count("baseline_init") == 0
+        finally:
+            inst.brain.close()
     finally:
         logger.removeHandler(cap)
         logger.setLevel(old_level)
@@ -344,7 +480,7 @@ def main() -> int:
                 failed += 1
                 print("  FAIL  %s: %s: %s" % (name, type(exc).__name__, exc))
     shutil.rmtree(_SCRATCH, ignore_errors=True)
-    print("relationship baseline tests:", "ALL PASS" if not failed else "%d FAILED" % failed)
+    print("relationship mode tests:", "ALL PASS" if not failed else "%d FAILED" % failed)
     return 1 if failed else 0
 
 

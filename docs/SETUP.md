@@ -348,12 +348,31 @@ run.cmd --ui --spawn-pet --voice     # 对她说话，聊天窗应出现「你�
   "session_catchup_max_chars": 4000,
   "session_catchup_max_turns": 20
 },
-"relationship": { "preset": "lover", "affection": 100, "trust": 100, "familiarity": 100, "enforce_floor": true }
+"relationship": {
+  "preset": "generic",
+  "affection": 0,
+  "trust": 0,
+  "familiarity": 0,
+  "enforce_floor": false
+}
 ```
 
 - 记忆每 `extract_after_turns` 轮抽取一次（走 aux LLM），**有记忆时才注入**（追加到最后一条 user 消息末尾，不进 system，无记忆 0 token）。
 - 记忆库入口：托盘「记忆库…」或桌宠右键「记忆库…」；支持新增/编辑/删除/置顶/导入（merge/replace）/导出/审计。
-- 关系四项（好感/信任/熟悉度/心情）：`enforce_floor` 保证只升不降。
+- 关系模式（2026-12-01 起默认 **generic 通用递增**）：
+  - `generic`：好感/信任/熟悉度从低值开始，**每轮互动按规则/模型增量上升或回落**，不再锁死 100；`mood` 始终动态。上表 `affection/trust/familiarity=0` + `enforce_floor=false` 即此模式。
+  - `lover`（可选，老行为）：三项拉到 100 并**只升不降**（下限保护）。想切回恋人就显式写：
+    ```json
+    "relationship": {
+      "preset": "lover",
+      "affection": 100,
+      "trust": 100,
+      "familiarity": 100,
+      "enforce_floor": true
+    }
+    ```
+    只写 `preset=lover` 而 `enforce_floor=false` 仍按通用递增处理；三项可单独改小（如 60）做灰度。
+- **老配置迁移**：旧版 `config.json` 若已写入 `preset=lover` + 100 + `enforce_floor=true`，升级后它会**继续覆盖新默认**（仍锁 100）。删掉整个 `relationship` 块（回落到 generic 默认），或改成上面的 generic 块即可；旧数据库里持久化的 100 floor 会在下次启动时由通用模式自动清空，无需手工改库。
 - 数据库：`data/mashiro.db`；审计：`_data/memory-audit.jsonl`；备份：`_data/backups/`。
 
 ---

@@ -263,16 +263,18 @@ DEFAULTS: dict[str, Any] = {
         "session_catchup_max_chars": 4000,      # 补抽 transcript 字数上限（超限从最早丢）
         "session_catchup_max_turns": 20,        # 补抽 transcript 最多带最近多少轮（user+assistant 算 2 条）
     },
-    # 恋人关系基线（用户 2026-11-20 19:46 指示）：BandoriPet 的「通用关系递增」不适配
-    # 「我和真白是恋人」的人设 → 好感/信任/熟悉度默认拉满 100，且规则/LLM 推进**只增不减**
-    # （下限保护，见 host/memory/db.py::apply_relationship_delta 的 floors）；心情 mood 保持动态。
-    # enforce_floor=False 可退回 BandoriPet 式通用递增（三值不再保护）；preset 非 lover 同样不保护。
+    # 关系模式（用户 2026-12-01 实测修正）：默认 **generic 通用递增**——好感/信任/熟悉度
+    # 从低值开始、随每轮互动上升/回落，不再锁死 100；心情 mood 本来就动态。
+    # 想回到「恋人拉满 + 只升不降」的老行为，显式设：
+    #   "preset": "lover", "affection": 100, "trust": 100, "familiarity": 100,
+    #   "enforce_floor": true
+    # （floors 由 host/memory/db.py::apply_relationship_delta 施加；generic 启动种子会清空旧 floor）。
     "relationship": {
-        "preset": "lover",
-        "affection": 100,
-        "trust": 100,
-        "familiarity": 100,
-        "enforce_floor": True,
+        "preset": "generic",
+        "affection": 0,
+        "trust": 0,
+        "familiarity": 0,
+        "enforce_floor": False,
     },
     "bus": {"host": "127.0.0.1", "port": 38480, "token": "bandoripet-local"},
 }

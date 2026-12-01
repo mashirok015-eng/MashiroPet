@@ -184,11 +184,11 @@
     "session_catchup_max_turns": 20
   },
   "relationship": {
-    "preset": "lover",
-    "affection": 100,
-    "trust": 100,
-    "familiarity": 100,
-    "enforce_floor": true
+    "preset": "generic",
+    "affection": 0,
+    "trust": 0,
+    "familiarity": 0,
+    "enforce_floor": false
   },
   "bus": {
     "host": "127.0.0.1",
