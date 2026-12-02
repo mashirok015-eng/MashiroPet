@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""P1-8 资产清单自证：59 套、字段齐全、无缺失、与安装记录逐套对上。
+"""P1-8 资产清单自证：71 套、字段齐全、无缺失、与安装记录逐套对上。
 
 覆盖::
 
 1. ``tools/asset_inventory.py`` 扫 ``resources/models_patched/mashiro/*/model.json``
-   得到 59 套；每套都有 entry / 主 MOC sha256+size / 贴图 / 物理 / 动作 & 表情计数 /
+   得到 71 套；每套都有 entry / 主 MOC sha256+size / 贴图 / 物理 / 动作 & 表情计数 /
    服装聚合 sha（复用 ``tools.packaging.models._entries_digest``）；
 2. 所有清单引用文件都存在（``missing_files == []``），主 MOC / 贴图 / 物理的
    size 与 sha256 现场复核；
 3. 已提交的 ``docs/asset-inventory.json`` 与现扫描结果一致（防止文档过期）；
 4. ``--check`` 与安装记录 ``resources/models_patched/.mashiropet/mashiro.json``
-   59/59 一致（聚合 sha / 文件数 / 字节数 / 动作 / 表情），并能识别人为漂移；
+   71/71 一致（聚合 sha / 文件数 / 字节数 / 动作 / 表情），并能识别人为漂移；
 5. 没有安装记录时按「跳过」处理（不把可选依赖当失败）。
 
 跑法::
@@ -90,26 +90,26 @@ def _inventory() -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 1) 顶层：59 套 / 字段 / 排序 / 唯一性 / 无缺失
+# 1) 顶层：71 套 / 字段 / 排序 / 唯一性 / 无缺失
 # --------------------------------------------------------------------------- #
 def test_inventory_counts_and_shape() -> None:
     inv = _inventory()
     check("schema", inv.get("schema"), inventory_tool.SCHEMA)
     check("角色", inv["source"]["character"], CHARACTER)
     check("ok=True", inv.get("ok"), True)
-    check("counts.costumes", inv["counts"]["costumes"], 59)
-    check("清单条目数", len(inv["costumes"]), 59)
+    check("counts.costumes", inv["counts"]["costumes"], 71)
+    check("清单条目数", len(inv["costumes"]), 71)
     check("counts.missing_files", inv["counts"]["missing_files"], 0)
     slugs = [item["slug"] for item in inv["costumes"]]
-    check("slug 唯一", len(set(slugs)), 59)
+    check("slug 唯一", len(set(slugs)), 71)
     check("slug 按目录名排序", slugs, sorted(slugs, key=str.casefold))
     check("counts.files 与逐套相加一致",
           inv["counts"]["files"], sum(item["files"] for item in inv["costumes"]))
     check("counts.bytes 与逐套相加一致",
           inv["counts"]["bytes"], sum(item["bytes"] for item in inv["costumes"]))
-    check("texture_slots = 59×2", inv["counts"]["texture_slots"], 118)
-    check("59 套都有物理", inv["counts"]["physics"], 59)
-    check("59 套都有主 MOC", inv["counts"]["moc"], 59)
+    check("texture_slots = 71×2", inv["counts"]["texture_slots"], 142)
+    check("71 套都有物理", inv["counts"]["physics"], 71)
+    check("71 套都有主 MOC", inv["counts"]["moc"], 71)
 
 
 def test_every_costume_fields_complete() -> None:
@@ -214,8 +214,8 @@ def test_install_record_matches() -> None:
         return
     report = inventory_tool.compare_with_install_record(_inventory(), record)
     check("安装记录对账 ok", report["ok"], True)
-    check("安装记录 59 套", report["expected_costumes"], 59)
-    check("实际 59 套", report["inventory_costumes"], 59)
+    check("安装记录 71 套", report["expected_costumes"], 71)
+    check("实际 71 套", report["inventory_costumes"], 71)
     check("没有安装记录独有项", report["missing_in_inventory"], [])
     check("没有清单独有项", report["missing_in_record"], [])
     check("没有逐套字段漂移", report["mismatches"], [])
@@ -257,7 +257,7 @@ def test_cli_check_exit_zero() -> None:
 
 
 def main() -> int:
-    print("== P1-8 资产清单：59 套 / 字段齐全 / 无缺失 / 安装记录对账 ==")
+    print("== P1-8 资产清单：71 套 / 字段齐全 / 无缺失 / 安装记录对账 ==")
     test_inventory_counts_and_shape()
     test_every_costume_fields_complete()
     test_friend_only_costume_evidence()

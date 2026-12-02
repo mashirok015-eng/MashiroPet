@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
-"""P1-8 服装标签自证：59 套菜单显示中文名 / 缺标签回落 slug + warning / 菜单顺序唯一性。
+"""P1-8 服装标签自证：71 套菜单显示中文名 / 缺标签回落 slug + warning / 菜单顺序唯一性。
 
 基线（commit 865acb0）::
 
-    resources/outfit.json 里 mashiro 有 55 条 slug→中文名，模型目录 59 套；
+    resources/outfit.json 里 mashiro 有 59 条 slug→中文名，模型目录 71 套；
     缺标签的 4 套 = dream_festival_5_ur / live_event_318_ur / live_event_326_r /
     live_event_334_ur；event_203_story_02 的标签被错填成 slug。
 
 本测试覆盖两件事（都必须是「菜单显示」而不是「JSON 里写了」）::
 
-1. 生产数据：59/59 有中文名（55 套基线标签 + P1-8 补的 4 套），event_203_story_02
+1. 生产数据：71/71 有中文名（59 套基线标签 + P1-8 补的 12 套），event_203_story_02
    不再是 slug；菜单文本/顺序/唯一性/当前打勾/回调 slug 全对；
-2. 回落分支：把 55 条基线标签喂给 59 套目录（模拟 4 套缺失）→ 4 套 label==slug、
-   fallback=True 且 warning 点名 4 套；目录改名 → 同样回落 + warning。
+2. 回落分支：把 59 条基线标签喂给 71 套目录（模拟 4 套缺失）→ 4 套 label==slug、
+   fallback=True 且 warning 点名 12 套；目录改名 → 同样回落 + warning。
    这样「以后又有人加模型没登记」也不会出现空菜单项或把 slug 当中文名。
 
 跑法::
@@ -51,12 +51,12 @@ MODELS_DIR = APP_ROOT / "resources" / "models_patched"
 OUTFIT = APP_ROOT / "resources" / "outfit.json"
 CHARACTER = "mashiro"
 
-#: 基线 55 条标签之外、P1-8 补的 4 套（名称待官方标题核对，见报告 TODO）
+#: 基线 59 条标签之外、P1-8 补的 12 套（名称待官方标题核对，见报告 TODO）
 NEW_LABELS = (
-    "dream_festival_5_ur",
-    "live_event_318_ur",
-    "live_event_326_r",
-    "live_event_334_ur",
+    "2021af", "2022_furisode", "2024_furisode", "arbeit_2023",
+    "event_119_story_01", "event_132_story_01", "event_194_story_01",
+    "event_203_story_01", "event_272_story_01", "event_340_story_01",
+    "special_5th", "swim_swit",
 )
 
 FAILS: list[str] = []
@@ -145,29 +145,29 @@ def _write_min_model(costume_dir: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 1) 生产数据：59 套都有中文名（55 基线 + 补的 4 套）
+# 1) 生产数据：71 套都有中文名（59 基线 + 补的 12 套）
 # --------------------------------------------------------------------------- #
-def test_production_59_labels() -> None:
+def test_production_71_labels() -> None:
     labels = load_outfit_labels(CHARACTER)
     slugs = list_costumes(CHARACTER, str(MODELS_DIR))
-    check("模型目录 59 套", len(slugs), 59)
-    check("outfit.json 59 条标签", len(labels), 59)
+    check("模型目录 71 套", len(slugs), 71)
+    check("outfit.json 71 条标签", len(labels), 71)
     check("目录与标签同集合", sorted(labels) == sorted(slugs), True)
 
     baseline = [slug for slug in slugs if slug not in NEW_LABELS]
-    check("基线 55 套（59 - 4 套新增标签）", len(baseline), 55)
+    check("基线 59 套（71 - 12 套新增标签）", len(baseline), 59)
     baseline_ok = [
         slug for slug in baseline
         if labels.get(slug, "").strip() and labels[slug].strip() != slug
     ]
-    check("基线 55/59 显示中文名（非 slug）", len(baseline_ok), 55)
+    check("基线 59/71 显示中文名（非 slug）", len(baseline_ok), 59)
 
     entries = list_costume_entries(CHARACTER, str(MODELS_DIR))
-    check("菜单条目 59 项", len(entries), 59)
-    check("59 项全部非回落", sum(1 for item in entries if not item.fallback), 59)
-    check("59 项 label 都不是 slug", [item.slug for item in entries if item.label == item.slug], [])
+    check("菜单条目 71 项", len(entries), 71)
+    check("71 项全部非回落", sum(1 for item in entries if not item.fallback), 71)
+    check("71 项 label 都不是 slug", [item.slug for item in entries if item.label == item.slug], [])
     check("label 唯一（不会出现两个同名菜单项）",
-          len({item.label for item in entries}), 59)
+          len({item.label for item in entries}), 71)
 
     with _capture_warnings() as records:
         list_costume_entries(CHARACTER, str(MODELS_DIR))
@@ -191,29 +191,29 @@ def test_event_203_story_02_label_fixed() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 2) 回落分支：4 套缺标签 → slug + warning（模拟 P1-8 之前的状态）
+# 2) 回落分支：12 套缺标签 → slug + warning（模拟 P1-8 之前的状态）
 # --------------------------------------------------------------------------- #
 def test_four_missing_labels_fall_back_with_warning() -> None:
     labels = load_outfit_labels(CHARACTER)
     baseline = {slug: label for slug, label in labels.items() if slug not in NEW_LABELS}
-    check("临时 outfit 只保留 55 条基线标签", len(baseline), 55)
+    check("临时 outfit 只保留 59 条基线标签", len(baseline), 59)
 
-    with _temp_dir("outfit-55-") as tmp:
+    with _temp_dir("outfit-59-") as tmp:
         outfit = _write_outfit(tmp / "outfit.json", baseline)
         with _capture_warnings() as records:
             entries = list_costume_entries(
                 CHARACTER, str(MODELS_DIR), outfit_path=str(outfit)
             )
         by_slug = {item.slug: item for item in entries}
-        check("仍有 59 个菜单项（缺标签不丢项）", len(entries), 59)
+        check("仍有 71 个菜单项（缺标签不丢项）", len(entries), 71)
         for slug in NEW_LABELS:
             check(f"{slug} 回落 label=slug", by_slug[slug].label, slug)
             check(f"{slug} fallback=True", by_slug[slug].fallback, True)
-        check("55 套基线仍显示中文名",
-              sum(1 for item in entries if not item.fallback and item.label != item.slug), 55)
+        check("59 套基线仍显示中文名",
+              sum(1 for item in entries if not item.fallback and item.label != item.slug), 59)
 
         texts = _warning_texts(records)
-        check("恰好 1 条聚合 warning（点名 4 套）", len(texts), 1)
+        check("恰好 1 条聚合 warning（点名 12 套）", len(texts), 1)
         check_true("warning 是 warning 级别", bool(records) and records[0].levelno == logging.WARNING)
         for slug in NEW_LABELS:
             check_true(f"warning 点名 {slug}", slug in texts[0] if texts else False)
@@ -280,14 +280,14 @@ def test_menu_shows_labels_with_order_and_uniqueness() -> None:
         check_true("actions 里有 costume_menu", costume_menu is not None)
         actions_list = costume_menu.actions()
 
-        check("菜单项数 = 59", len(actions_list), 59)
+        check("菜单项数 = 71", len(actions_list), 71)
         check("菜单文本 = 中文名（按 slug 排序）",
               [a.text() for a in actions_list], [item.label for item in entries])
         check("菜单顺序 = 目录 slug 排序",
               [a.data() for a in actions_list], [item.slug for item in entries])
         texts = [a.text() for a in actions_list]
         check("菜单文本唯一", len(set(texts)), len(texts))
-        check("菜单 data（slug）唯一", len({a.data() for a in actions_list}), 59)
+        check("菜单 data（slug）唯一", len({a.data() for a in actions_list}), 71)
         check("当前服装只打勾 1 项",
               [a.isChecked() for a in actions_list].count(True), 1)
         checked = [a for a in actions_list if a.isChecked()][0]
@@ -329,8 +329,8 @@ def test_window_normalizes_legacy_and_entry_forms() -> None:
 
 
 def main() -> int:
-    print("== P1-8 服装标签：59 套中文名 / 回落 warning / 菜单顺序唯一性 ==")
-    test_production_59_labels()
+    print("== P1-8 服装标签：71 套中文名 / 回落 warning / 菜单顺序唯一性 ==")
+    test_production_71_labels()
     test_four_new_labels_present()
     test_event_203_story_02_label_fixed()
     test_four_missing_labels_fall_back_with_warning()

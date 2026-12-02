@@ -1,23 +1,163 @@
 {
   "schema": "mashiropet.asset-inventory/v1",
   "generator": "MashiroPet/tools/asset_inventory.py",
-  "generated_at": "2026-12-01T12:51:20Z",
+  "generated_at": "2026-12-02T06:09:03Z",
   "source": {
     "character": "mashiro",
     "models_dir": "resources/models_patched",
     "costume_glob": "mashiro/*/{model.json,*.model3.json}"
   },
   "counts": {
-    "costumes": 59,
-    "files": 2816,
-    "bytes": 97241379,
-    "texture_slots": 118,
-    "physics": 59,
-    "moc": 59,
+    "costumes": 71,
+    "files": 3400,
+    "bytes": 114498073,
+    "texture_slots": 142,
+    "physics": 71,
+    "moc": 71,
     "missing_files": 0
   },
   "ok": true,
   "costumes": [
+    {
+      "slug": "2021af",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 838013,
+        "sha256": "8e2bbbf543eab978193edf2c1109fce3d03351f71224c43e5ab70117252cda82"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 92376,
+          "sha256": "69b673f6a423e9481fd411d796f58fab019e29d0b2f0360ef7f430a85e138f1e"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 73274,
+          "sha256": "490dae125c672058ac584c6eafb107bc4b2932042d68577d82a3b2ef94063e2e"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 932,
+        "sha256": "53cd93311ea17e183910a14f0b50658f646e84e142afa9756664bcc8f2eeebcc"
+      },
+      "motion_count": 26,
+      "motion_groups": 26,
+      "expression_count": 11,
+      "files": 43,
+      "bytes": 1458655,
+      "aggregate_sha256": "274d9513e6cdf32a0b49102b1fea9b2cba3faa598e6c79a6e592e1aa21e26d93",
+      "missing_files": []
+    },
+    {
+      "slug": "2022_furisode",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 653301,
+        "sha256": "de548572dae2d6898cf55578348b44e413ca5371d65f02ccd1b2a56e399cb99e"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 169076,
+          "sha256": "fa09b023c6687b4f451469e77172b2b2e83ef8f23d89c5aad5030039c140c0ff"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 36472,
+          "sha256": "d5e8bf64c11dec810e727dfa5ce4c2cbcf031cce1c5988547b6236cbb2939ddd"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 15319,
+        "sha256": "51bc75599958d8bf007b3ec0270f47d2b1db8084456fb0121d63ed4d332b4919"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 11,
+      "files": 50,
+      "bytes": 1457607,
+      "aggregate_sha256": "143e5f15852b328955dcf9b692ee56a707d0796d06a53d79cf5ec483e34af078",
+      "missing_files": []
+    },
+    {
+      "slug": "2024_furisode",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 712445,
+        "sha256": "dbf85a8f6f9f9f3c48580d186caadf1ea0d0cc8a816207aab3b85cc369e7b867"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 71530,
+          "sha256": "3dbd76568a04bdba934fcc982c30ee5a10de151fe008b27dc0862b36c8b7738f"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 165953,
+          "sha256": "2d3b1b59f199a0043ec011e02591a2423c7ab4e87f8d8f2cab64dea529f7bb35"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 6502,
+        "sha256": "42f6ed78071a66948c454e870f112bc209d8fb2c6dee1006d286d0f64fe31683"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 11,
+      "files": 50,
+      "bytes": 1539984,
+      "aggregate_sha256": "2c74a441d2bd43c2596d300bf4161dbb0939d735d5bd0a20e2c2bcaef91ad501",
+      "missing_files": []
+    },
+    {
+      "slug": "arbeit_2023",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 579381,
+        "sha256": "10a32ba622ed79a1e1d8eac26f7f394d10e47e5a3025ab1932d025393a7dd94e"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 71530,
+          "sha256": "3dbd76568a04bdba934fcc982c30ee5a10de151fe008b27dc0862b36c8b7738f"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 53378,
+          "sha256": "a0d69e2238218206b08ca7b91aa523f7deb6e93ce76a3b95daeb45c67d29843e"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 930,
+        "sha256": "7b45120fe2e60056af7fb39867621bae640c3e5943a747fec0f323c413d02cea"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 12,
+      "files": 51,
+      "bytes": 1288546,
+      "aggregate_sha256": "16deb9f6b26c4f05263c0210ba1ffeb951697b86bf0e01add07c89097ea58f40",
+      "missing_files": []
+    },
     {
       "slug": "birthday_2021",
       "entry": "model.json",
@@ -474,6 +614,146 @@
       "missing_files": []
     },
     {
+      "slug": "event_119_story_01",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 542181,
+        "sha256": "21e5c1e85c55676d6f38549d7681cdacde584b8c899117fe156639ec01f5eb1d"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 53087,
+          "sha256": "72b87ae32d52dbf850402d5a813d72814f58747a8abdf7a9411e757e0d874809"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 70991,
+          "sha256": "522ac0dfb88de42999daf34451b2cd02f10d71fdf6bd971c4c9a32a988071c62"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 1369,
+        "sha256": "e62c08c62fb45f7b6ae5d6ced31fc25945af9aed99a4815ff4587cd4ce2218cb"
+      },
+      "motion_count": 26,
+      "motion_groups": 26,
+      "expression_count": 11,
+      "files": 43,
+      "bytes": 1121688,
+      "aggregate_sha256": "ce8bd14f83251855e8be7576d0c8faddfda5bc9d2af95c8418dd58246c385a3b",
+      "missing_files": []
+    },
+    {
+      "slug": "event_132_story_01",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 664446,
+        "sha256": "0a13702573ddbe27733fcdcf4ede5ba32d4ada4119cd38a67cf090d69940b932"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 91077,
+          "sha256": "d076a3485a10df6f46daaf89add04f77860258f81615ab5e414b9a3345db11a2"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 71095,
+          "sha256": "2066c1151b2e2e802ba853b56056d4d0cd212833adabd50d1378ef399eb4dd4d"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 1373,
+        "sha256": "7c9ed04c23eaffb437b8232808422a779c430b9fdef4e90828f0f44e0c377853"
+      },
+      "motion_count": 31,
+      "motion_groups": 31,
+      "expression_count": 11,
+      "files": 48,
+      "bytes": 1366357,
+      "aggregate_sha256": "7c4b961b599e9f4ecd0bb7188a1264cb584170f98986ff477ac69c962f00e33c",
+      "missing_files": []
+    },
+    {
+      "slug": "event_194_story_01",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 622703,
+        "sha256": "9f42f5b438f3c8d9c7b11dc972747793076f95a05f4dae110947c29c5dd71666"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 117040,
+          "sha256": "fed9b6cf0334327265fec2ea6ae0b6b0b51cf382fb551156f29baa7f5daf2239"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 71095,
+          "sha256": "2066c1151b2e2e802ba853b56056d4d0cd212833adabd50d1378ef399eb4dd4d"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 3528,
+        "sha256": "b41d1b3819dedfecefa113b2dba716463231fbbbe512aa857b90bbb3241de97b"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 11,
+      "files": 50,
+      "bytes": 1396996,
+      "aggregate_sha256": "5b563094dc485f7c0781f19d8b416e0c37f3065931a4f145106661e620f4dfe4",
+      "missing_files": []
+    },
+    {
+      "slug": "event_203_story_01",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 1088175,
+        "sha256": "e7458db34bad97f71674a2948749ebce049520a1298406c64d0d91b7d07a38bb"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 160305,
+          "sha256": "a8d4db93442617aff92ceb036a8e19d94af7540eab06910c3c726562ce454fad"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 67433,
+          "sha256": "129065e653e3379acfab6e5a5fb6733ecdafece4189c5f1b30b85525726d4c19"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 2692,
+        "sha256": "cd32a2d99ce671d1c24d1ffc2b15bc3ad57f1f2310c061a4bc76f49d6896cf8d"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 11,
+      "files": 50,
+      "bytes": 1919352,
+      "aggregate_sha256": "372b9a1b1f4e814880ac63c3d3f7c55fda77fbb6fe74db42f2e48d14ff9743e3",
+      "missing_files": []
+    },
+    {
       "slug": "event_203_story_02",
       "entry": "model.json",
       "format": "cubism2",
@@ -506,6 +786,76 @@
       "files": 49,
       "bytes": 1694047,
       "aggregate_sha256": "357a96b180a78f8a36499bc8980e9ccc408f0e1a3ec6eb92433d40894db347ec",
+      "missing_files": []
+    },
+    {
+      "slug": "event_272_story_01",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 753134,
+        "sha256": "d9c9418169eb8e53d71cd8c907fbb8ae1f2fabb512a1e81e45f412eb1b87aa84"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 71530,
+          "sha256": "3dbd76568a04bdba934fcc982c30ee5a10de151fe008b27dc0862b36c8b7738f"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 140408,
+          "sha256": "89c981c530437becab7632d7fb619829ba905893bfd7f3136f0e9bb84f8e231c"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 7923,
+        "sha256": "4eacdc8bea582527f2b317a73ce5bfd3c5d809a8c8d42c267133c1b6f5227efc"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 11,
+      "files": 50,
+      "bytes": 1555625,
+      "aggregate_sha256": "be45c25c80d59ab4e8f619848144c75dc7d385a5f84e1cfe375a450b5d001e9d",
+      "missing_files": []
+    },
+    {
+      "slug": "event_340_story_01",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 686623,
+        "sha256": "85cd8403a9fb33c56b75f2bfb490a83295fabbe203df990331fcb80bfcb3b1c1"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 37058,
+          "sha256": "60e95e5537b3971a026e9f9e8b775bf455a4cbbf06788edb9ee69e8ddfb665b7"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 146378,
+          "sha256": "b267b2cf9f939320e24898ae934552b4e53b44c724dbf1d19d3992f8a50be768"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 2392,
+        "sha256": "cbca32eb8412f0d3ab60af6d905070e4f24c5a4b6908cedb55685e464f888e14"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 12,
+      "files": 51,
+      "bytes": 1456702,
+      "aggregate_sha256": "0477807c2f250b508abf070e31221c3eab86a0f8881db0a3a9d469dc08bf7b2e",
       "missing_files": []
     },
     {
@@ -2046,6 +2396,76 @@
       "files": 49,
       "bytes": 1481588,
       "aggregate_sha256": "d99fd4e44947144bdf0bdc60b897753efb702992cbd94a77d4c580573a608560",
+      "missing_files": []
+    },
+    {
+      "slug": "special_5th",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 599627,
+        "sha256": "17c7de61df78d79de78515d633e15511667da1fa430771c0d1630f1cc19bad56"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 66942,
+          "sha256": "f47452f61092a5529f998b08a823eb9d553be53d2e709a69c0b0f48035744e0f"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 71095,
+          "sha256": "2066c1151b2e2e802ba853b56056d4d0cd212833adabd50d1378ef399eb4dd4d"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 930,
+        "sha256": "6c17ddf9f32f44a5272d1f7a2d83f4af111c8a5e65e6a36c735a150e6deeb3ee"
+      },
+      "motion_count": 31,
+      "motion_groups": 31,
+      "expression_count": 11,
+      "files": 48,
+      "bytes": 1276960,
+      "aggregate_sha256": "7315883182d28677c75be3a08a5455c64c8ca871792bc2f904051a810659443c",
+      "missing_files": []
+    },
+    {
+      "slug": "swim_swit",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 645695,
+        "sha256": "36540a9015c653ddd2caa410df51902c996ba8a5e1af961433856dfe724537ba"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 71530,
+          "sha256": "3dbd76568a04bdba934fcc982c30ee5a10de151fe008b27dc0862b36c8b7738f"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 114839,
+          "sha256": "355098076f50aee871ef0aa0052b20649cd06d27c6c171e7382ef7dd084877d3"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 3528,
+        "sha256": "b41d1b3819dedfecefa113b2dba716463231fbbbe512aa857b90bbb3241de97b"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 11,
+      "files": 50,
+      "bytes": 1418222,
+      "aggregate_sha256": "1b73cb0f9f9b68fbca383075e707d058d0db5fcf0d1a593a90fc2b53217dec5e",
       "missing_files": []
     },
     {

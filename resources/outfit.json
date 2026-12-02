@@ -2652,7 +2652,19 @@
         "school_summer-2023": "夏季校服2023",
         "school_winter": "冬季校服",
         "school_winter-2023": "冬季校服2023",
-        "vocal_limited_ssr": "限定SSR"
+        "vocal_limited_ssr": "限定SSR",
+        "2021af": "2021周年",
+        "2022_furisode": "振袖2022",
+        "2024_furisode": "振袖2024",
+        "arbeit_2023": "打工2023",
+        "event_119_story_01": "119期 故事1",
+        "event_132_story_01": "132期 故事1",
+        "event_194_story_01": "194期 故事1",
+        "event_203_story_01": "203期 故事1",
+        "event_272_story_01": "272期 故事1",
+        "event_340_story_01": "340期 故事1",
+        "special_5th": "5周年特别",
+        "swim_swit": "泳装"
       }
     },
     "touko": {
@@ -2917,20 +2929,50 @@
         "school_winter-2023": "冬季校服2023"
       }
     },
-    "arale": { "display": "仲町阿拉蕾" },
-    "nonoka": { "display": "宫永野乃花" },
-    "ritsu": { "display": "峰月律" },
-    "miyako": { "display": "藤都子" },
-    "yuno": { "display": "千石由乃" },
-    "hotaru": { "display": "汐见萤" },
-    "natsume": { "display": "伊泽枣" },
-    "nagi": { "display": "琴平凪" },
-    "mahoro": { "display": "滨崎茉幌" },
-    "houka": { "display": "和泉朋花" },
-    "raika": { "display": "须贺蕾叶" },
-    "miku": { "display": "马桥心玖" },
-    "yomogi": { "display": "矢仓蓬咲" },
-    "chieri": { "display": "梅里千樱梨" },
-    "shizuku": { "display": "四宫宁月" }
+    "arale": {
+      "display": "仲町阿拉蕾"
+    },
+    "nonoka": {
+      "display": "宫永野乃花"
+    },
+    "ritsu": {
+      "display": "峰月律"
+    },
+    "miyako": {
+      "display": "藤都子"
+    },
+    "yuno": {
+      "display": "千石由乃"
+    },
+    "hotaru": {
+      "display": "汐见萤"
+    },
+    "natsume": {
+      "display": "伊泽枣"
+    },
+    "nagi": {
+      "display": "琴平凪"
+    },
+    "mahoro": {
+      "display": "滨崎茉幌"
+    },
+    "houka": {
+      "display": "和泉朋花"
+    },
+    "raika": {
+      "display": "须贺蕾叶"
+    },
+    "miku": {
+      "display": "马桥心玖"
+    },
+    "yomogi": {
+      "display": "矢仓蓬咲"
+    },
+    "chieri": {
+      "display": "梅里千樱梨"
+    },
+    "shizuku": {
+      "display": "四宫宁月"
+    }
   }
 }
