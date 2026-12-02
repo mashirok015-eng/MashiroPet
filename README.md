@@ -1,5 +1,7 @@
 # MashiroPet · 桌面 Live2D 电子伴侣
 
+> 当前版本：**v1.1.0**（2026-12-02）
+
 一个跑在 Windows 桌面上的 **Live2D 电子伴侣**：透明置顶、可拖可点、会说话、有记忆、能感知你在做什么，并主动开口。
 
 > **二创同人项目，非商业用途，代码以 GPL-3.0 开源。**
@@ -134,6 +136,24 @@ run.cmd --ui --spawn-pet --voice
 | 换装 59 套 | 每套一套完整模型目录（见 SETUP） |
 
 ---
+
+## 检查更新（v1.1.0+）
+
+聊天窗右上角 **「检查更新」** 是**显式**入口（不后台轮询）：
+
+1. 查 GitHub 最新 Release；无新版会直接提示当前版本；
+2. 有新版 → 显示版本号/更新说明 → 确认后下载便携 zip；
+3. 下载后按 `SHA256SUMS.txt` 校验，再解压到**旧目录旁边的新目录**
+   （`MashiroPet-<版本>-win64-portable/`，旧目录保留可回滚）；
+4. 自动迁移旧数据：`config.json`、`API-KEY.txt`、`data/`（聊天/关系库）、
+   `_data/`（日志/缓存，排除 update staging）、语音包（`voices.json`/`models`/`audio_reference`）、
+   ASR（SenseVoice / faster-whisper / silero-vad）、`asr-enabled.txt`、`gsv-dir.txt`；
+5. **不迁移** `resources/models_patched/`：旧版少素材的模型包不带走，新版模型包请按第 3 步重新导入；
+6. 每一步写 `_data/update/update-<ts>.json`（下载量、SHA256、解压、逐项迁移、错误）；
+   失败保留 staging 和报告，旧目录不改动；
+7. 完成后可一键“退出旧版并启动新版”（等旧进程退出后再启动，避免单实例互斥）。
+
+> 需要能访问 GitHub；若网络/代理拦截，失败原因会写进 `_data/update/update-*.json`。
 
 ## 素材准备（重要）
 
