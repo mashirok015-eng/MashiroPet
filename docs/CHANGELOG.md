@@ -1,0 +1,85 @@
+# 版本日志（CHANGELOG）
+
+本文件是**仓库内**的版本历史；`dist/release/RELEASE-NOTES.md` 是随 Release 上传的发布说明（不进 git）。
+版本号与 git tag 对应：`v1.0.0` → `v1.0.4`。
+
+---
+
+## v1.0.4（2026-12-02）
+
+**聊天文字 / 服装 / idle**
+
+- **聊天文字**：权威终稿在 TTS 开始前推给聊天窗（`assistant_final`），不再等语音播完才补全；
+- **服装补齐 71 套**：新增 12 套
+  `2021af`、`2022_furisode`、`2024_furisode`、`arbeit_2023`、
+  `event_119_story_01`、`event_132_story_01`、`event_194_story_01`、
+  `event_203_story_01`、`event_272_story_01`、`event_340_story_01`、
+  `special_5th`、`swim_swit`；
+- **新服装 idle**：12 套新包的 `idle01.mtn` 五条曲线改为以 0 为中心的小幅正弦，**210 帧不变**：
+  `ANGLE_X ±2.2`、`ANGLE_Y ±1.6`、`ANGLE_Z ±1.0`、`EYE_BALL_X ±0.16`、`EYE_BALL_Y ±0.1`；
+- **模型包**：`mashiro-models-1.0.0.modelpkg` 更新为 71 套 / 109.2 MiB（zip 80.0 MB / zst 27.2 MB）；
+- 工具：新增 `tools/bestdori_live2d_fetch.py`（按 Bestdori `buildData.asset` 补包，校验反爬 HTML）、
+  `tools/rewrite_idle_mtn.py`（idle 正弦重写，保留帧数/备份）。
+
+便携包：`MashiroPet-1.0.4-win64-portable.zip`，182.2 MB。
+
+## v1.0.3（2026-12-01 深夜）
+
+**崩溃取证 + 自愈**
+
+- host 拉起 pet 时把 stdout/stderr 落 `_data/logs/pet-*.err.log`；
+- pet 内启用 `faulthandler`，原生崩溃落 `pet-crash-*.log`；
+- host 运行期检测 pet 异常退出，自动重启最多 3 次并记录 exit code，避免一次 GL 崩溃就“宠物消失”；
+- 本版不改变表情/动作架构。
+
+便携包：`MashiroPet-1.0.3-win64-portable.zip`，182.2 MB。
+
+## v1.0.2（2026-12-01 晚）
+
+**实测反馈修复**
+
+- **表情**：负面/强情绪（angry / annoyed / sad / hurt / surprised）在动作无固定搭配时也下发对应表情，
+  不再一直保持 `smile01`；
+- **主动人设**：主动问候/提醒的人设片段从 160 字扩到约 500 字（含性格标签与 soul 核心驱动力），
+  prompt 增加“第一人称、内向温柔、易紧张、不客服式安慰、不自称 AI”约束；
+- **关系动态**：默认关系模式改为 `generic` 通用递增（好感/信任/熟悉度从 0 起、可升可降）；
+  `preset=lover + enforce_floor=true` 仍可显式开启恋人拉满模式；
+- **向导高清**：Setup 增加 Windows DPI awareness + 按真实 DPI 设置 Tk 缩放 + 自适应窗口；
+  语音包未导入时明确提示“TTS 无法工作（先做第 3 步）”，GSV 在线也不再误报就绪；
+- **TTS 说明**：TTS 需要 GSV 服务（9880）与语音包（voices.json/权重/参考音频）两者同时具备。
+
+便携包：`MashiroPet-1.0.2-win64-portable.zip`，182.2 MB。
+
+## v1.0.1（2026-12-01）
+
+**九维评测 P0/P1 批量修复**
+
+- **动作/表现**：修复流式尾部半截动作标签泄漏（G2）；修复表情保持期间眼睛被提前恢复（H2）；
+- **Prompt/预算**：人设首段逐字恢复；总预算（超限先裁动态再裁历史）；人设/用户信息预算上限；
+- **记忆**：supersede 改为全库匹配并写删除审计；抽取来源改为用户触发消息 id；复用记忆黑名单校验；
+- **主动**：规则 `max_per_session`、同类去重、禁止状态播报、fallback 去括号神态、`topics.json` 内容轴；
+- **语音**：新增 `tools/audit_voice_prompt.py`（文件名断言 + ASR 回读 8/8=100%）；探针覆盖 5 类含 `tts_failed`；
+- **资产**：换装菜单显示服装中文名；新增 `docs/asset-inventory.json` 与代际差异文档；
+- **发布**：便携包剔除 KWS `test_wavs/` 与 fp32/epoch-99 非运行时 onnx（209.2 → 182.2 MB）；
+  新增 `tools/release_preflight.py`、`docs/ROLLBACK.md`。
+
+便携包：`MashiroPet-1.0.1-win64-portable.zip`，182.2 MB。
+
+## v1.0.0（2026-11-28）
+
+**首个公开版本**
+
+- host + pet 双进程、透明置顶桌宠、聊天窗、记忆库 v2、关系/心情、主动问候、GPT-SoVITS 语音输出、
+  ASR 常听/唤醒词、感知与主动规则；
+- 发布模型包 `mashiro-models-1.0.0.modelpkg`（59 套 / 2816 文件 / 92.7 MiB）与
+  `mashiro-voice-1.0.0.voicepkg`（`personal-fan-use-only`）；
+- 便携版 `MashiroPet-1.0.0-win64-portable.zip`，209.2 MB。
+
+---
+
+## 发布资产约定
+
+- 便携包/代码包**不含角色版权资产**；模型包/语音包作为公共 Release 的**个人同人用途**附件，
+  manifest 标记 `license.name = personal-fan-use-only`，详见 `NOTICE.md` 与 `docs/GITHUB-RELEASE-GUIDE.md`；
+- 每次发版前运行 `python tools/release_preflight.py`，生成 `dist/release/release_receipt.json`；
+- 回滚步骤见 `docs/ROLLBACK.md`。
