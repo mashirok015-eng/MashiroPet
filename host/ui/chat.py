@@ -95,6 +95,11 @@ QPushButton#ChatNewChat {
     border-radius: 9px; padding: 4px 12px; font-size: 12px;
 }
 QPushButton#ChatNewChat:hover { background: #fdeef5; color: #a8507e; }
+QPushButton#ChatCheckUpdate {
+    background: #ffffff; color: #8a5a74; border: 1px solid #e9b9cf;
+    border-radius: 9px; padding: 4px 12px; font-size: 12px;
+}
+QPushButton#ChatCheckUpdate:hover { background: #fdeef5; color: #a8507e; }
 """
 
 
@@ -319,6 +324,8 @@ class ChatWindow(QWidget):
     #: ``Integration.start_new_conversation()``（新 conversation 行；旧会话保留；长期记忆不受影响），
     #: 后端完成后 ``_notify_new_chat`` → UI 清屏。
     new_chat_requested = Signal()
+    #: 显式「检查更新」：不在后台轮询；由 UiBridge 转 asyncio 线程查 GitHub Release。
+    update_requested = Signal()
 
     def __init__(self, display_name: str = "仓田真白", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -360,6 +367,12 @@ class ChatWindow(QWidget):
                                         "之后的对话照常回忆")
         title_row.addWidget(title)
         title_row.addStretch(1)
+        self.update_button = QPushButton("检查更新", self)
+        self.update_button.setObjectName("ChatCheckUpdate")
+        self.update_button.setToolTip(
+            "显式检查 GitHub 最新 Release；发现新版本后下载、校验并迁移旧数据"
+            "（聊天/语音包/ASR/日志；不迁移旧模型包）")
+        title_row.addWidget(self.update_button)
         title_row.addWidget(self.new_chat_button)
         root.addLayout(title_row)
 
@@ -391,6 +404,7 @@ class ChatWindow(QWidget):
         self.send_button.clicked.connect(self.submit_from_input)
         self.interrupt_button.clicked.connect(self._on_interrupt)
         self.new_chat_button.clicked.connect(self._on_new_chat)
+        self.update_button.clicked.connect(self.update_requested.emit)
         QShortcut(QKeySequence("Escape"), self, activated=self._on_interrupt)
         QShortcut(QKeySequence("Ctrl+I"), self, activated=self._on_interrupt)
 

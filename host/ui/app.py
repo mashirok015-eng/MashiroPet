@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -34,7 +35,7 @@ if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
 from PySide6.QtCore import Qt, QTimer                                 # noqa: E402
-from PySide6.QtWidgets import QApplication                             # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox                # noqa: E402
 
 from shared import contracts                                          # noqa: E402
 from shared.config import ConfigManager                               # noqa: E402
@@ -249,6 +250,40 @@ class UiIntegration(Integration):
         })
         return ev
 
+    # -- 显式检查更新（asyncio 线程跑网络/解压；Qt 只收事件）----------------
+    async def check_update(self) -> None:
+        from host import update as updater
+        from shared import paths as shared_paths
+
+        try:
+            info = await asyncio.to_thread(updater.check_update, shared_paths.app_root())
+        except Exception as exc:                              # noqa: BLE001
+            info = {"ok": False, "error": f"检查更新异常：{exc}"}
+        self.inbox.put({"k": "update_checked", "info": dict(info)})
+
+    async def apply_update(self, info: dict[str, Any]) -> None:
+        from host import update as updater
+        from shared import paths as shared_paths
+
+        last_pct = [-1]
+
+        def _progress(phase: str, done: int, total: int) -> None:
+            if phase != "download" or total <= 0:
+                return
+            pct = int(done * 100 / total)
+            if pct // 10 != last_pct[0] // 10:
+                last_pct[0] = pct
+                self.inbox.put({"k": "update_progress",
+                                "text": f"正在下载新版本… {pct}%（{done // 1048576} / {total // 1048576} MB）"})
+
+        self.inbox.put({"k": "update_progress", "text": "正在下载并校验新版本…"})
+        try:
+            result = await asyncio.to_thread(
+                updater.apply_update, shared_paths.app_root(), dict(info), _progress)
+        except Exception as exc:                              # noqa: BLE001
+            result = {"ok": False, "error": f"更新异常：{exc}", "target": "", "report_path": ""}
+        self.inbox.put({"k": "update_done", "result": dict(result)})
+
     async def set_pet_visible(self, visible: bool) -> None:
         visible = bool(visible)
         opacity = 1.0 if visible else 0.0
@@ -462,6 +497,8 @@ class UiBridge:
         self._stream_delta_count = 0
         #: 权威终稿是否已在 TTS 前送过聊天窗（避免 turn_done 重复校正/插两遍）
         self._final_text_done = False
+        #: 检查更新防重入（下载/迁移期间按钮再点只提示）
+        self._update_busy = False
         self._quit_poll: Optional[QTimer] = None
         self._quit_deadline = 0.0
         self._autoclose_timer: Optional[QTimer] = None
@@ -506,6 +543,7 @@ class UiBridge:
         # task-22（用户 2026-11-23）：「新聊天」按钮 → 后端开新会话（asyncio 线程），
         # 成功后后端回调 _notify_new_chat → inbox new_chat → 清屏 + 系统提示。
         self.chat.new_chat_requested.connect(self.on_new_chat)
+        self.chat.update_requested.connect(self.on_check_update)
         # 记忆库 v0 辅助入口（task-7）：托盘「记忆库…」（聊天窗按钮见 progress-S6m 待办：
         # 本轮已试做但因 test_ui_s6 的 UiBridge.run offscreen 用例既有偶发不稳定而回滚，单独复验后再加）。
         self.tray.open_chat_requested.connect(self.on_open_chat)
@@ -947,6 +985,72 @@ class UiBridge:
             # TTS 开始前就拿到权威终稿 → 立刻校正聊天窗（否则要等语音播完的 turn_done）
             self._finish_stream(str(event.get("text") or ""))
             self._final_text_done = True
+        elif kind == "update_progress":
+            self.chat.append_system(str(event.get("text") or ""))
+        elif kind == "update_checked":
+            self._update_busy = False
+            info = dict(event.get("info") or {})
+            if not info.get("ok"):
+                err = str(info.get("error") or "未知错误")
+                self.chat.append_system(f"检查更新失败：{err}")
+                QMessageBox.warning(self.chat, "检查更新失败", err)
+            elif not info.get("is_newer"):
+                cur = str(info.get("current") or "?")
+                self.chat.append_system(f"检查更新：已是最新版本（{cur}）。")
+                QMessageBox.information(self.chat, "检查更新",
+                                        f"当前已是最新版本：v{cur}")
+            else:
+                latest = str(info.get("latest") or "?")
+                notes = str(info.get("notes") or "").strip()
+                if len(notes) > 1200:
+                    notes = notes[:1200] + "…"
+                text = f"发现新版本 v{latest}（当前 v{info.get('current')}）。\n\n{notes}\n\n" \
+                       "现在下载并迁移旧数据吗？\n" \
+                       "会迁移：聊天/关系库、config、语音包、ASR/模型运行时、日志缓存；\n" \
+                       "不会迁移：旧版模型包（resources/models_patched）。"
+                answer = QMessageBox.question(
+                    self.chat, "发现新版本", text,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                if answer == QMessageBox.StandardButton.Yes:
+                    self._update_busy = True
+                    self.chat.append_system(
+                        f"开始更新到 v{latest}：下载 → SHA256 校验 → 解压新目录 → 迁移旧数据…")
+                    self._submit_coro(self.integration.apply_update(info), "apply_update")
+                else:
+                    self.chat.append_system(f"已取消更新到 v{latest}。")
+        elif kind == "update_done":
+            self._update_busy = False
+            res = dict(event.get("result") or {})
+            if res.get("ok"):
+                target = str(res.get("target") or "")
+                report = str(res.get("report_path") or "")
+                self.chat.append_system(
+                    f"更新完成：v{res.get('version')} 已准备在 {target}\n迁移报告：{report}")
+                answer = QMessageBox.question(
+                    self.chat, "更新完成",
+                    f"新版本已下载并迁移旧数据：\n{target}\n\n"
+                    "现在打开新版本并退出当前版本吗？\n"
+                    "（旧目录保留，可回滚；迁移报告见 _data/update/）",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes)
+                if answer == QMessageBox.StandardButton.Yes:
+                    try:
+                        from host import update as updater
+                        updater.launch_new_after_exit(target, os.getpid())
+                        self.chat.append_system("正在退出当前版本并启动新版本…")
+                        self.on_quit()
+                    except Exception as exc:                  # noqa: BLE001
+                        QMessageBox.warning(self.chat, "启动新版本失败",
+                                            f"{exc}\n请手动打开：{target}")
+            else:
+                err = str(res.get("error") or "未知错误")
+                report = str(res.get("report_path") or "")
+                self.chat.append_system(f"更新失败：{err}\n迁移报告：{report}")
+                QMessageBox.critical(
+                    self.chat, "更新失败",
+                    f"{err}\n\n失败现场已保留，报告：\n{report}\n"
+                    "可重试；旧版本目录未改动。")
         elif kind == "turn_done":
             self._turn_done_count += 1
             outcome = str(event.get("outcome") or "")
@@ -1105,6 +1209,18 @@ class UiBridge:
         self._focus_chat(reason)
 
     # -- 新聊天（task-22）--------------------------------------------------
+    def on_check_update(self) -> None:
+        """聊天窗「检查更新」按钮 → 显式查询 GitHub（不后台轮询）。"""
+        if self._update_busy:
+            self.chat.append_system("正在检查或下载更新，请稍候…")
+            return
+        if self.integration is None:
+            QMessageBox.warning(self.chat, "检查更新", "后端尚未就绪，请稍后再试。")
+            return
+        self._update_busy = True
+        self.chat.append_system("正在检查 GitHub 最新版本…")
+        self._submit_coro(self.integration.check_update(), "check_update")
+
     def on_new_chat(self) -> None:
         """聊天窗「新聊天」按钮 → 后端 ``Integration.start_new_conversation()``（asyncio 线程）。
 

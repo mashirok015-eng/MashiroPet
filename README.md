@@ -22,6 +22,7 @@
 | 语音·听 | 常听 ASR（SenseVoice CPU 默认 / faster-whisper 回退）、VAD 判停、可选 KWS 唤醒词、用户话术上屏、回合期间暂停采集 |
 | 感知 / 主动 | 前台窗口/进程/空闲感知、情景段落、主动问候规则（morning / water / sedentary / late_night / bedtime / startup / return）、本地零 token 判定 |
 | 界面 | 聊天窗、记忆库窗、设置窗（部分）、日志看板（live_server） |
+| 更新 | 聊天窗「检查更新」：GitHub Release 查询 → SHA256 校验 → 解压新目录 → 旧数据迁移（不含旧模型包）→ 迁移报告 |
 | 工程 | host + pet 双进程、单实例守卫、跨进程契约 v3、完整测试与自检脚本、日志落盘 |
 
 ---
@@ -60,7 +61,7 @@
 ## 快速开始
 
 > **从 GitHub 下载的用户**：有两种用法
-> 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.0.4-win64-portable.zip`，
+> 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.1.0-win64-portable.zip`，
 >    解压 → 双击 **`1-启动与设置.cmd`**（向导 1→5 步：填 API key、导入模型/语音包、GSV、ASR）→
 >    点「✅ 启动桌宠」；以后每次双击 **`1-启动与设置.cmd`** 再点绿色按钮，要语音先双击 **`3-启动语音.cmd`**，
 >    只换 key 双击 **`4-换API.cmd`**。

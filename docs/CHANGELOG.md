@@ -1,9 +1,25 @@
 # 版本日志（CHANGELOG）
 
 本文件是**仓库内**的版本历史；`dist/release/RELEASE-NOTES.md` 是随 Release 上传的发布说明（不进 git）。
-版本号与 git tag 对应：`v1.0.0` → `v1.0.4`。
+版本号与 git tag 对应：`v1.0.0` → `v1.1.0`。
 
 ---
+
+## v1.1.0（2026-12-02）
+
+**显式检查更新 + 旧数据迁移**
+
+- 聊天窗新增 **「检查更新」** 按钮（不后台轮询）：查 GitHub `releases/latest`，发现新版本后提示版本号/更新说明；
+- 用户确认后：下载便携 zip → 校验 `SHA256SUMS.txt` → 解压到**旧目录旁边的新目录**
+  （`MashiroPet-<ver>-win64-portable/`，旧目录保留可回滚）→ 迁移旧数据；
+- 迁移白名单：`config.json`、`API-KEY.txt`、`data/`（聊天/关系库）、`_data/`（日志/缓存，排除 update）、
+  `resources/tts/voices.json` + `resources/tts/models/`、`resources/audio_reference/`、
+  `resources/asr/`、`asr-enabled.txt`、`gsv-dir.txt`；
+- **不迁移** `resources/models_patched/`（旧版少素材的模型包不带走，需用新版模型包）；
+- 每一步写 `_data/update/update-<ts>.json`（下载量/SHA256/解压/逐项迁移/错误）；失败保留 staging 与报告；
+- 更新完成后可一键「打开新版本并退出当前版本」（PowerShell 等旧进程退出后再启动，避开单实例互斥）。
+
+便携包：`MashiroPet-1.1.0-win64-portable.zip`（大小以 Release 为准）。
 
 ## v1.0.4（2026-12-02）
 

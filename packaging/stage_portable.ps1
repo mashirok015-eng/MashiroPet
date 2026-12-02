@@ -158,6 +158,10 @@ if (-not (Test-Path -LiteralPath $apiCmdSrc)) { throw "missing 换API.cmd : $api
 Copy-Item -LiteralPath $apiCmdSrc -Destination (Join-Path $StageDir "4-换API.cmd") -Force
 Write-Host "api-key changer staged"
 
+# 5c) version marker: updater reads this (portable root) instead of git metadata
+[IO.File]::WriteAllText((Join-Path $StageDir "VERSION"), "$Version`n", (New-Object Text.UTF8Encoding($false)))
+Write-Host "VERSION staged: $Version"
+
 # 6) zip
 $stageMb = [math]::Round(((Get-ChildItem $StageDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
 Write-Host "stage size: $stageMb MB"
