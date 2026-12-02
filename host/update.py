@@ -24,6 +24,7 @@ import sys
 import time
 import urllib.request
 import zipfile
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
 
@@ -398,8 +399,8 @@ def apply_update(app_root: Path | str, info: dict[str, Any],
         shutil.copytree(app_dir, target)
         report["new_root"] = str(target)
         report["steps"].append({"item": "extract", "status": "ok", "target": str(target)})
-        if not (target / "VERSION").is_file():
-            (target / "VERSION").write_text(str(info.get("latest") or "") + "\n", encoding="utf-8")
+        # 以 Release 版本号为准（防止包内 VERSION 过期/本地测试包）
+        (target / "VERSION").write_text(str(info.get("latest") or "") + "\n", encoding="utf-8")
         if progress:
             progress("migrate_start", 0, 0)
         migrate_data(old_root, target, report)
@@ -409,6 +410,11 @@ def apply_update(app_root: Path | str, info: dict[str, Any],
         report["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         result.update(ok=True, target=str(target), version=str(info.get("latest") or ""),
                       steps=report.get("steps") or [])
+        # 成功后清掉本次下载/解压临时文件（失败才保留现场）
+        with suppress(Exception):
+            shutil.rmtree(staging)
+        with suppress(Exception):
+            zip_path.unlink()
     except Exception as exc:                                # noqa: BLE001
         report["error"] = str(exc)
         result["error"] = str(exc)
