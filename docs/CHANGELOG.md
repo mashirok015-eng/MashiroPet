@@ -12,10 +12,14 @@
 - 暖纸控制台 P0：token/全局 QSS（sakura 品牌色，`theme_forge` 生成）、聊天窗 980×700、
   设置事务落盘 + 服装下拉、记忆库双栏卡片、气泡自适应/6 行/置顶/隐私、控制台动作/表情预览
   （单个 `.mtn`，10 秒后恢复 `idle01 + smile01`）。
-- 验证：全量 63/63；预览包 `dist/eval/MashiroPet-1.2.0-ui-preview5`。\n- 修复：设置服装列表与右键同源（复用 pet.modelinfo，支持 *.model3.json）。\n- 修复：设置保存服装后**立即**走右键同款换装流程（隐藏/重载/重裁/稳定性回滚）。\n- 修复：服装下拉弹层浅色可读、设置同步右键换装、pet 连续崩溃第二次回退常服。
+- 验证：全量 63/63；预览包 `dist/eval/MashiroPet-1.2.0-ui-preview5`。
+- 修复：设置服装列表与右键同源（复用 pet.modelinfo，支持 *.model3.json）。
+- 修复：设置保存服装后**立即**走右键同款换装流程（隐藏/重载/重裁/稳定性回滚）。
+- 修复：服装下拉弹层浅色可读、设置同步右键换装、pet 连续崩溃第二次回退常服。
 - 详细进展/下一步/来源：见 [`docs/PROGRESS.md`](PROGRESS.md) 2026-12-07 条；UI 规格见
   [`docs/design-ui-console.md`](design-ui-console.md)。
-- 日志：启动时按 14 天/256MB 清理运行日志；新增 `tools/ops_log.py` 项目操作审计（90 天）。\n- 未发版；v1.1.0 仍为 GitHub 最新 Release。
+- 日志：启动时按 14 天/256MB 清理运行日志；新增 `tools/ops_log.py` 项目操作审计（90 天）。
+- 未发版；v1.1.0 仍为 GitHub 最新 Release。
 
 ---
 
