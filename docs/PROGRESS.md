@@ -1,6 +1,6 @@
 ## 2026-12-07 晚 · 日志保留 + 操作审计（预览 `1.2.0-ui-preview3`，未发布）
 
-**commit**：待提交（基于 `5074f4e`）
+**commit**：`c27b130`（基于 `5074f4e`）
 
 ### 本轮完成
 
@@ -18,7 +18,7 @@
 ### 验证
 
 - `test_log_retention.py` **ALL PASS（16 项）**；`test_logging_s6.py` **ALL PASS（7 项）**。
-- 全量回归：见 `_data/ops-regression.md`（本轮 63 项）。
+- 全量回归 62 项：61 PASS + `test_tts_recovery` 一次时序 flake（单跑 10/10 PASS）；见 `_data/ops-regression.md`。
 
 ### 下一步
 
