@@ -9,7 +9,7 @@
 ## 0. 一句话现状
 
 MashiroPet 已是可日常运行的 PySide6 host + Qt/Live2D pet 双进程应用；**v1.1.0 已发 GitHub Release**。
-当前仓库在 `main` 上，比 `origin/main` **领先 15 个本地 commit**（尚未 push），最新一轮是 UI P0/P1 +
+当前仓库在 `main` 上，比 `origin/main` **领先 16 个本地 commit**（尚未 push），最新一轮是 UI P0/P1 +
 设置换装 + 日志基础设施。最新本地预览包是 **`dist/eval/MashiroPet-1.2.0-ui-preview5`**（71 套服装），
 **不是** GitHub 发布版；GitHub 最新 Release 仍是 `v1.1.0`。
 
@@ -25,7 +25,7 @@ git remote -v               # origin = https://github.com/mashirok015-eng/Mashir
 .\.venv\Scripts\python.exe -X utf8 tools\run_all_tests.py --md _data\handoff-regression.md
 ```
 
-- HEAD（写此文件时）：`2742613`（`docs: 修正 CHANGELOG 换行`）；后面可能还有交接 commit，以 `git log` 为准。
+- HEAD（写此文件时）：`3bf8d60`（docs: 新增新会话交接）；以 `git log` 为准。
 - 全量回归最近一次：**63/63 PASS**（`_data/preview5-regression.md`）。
 - 环境：Windows，项目 venv：`D:\MashiroPet\.venv\Scripts\python.exe`（3.12）。
 - **不要用 DSH 共享解释器**（缺 PySide6/lupa），只用项目 venv。

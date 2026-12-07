@@ -1,3 +1,14 @@
+## 2026-12-07 · 新会话交接文件
+
+**commit**：`3bf8d60`
+
+- 新增 `docs/HANDOFF-NEXT-SESSION.md`：先读文件、九工作流/文件所有权、故障排查、智能体派活模板、
+  GitHub 代码/Release 发布流程、用户偏好与第一小时清单。
+- README/PROGRESS 增加入口；旧 `HANDOFF.md`/`HANDOVER-LEAD.md` 明确标注为历史资料。
+- 来源：`docs/task-cards.md` §2/§4（九工作流边界）、`docs/GITHUB-RELEASE-GUIDE.md`、
+  `packaging/stage_portable.ps1`、`tools/release_preflight.py`、当前 `git remote -v`/`git log`。
+
+---
 ## 2026-12-07 晚 · 服装列表口径对齐（预览 `1.2.0-ui-preview5`，未发布）
 
 **commit**：`002d388`（基于 `2db73dc`）
