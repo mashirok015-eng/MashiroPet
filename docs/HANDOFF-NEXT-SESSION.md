@@ -20,11 +20,15 @@ MashiroPet 已是可日常运行的 PySide6 host + Qt/Live2D pet 双进程应用
 
 ```powershell
 cd D:\MashiroPet
-git status --short          # 应只有 friend_research_20261129_v2.zip 未跟踪
+git status --short          # 除 friend zip 外，可能还有 3 个先前未提交文件，见下
 git log --oneline -8
 git remote -v               # origin = https://github.com/mashirok015-eng/MashiroPet.git
 .\.venv\Scripts\python.exe -X utf8 tools\run_all_tests.py --md _data\handoff-regression.md
 ```
+
+> **写此文件时工作树并非完全干净**：`pet/main.py`、`tests/test_proactive_s5.py`、
+> `tests/test_senses_s5.py` 有未提交修改（不是本交接文件产生的）。新会话先看 `git diff`
+> 判断它们是否属于未完成工作，不要直接 commit，也不要盲目回滚。
 
 - HEAD（写此节时）：`46c31f5`（docs: 交接说明 ahead 以命令为准）；每次提交都会变，以 `git log` 为准。
 - 全量回归最近一次：**63/63 PASS**（`_data/preview5-regression.md`）。
