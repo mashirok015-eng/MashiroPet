@@ -1,3 +1,40 @@
+## 2026-12-07 晚 · 服装列表口径对齐（预览 `1.2.0-ui-preview5`，未发布）
+
+**commit**：`002d388`（基于 `2db73dc`）
+
+### 根因
+
+设置下拉的 `scan_costume_slugs` 只认 `model.json`；右键菜单/运行时
+`pet.modelinfo.list_costumes` 同时认 `model.json` **和 `*.model3.json`**。
+本机当前 71 套都带 model.json，所以 71=71 看不出差异；但 model3 服装包/新包会漏项。
+
+### 修复
+
+- `host/ui/settings.py` 的 `scan_costume_slugs` / `costume_options` 直接复用
+  `pet.modelinfo.list_costumes` / `list_costume_entries`（与右键菜单同源；
+  slug、*.model3.json、symlink/junction、中文标签全部同一套规则）。
+- tooltip 改为「与右键菜单同源：model.json 或 *.model3.json」。
+- 新增测试：只有 `model3_only.model3.json` 的服装必须出现在下拉且显示中文标签。
+
+### 验证
+
+- `tests/test_settings_costume_combo.py` **32/32 PASS**（含新增 2 项）。
+- 真实仓库对比：settings 71 / pet 71，双向差集为空。
+- 预览包：`dist/eval/MashiroPet-1.2.0-ui-preview5`。
+
+### 下一步
+
+- 若仍有缺项：确认服装目录是否有 `model.json`/`*.model3.json`（扫描只认这两种清单）；
+  只有 `.zst` 的归档当前右键也不列出，需要另开安装/枚举任务。
+- P1 UI 继续。
+
+### 来源
+
+- `pet/modelinfo.py::list_costumes/list_costume_entries`、
+  `host/ui/settings.py::costume_options`、`tests/test_settings_costume_combo.py`
+- 对比命令：`costume_options()` vs `list_costume_entries()`（71/71，差集空）
+
+---
 ## 2026-12-07 晚 · 设置服装即时换装（预览 `1.2.0-ui-preview4`，未发布）
 
 **commit**：`5181938`（基于 `84147fc`）
