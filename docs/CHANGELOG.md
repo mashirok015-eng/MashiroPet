@@ -7,12 +7,12 @@
 
 ---
 
-## Unreleased（UI 预览 `1.2.0-ui-preview2`，2026-12-07）
+## Unreleased（UI 预览 `1.2.0-ui-preview3`，2026-12-07）
 
 - 暖纸控制台 P0：token/全局 QSS（sakura 品牌色，`theme_forge` 生成）、聊天窗 980×700、
   设置事务落盘 + 服装下拉、记忆库双栏卡片、气泡自适应/6 行/置顶/隐私、控制台动作/表情预览
   （单个 `.mtn`，10 秒后恢复 `idle01 + smile01`）。
-- 验证：全量 61/61；预览包 `dist/eval/MashiroPet-1.2.0-ui-preview2`。
+- 验证：全量 61/61；预览包 `dist/eval/MashiroPet-1.2.0-ui-preview3`。\n- 修复：服装下拉弹层浅色可读、设置同步右键换装、pet 连续崩溃第二次回退常服。
 - 详细进展/下一步/来源：见 [`docs/PROGRESS.md`](PROGRESS.md) 2026-12-07 条；UI 规格见
   [`docs/design-ui-console.md`](design-ui-console.md)。
 - 未发版；v1.1.0 仍为 GitHub 最新 Release。
