@@ -10,6 +10,7 @@
 
 > 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.1.0）。
 > 每轮进展与下一步：[docs/PROGRESS.md](docs/PROGRESS.md)（含来源/commit/验证/后续方向）。
+> 新会话交接：[docs/HANDOFF-NEXT-SESSION.md](docs/HANDOFF-NEXT-SESSION.md)（九工作流/排查/派活/GitHub 发布）。
 
 ---
 

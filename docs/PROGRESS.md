@@ -20,6 +20,7 @@
 
 - `tests/test_settings_costume_combo.py` **32/32 PASS**（含新增 2 项）。
 - 真实仓库对比：settings 71 / pet 71，双向差集为空。
+- 全量回归 **63/63 PASS**（`_data/preview5-regression.md`）。
 - 预览包：`dist/eval/MashiroPet-1.2.0-ui-preview5`。
 
 ### 下一步
