@@ -25,6 +25,7 @@ BusClient.run()  ──读到消息──▶ Mailbox.put(env)
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
@@ -40,6 +41,16 @@ from .modelinfo import ModelManifest, load_manifest
 from .render.protocol import Renderer, ViewParams
 
 log = logging.getLogger("pet.bridge")
+
+
+def _text_fingerprint(text: str) -> tuple[int, str]:
+    """日志用正文指纹：**只**返回长度与 sha256 前 8 位，绝不返回正文。
+
+    气泡正文属于用户隐私（可能包含聊天内容）；bridge 与 ``pet.bubble`` 的日志都只记指纹。
+    这里不 import ``pet.bubble``（那会把 PySide6 拉进 headless 路径）。
+    """
+    raw = str(text or "")
+    return len(raw), hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
 
 
 def _default_expression(manifest: ModelManifest | None) -> str:
@@ -496,11 +507,15 @@ class PetBridge:
             text = str(payload.get("text") or "")
             ttl_ms = int(payload.get("ttl_ms") or 6000)
             mode = str(payload.get("mode") or "replace")
+            # 隐私：正文绝不进日志；只记 len(text) + sha256 前 8 位。
+            text_len, digest = _text_fingerprint(text)
             if self.bubble is not None:
                 self.bubble.show_text(text, ttl_ms, mode)
-                log.info("bubble ttl=%dms mode=%s text=%r", ttl_ms, mode, text[:40])
+                log.info("bubble ttl=%dms mode=%s len=%d sha256=%s",
+                         ttl_ms, mode, text_len, digest)
             else:
-                log.warning("收到 pet.bubble 但没有 bubble sink —— 用户会看不到气泡：%r", text)
+                log.warning("收到 pet.bubble 但没有 bubble sink —— 用户会看不到气泡"
+                            "（len=%d sha256=%s）", text_len, digest)
         elif mtype == Msg.PET_PREVIEW:
             self._handle_preview(payload)
         elif mtype == Msg.PET_STATE_QUERY:

@@ -1,26 +1,28 @@
 # -*- coding: utf-8 -*-
-"""设置窗地基（task-16 / HANDOVER §A5 批次 A）：QDialog + 6 页导航 + 字段 schema + 草稿模型。
+"""设置窗（v1.1.0 P0）：六页导航 + 卡片页 + 草稿校验 + 经 UiBridge 事务落盘。
 
-本轮（M5 批次 A 第一批切片）范围
---------------------------------
-* **框架**：左侧页列表（6 项：角色与模型 / LLM / 语音 / 感知与主动 / 聊天与显示 / 关于），
-  右侧表单区；字段 schema（类型/范围/选项/默认值/是否需重启）；校验；恢复本页默认；保存/取消。
-  **本批实现 3 页**（角色与模型 / LLM / 语音），其余 3 页在列表里占位、不可点（批次 B）。
-* **草稿模型（Lead 硬约束）**：打开时从 :class:`shared.config.ConfigManager` **只读**加载快照；
-  编辑只改控件；点「保存草稿」→ 校验 → 产出 payload 交给 ``on_save`` 回调（同时发
-  ``saved(dict)`` 信号）→ 关窗。**本模块从不写 config.json，也不调 cfg.set()/cfg.save()**；
-  持久化 + 运行时 apply 属于下一批接线任务（需要 host/ui/app.py 里 UiBridge 的一行 connect，
-  那不在本任务写作用域——见 ``docs/progress-S6.md`` §8.16「待接线」）。
+职责边界
+--------
+* **本模块从不写 config.json**：打开时从 :class:`shared.config.ConfigManager` 只读加载快照；
+  编辑只改控件；保存 → 校验 → 产出 payload 交给 ``on_save`` 回调（同时发 ``saved(dict)``
+  信号）。**落盘由接线侧** ``host/ui/app.py::UiBridge.on_settings_saved`` 用
+  ``ConfigManager`` **事务写**（``set_many`` 优先，退化为逐项 ``set`` + 一次 ``save``），
+  失败回滚、不部分写。本模块不调 ``cfg.set()/cfg.save()``。
+* **不做运行时 apply**：需要重启的字段在 schema 里标 ``needs_restart``，payload 里带
+  ``needs_restart``；接线侧只提示「需重启后生效」，不伪造即时生效。
+* **视觉**：980×700（最小 760×560）；左侧 208px 导航卡片 + 右侧内容卡片；页脚脏状态。
+  颜色/尺度只来自 ``host/ui/tokens.py`` 的全局 QSS + ``role`` / ``variant`` / ``tone``
+  属性选择器，本文件**不写裸色值、不写页级样式表**。
 * **6 个待用户拍板点本轮不实现**，只在 :data:`PENDING_DECISIONS` 与字段 ``pending``/``help``
   里标注：主题 / 全局热键方案 / 即时生效边界 / 打包 / 崩溃恢复 / 清空历史语义。
 
-payload 结构（version=1；接线任务按此消费）::
+payload 结构（version=1；接线侧按此消费）::
 
     {
       "k": "settings_save", "version": 1, "source": "host.ui.settings",
-      "draft_only": True,                                  # 明确：本模块未落盘
+      "draft_only": True,                                  # 本模块自身未落盘（由 on_save 落盘）
       "changed": {"brain.model": "deepseek-chat", ...},    # 只含相对「打开时快照」变更的键
-      "values": {…本批 3 页全部键的当前值…},                # 便于接线侧直接 apply
+      "values": {…本批 3 页全部键的当前值…},                # 便于接线侧直接写入/apply
       "needs_restart": ["brain.model", ...],               # changed 中 schema 标「需重启」的键
       "pages": ["character", "llm", "voice"],
     }
@@ -45,7 +47,6 @@ if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
 from PySide6.QtCore import Qt, Signal                                    # noqa: E402
-from PySide6.QtGui import QColor, QPalette                               # noqa: E402
 from PySide6.QtWidgets import (                                          # noqa: E402
     QCheckBox,
     QComboBox,
@@ -58,6 +59,7 @@ from PySide6.QtWidgets import (                                          # noqa:
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -67,6 +69,7 @@ from PySide6.QtWidgets import (                                          # noqa:
     QWidget,
 )
 
+from host.ui.tokens import SPACING                                       # noqa: E402
 from shared.config import DEFAULTS, ConfigManager                        # noqa: E402
 
 log = logging.getLogger("host.ui.settings")
@@ -86,69 +89,14 @@ __all__ = [
     "validate_values",
 ]
 
-# --------------------------------------------------------------------------- #
-# 配色：与 host/ui/chat.py（D-006e）同一套浅底深字，**显式写色**防 Windows 深色主题白底白字
-# --------------------------------------------------------------------------- #
-TEXT_COLOR = QColor("#243b55")
-BASE_COLOR = QColor("#ffffff")
-PLACEHOLDER_COLOR = QColor("#9b7c8b")
-HIGHLIGHT_COLOR = QColor("#f4b8d3")
-HIGHLIGHTED_TEXT_COLOR = QColor("#243b55")
-ERROR_COLOR = QColor("#c62839")
-
-_STYLE = """
-QDialog#SettingsDialog { background: #fdf7fa; }
-QLabel#SettingsTitle { color: #a8507e; font-size: 18px; font-weight: bold; }
-QLabel#SettingsSubtitle { color: #7a5b68; font-size: 12px; }
-QLabel#SettingsSection { color: #a8507e; font-size: 13px; font-weight: bold; padding-top: 8px; }
-QLabel#SettingsHint { color: #9b7c8b; font-size: 11px; }
-QListWidget#SettingsPages {
-    background: #ffffff; color: #243b55;
-    border: 1px solid #f0cfe0; border-radius: 10px; padding: 4px;
-    font-size: 14px;
-}
-QListWidget#SettingsPages::item { padding: 8px 10px; border-radius: 8px; }
-QListWidget#SettingsPages::item:selected { background: #f4b8d3; color: #243b55; }
-QListWidget#SettingsPages::item:disabled { color: #b9a3ac; }
-QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit {
-    background: #ffffff; color: #243b55;
-    border: 1px solid #e9b9cf; border-radius: 6px; padding: 4px 6px; font-size: 13px;
-}
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
-    border: 1px solid #d16d9e;
-}
-QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {
-    color: #b9a3ac; background: #f8eef3;
-}
-QCheckBox { color: #243b55; font-size: 13px; }
-QPushButton {
-    background: #ffffff; color: #a8507e;
-    border: 1px solid #e9b9cf; border-radius: 10px; padding: 7px 14px; font-size: 13px;
-}
-QPushButton:hover { background: #fdeef5; }
-QPushButton#SettingsSave {
-    background: #e586b3; color: white; border: none;
-    border-radius: 10px; padding: 8px 18px; font-size: 14px;
-}
-QPushButton#SettingsSave:hover { background: #d16d9e; }
-QPushButton#SettingsProbe:disabled { color: #b9a3ac; border-color: #eedbe5; }
-"""
-
-
-def _apply_light_palette(widget: QWidget) -> None:
-    """给控件设显式浅色 QPalette（D-006e 同类问题：系统深色主题下白底白字）。"""
-    palette = widget.palette()
-    palette.setColor(QPalette.ColorRole.Window, QColor("#fdf7fa"))
-    palette.setColor(QPalette.ColorRole.WindowText, TEXT_COLOR)
-    palette.setColor(QPalette.ColorRole.Base, BASE_COLOR)
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#fdf7fa"))
-    palette.setColor(QPalette.ColorRole.Text, TEXT_COLOR)
-    palette.setColor(QPalette.ColorRole.Button, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.ButtonText, TEXT_COLOR)
-    palette.setColor(QPalette.ColorRole.PlaceholderText, PLACEHOLDER_COLOR)
-    palette.setColor(QPalette.ColorRole.Highlight, HIGHLIGHT_COLOR)
-    palette.setColor(QPalette.ColorRole.HighlightedText, HIGHLIGHTED_TEXT_COLOR)
-    widget.setPalette(palette)
+#: 窗口尺寸（design-ui-console §2.3：设置窗 980×700，最小 760×560）
+WINDOW_SIZE = (980, 700)
+MINIMUM_SIZE = (760, 560)
+#: 左侧导航固定宽度（design-ui-console §2.3：208px）
+NAV_WIDTH = 208
+#: 页脚脏状态文案（验收关键词；改文案要同步测试）
+DIRTY_TEXT = "有未保存更改"
+CLEAN_TEXT = "没有未保存的更改"
 
 
 # --------------------------------------------------------------------------- #
@@ -159,8 +107,8 @@ PENDING_DECISIONS: tuple[dict[str, str], ...] = (
         "key": "theme",
         "title": "主题（浅色 / 深色双主题）",
         "status": "待用户拍板",
-        "note": "现有深色模式适配是写死「浅底深字」（D-006e 真机 P0 修复）。本批不读 ui.theme、"
-                "不做双主题；要做需重做样式体系，等用户拍板。",
+        "note": "全局 QSS 已按 ui.theme 支持 light/dark（host/ui/theme.py），但设置页**未暴露**主题"
+                "切换项；是否加入本页、默认值/跟随系统口径等用户拍板。",
     },
     {
         "key": "hotkey",
@@ -173,8 +121,8 @@ PENDING_DECISIONS: tuple[dict[str, str], ...] = (
         "key": "apply_boundary",
         "title": "设置「即时生效」边界",
         "status": "待用户拍板",
-        "note": "v1 事实：LLM/ASR/TTS/模型配置都在启动时读取一次 → 本批字段标「（需重启）」；"
-                "是否做运行时重建（多写 lifecycle + 回归）等拍板。本批保存**只产 payload**，不做 apply。",
+        "note": "v1.1.0 P0 已接事务落盘；LLM/ASR/TTS/模型仍只在启动时读取一次 → 字段标「（需重启）」。"
+                "保存**不做运行时重建/apply**（不伪造即时生效）；是否做多写 lifecycle + 回归等拍板。",
     },
     {
         "key": "pack",
@@ -290,7 +238,8 @@ PAGES: tuple[Page, ...] = (
             Field("brain.aux_model", "aux_model", "str", placeholder="空 = 同 model",
                   help="提炼/翻译用的小模型。"),
             Field("brain.api_key", "api_key", "secret",
-                  help="DeepSeek key 以 sk- 开头（35 字符左右）。本批只进草稿 payload，**不写盘**。"),
+                  help="DeepSeek key 以 sk- 开头（35 字符左右）。保存时清洗并写入 config.json；"
+                       "写盘失败会回滚、原值保留。"),
             Field("brain.api_mode", "api_mode", "choice", choices=API_MODES, section="行为",
                   help="chat_completions（DeepSeek 默认） / responses。"),
             Field("brain.thinking", "thinking（推理模式）", "bool",
@@ -316,7 +265,8 @@ PAGES: tuple[Page, ...] = (
             Field("voice.enabled", "启用语音输出", "bool", section="TTS",
                   help="关闭 = 走「只出文字」降级。"),
             Field("voice.mute", "静音（口型照发、不写声卡）", "bool", needs_restart=False,
-                  help="现有运行时 apply 在托盘「静音」路径（apply_mute_runtime）；本窗保存仍只产 payload。"),
+                  help="保存写入 config.json；托盘「静音」仍走 apply_mute_runtime 即时切换，"
+                       "设置保存本身不做运行时 apply。"),
             Field("voice.speed", "语速", "float", minimum=0.5, maximum=2.0, step=0.05,
                   help="GSV 合成语速。"),
             Field("voice.playback_mode", "播放模式", "choice", choices=PLAYBACK_MODES,
@@ -473,12 +423,12 @@ class _SecretRow(QWidget):
         self.edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.edit.setPlaceholderText(field.placeholder or "（未设置）")
         self.reveal_button = QPushButton("显示", self)
+        self.reveal_button.setProperty("variant", "ghost")
         self.reveal_button.setCheckable(True)
         self.reveal_button.setFixedWidth(64)
         self.reveal_button.toggled.connect(self._on_reveal_toggled)
         row.addWidget(self.edit, 1)
         row.addWidget(self.reveal_button)
-        _apply_light_palette(self.edit)
 
     def _on_reveal_toggled(self, checked: bool) -> None:
         self.edit.setEchoMode(QLineEdit.EchoMode.Normal if checked
@@ -511,14 +461,12 @@ def _build_editor(field: Field) -> tuple[QWidget, Callable[[], Any], Callable[[A
     """按 kind 造控件，返回 (widget, getter, setter)。"""
     if field.kind == "bool":
         box = QCheckBox(f"{field.label}（需重启）" if field.needs_restart else field.label)
-        _apply_light_palette(box)
         return box, (lambda: bool(box.isChecked())), (lambda value: box.setChecked(bool(value)))
 
     if field.kind == "int":
         spin = QSpinBox()
         spin.setRange(int(field.minimum), int(field.maximum))
         spin.setSingleStep(max(1, int(field.step)))
-        _apply_light_palette(spin)
         return (spin,
                 (lambda: int(spin.value())),
                 (lambda value: spin.setValue(int(float(value or 0)))))
@@ -528,7 +476,6 @@ def _build_editor(field: Field) -> tuple[QWidget, Callable[[], Any], Callable[[A
         spin.setRange(float(field.minimum), float(field.maximum))
         spin.setDecimals(int(field.decimals))
         spin.setSingleStep(float(field.step))
-        _apply_light_palette(spin)
         return (spin,
                 (lambda: float(spin.value())),
                 (lambda value: spin.setValue(float(value or 0.0))))
@@ -536,7 +483,6 @@ def _build_editor(field: Field) -> tuple[QWidget, Callable[[], Any], Callable[[A
     if field.kind == "choice":
         combo = QComboBox()
         combo.addItems([str(choice) for choice in field.choices])
-        _apply_light_palette(combo)
 
         def _set_choice(value: Any) -> None:
             text = str(value if value is not None else "")
@@ -560,7 +506,6 @@ def _build_editor(field: Field) -> tuple[QWidget, Callable[[], Any], Callable[[A
         editor = QPlainTextEdit()
         editor.setPlaceholderText(field.placeholder)
         editor.setFixedHeight(96)
-        _apply_light_palette(editor)
         return (editor,
                 (lambda: str(editor.toPlainText())),
                 (lambda value: editor.setPlainText("" if value is None else str(value))))
@@ -569,7 +514,6 @@ def _build_editor(field: Field) -> tuple[QWidget, Callable[[], Any], Callable[[A
     line = QLineEdit()
     line.setPlaceholderText(field.placeholder)
     line.setClearButtonEnabled(True)
-    _apply_light_palette(line)
     return (line,
             (lambda: str(line.text()).strip()),
             (lambda value: line.setText("" if value is None else str(value))))
@@ -579,15 +523,16 @@ def _build_editor(field: Field) -> tuple[QWidget, Callable[[], Any], Callable[[A
 # 设置窗
 # --------------------------------------------------------------------------- #
 class SettingsDialog(QDialog):
-    """设置窗（非模态）。**只读打开配置、只产出草稿 payload**，绝不写 config.json。
+    """设置窗（非模态）。只读打开配置、只产出 payload；落盘交给 ``on_save`` 接线侧。
 
     用法::
 
         dlg = SettingsDialog(cfg, on_save=handler)
         dlg.show()          # 非模态（测试/接线都别用 exec()）
 
-    接线任务（下一批）应把 ``on_save`` 接到「ConfigManager 事务写盘 + 各模块运行时 apply」，
-    并在 UiBridge 里把托盘 ``settings_opener`` 注入成 ``lambda: open_settings(cfg, on_save=...)``。
+    * 保存成功后关窗；``on_save`` 抛异常（例如事务写盘失败）时**保持打开**并把错误写进
+      页脚，原值由接线侧回滚；
+    * 自动化/测试可置 ``dlg.skip_discard_prompt = True`` 跳过「有未保存更改」确认框。
     """
 
     saved = Signal(dict)
@@ -597,15 +542,15 @@ class SettingsDialog(QDialog):
         cfg: Any,
         *,
         parent: QWidget | None = None,
-        on_save: Optional[Callable[[dict[str, Any]], None]] = None,
+        on_save: Optional[Callable[[dict[str, Any]], Any]] = None,
         llm_probe: Optional[Callable[[str, str, str], Any]] = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("SettingsDialog")
-        self.setWindowTitle("BandoriPet 设置（草稿模式）")
+        self.setWindowTitle("BandoriPet 设置")
         self.setModal(False)
-        self.resize(880, 620)
-        self.setMinimumSize(720, 480)
+        self.resize(*WINDOW_SIZE)
+        self.setMinimumSize(*MINIMUM_SIZE)
 
         self.cfg = cfg
         self._on_save = on_save if on_save is not None else log_draft_payload
@@ -613,6 +558,11 @@ class SettingsDialog(QDialog):
         self._cfg_path = getattr(cfg, "path", None)
         #: 打开时的只读快照（key → 值）；保存时用它算 changed
         self._initial: dict[str, Any] = {}
+        #: 编辑基线（控件值）；用于「有未保存更改」判定（保存成功后更新）
+        self._dirty_baseline: dict[str, Any] = {}
+        self._dirty = False
+        #: 自动化/测试可置 True，跳过关闭/取消时的「丢弃草稿」确认
+        self.skip_discard_prompt = False
         self._binders: dict[str, _Binder] = {}
         self._page_fields: dict[str, list[str]] = {}
         self._fields: dict[str, Field] = {
@@ -628,11 +578,12 @@ class SettingsDialog(QDialog):
             self._initial[key] = self._read_cfg(key)
 
         self._build_ui()
-        _apply_light_palette(self)
-        self.setStyleSheet(_STYLE)
+        self._wire_dirty_tracking()
+        self._dirty_baseline = self.field_values()
+        self._refresh_dirty()
         log.info(
-            "[settings] 设置窗已构造（草稿模式，只读打开）：cfg=%s 实现页=%s（共 %d 页）"
-            "字段=%d；本窗不写 config.json（持久化/运行时 apply 待接线）",
+            "[settings] 设置窗已构造（只读打开）：cfg=%s 实现页=%s（共 %d 页）"
+            "字段=%d；保存由 UiBridge 事务写盘，本窗自身不写 config.json",
             self._cfg_path, [page.key for page in _IMPLEMENTED_PAGES], len(PAGES),
             len(self._fields),
         )
@@ -650,25 +601,36 @@ class SettingsDialog(QDialog):
     # -- UI 构建 ----------------------------------------------------------
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(SPACING["lg"], SPACING["lg"],
+                                SPACING["lg"], SPACING["lg"])
+        root.setSpacing(SPACING["md"])
 
         title = QLabel("设置")
-        title.setObjectName("SettingsTitle")
+        title.setProperty("role", "h1")
         root.addWidget(title)
         subtitle = QLabel(
-            "草稿模式：打开时只读配置，编辑只改控件；点「保存草稿」产出 payload 交给回调，"
-            "本窗口不写 config.json（持久化接线待下一批；6 个方向待用户拍板，见页面内 ⏳ 标注）。"
+            "保存会写入 config.json（经 UiBridge 事务写，失败回滚、不部分写）。"
+            "标「需重启」的字段重启后生效；本窗不做运行时 apply。"
         )
-        subtitle.setObjectName("SettingsSubtitle")
+        subtitle.setProperty("role", "hint")
         subtitle.setWordWrap(True)
         root.addWidget(subtitle)
 
         body = QHBoxLayout()
-        body.setSpacing(10)
+        body.setSpacing(SPACING["lg"])
+        nav_card = QFrame()
+        nav_card.setObjectName("SettingsNavCard")
+        nav_card.setProperty("role", "card")
+        nav_card.setFixedWidth(NAV_WIDTH)
+        nav_layout = QVBoxLayout(nav_card)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(SPACING["sm"])
+        nav_title = QLabel("导航")
+        nav_title.setProperty("role", "h3")
+        nav_layout.addWidget(nav_title)
         self.pages = QListWidget()
         self.pages.setObjectName("SettingsPages")
-        self.pages.setFixedWidth(172)
+        self.pages.setFrameShape(QFrame.Shape.NoFrame)
         for page in PAGES:
             label = page.title if page.implemented else f"{page.title}（批次 B）"
             item = QListWidgetItem(label)
@@ -677,23 +639,32 @@ class SettingsDialog(QDialog):
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
                 item.setToolTip("本批只做 3 页（角色与模型 / LLM / 语音）；剩下 3 页在批次 B。")
             self.pages.addItem(item)
+        nav_layout.addWidget(self.pages, 1)
+        nav_hint = QLabel("保存后需重启的字段会明确提示")
+        nav_hint.setProperty("role", "caption")
+        nav_hint.setWordWrap(True)
+        nav_layout.addWidget(nav_hint)
 
         self.stack = QStackedWidget()
         for page in PAGES:
             self.stack.addWidget(self._build_page(page))
-        body.addWidget(self.pages)
+        body.addWidget(nav_card)
         body.addWidget(self.stack, 1)
         root.addLayout(body, 1)
 
         footer = QHBoxLayout()
-        self._status = QLabel("提示：改完点「保存草稿」；「取消」丢弃草稿。保存不会写 config.json。")
+        footer.setSpacing(SPACING["sm"])
+        self._status = QLabel(CLEAN_TEXT)
         self._status.setObjectName("SettingsStatus")
+        self._status.setProperty("role", "hint")
         self._status.setWordWrap(True)
-        self.set_status("提示：改完点「保存草稿」；「取消」丢弃草稿。保存不会写 config.json。")
         self.reset_button = QPushButton("恢复本页默认")
+        self.reset_button.setProperty("variant", "ghost")
         self.cancel_button = QPushButton("取消")
-        self.save_button = QPushButton("保存草稿")
+        self.cancel_button.setProperty("variant", "ghost")
+        self.save_button = QPushButton("保存")
         self.save_button.setObjectName("SettingsSave")
+        self.save_button.setProperty("variant", "primary")
         self.save_button.setDefault(True)
         footer.addWidget(self._status, 1)
         footer.addWidget(self.reset_button)
@@ -708,39 +679,46 @@ class SettingsDialog(QDialog):
         self.pages.setCurrentRow(0)
 
     def _build_page(self, page: Page) -> QWidget:
+        card = QFrame()
+        card.setProperty("role", "card")
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(0, 0, 0, 0)          # 内边距来自 tokens 的 card QSS
+        outer.setSpacing(SPACING["md"])
+
         if not page.implemented:
-            holder = QWidget()
-            layout = QVBoxLayout(holder)
-            label = QLabel(
+            title = QLabel(page.title)
+            title.setProperty("role", "empty-title")
+            body = QLabel(
                 f"「{page.title}」计划在批次 B 实现（{page.note}）。\n\n"
                 "本批（M5 批次 A 第一批切片）只做 3 页：角色与模型 / LLM / 语音。\n"
                 "缺口总表与顺序见 docs/progress-S6.md §8.15.2 / §8.16。"
             )
-            label.setObjectName("SettingsSubtitle")
-            label.setWordWrap(True)
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.addWidget(label)
-            return holder
+            body.setProperty("role", "empty-body")
+            body.setWordWrap(True)
+            body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            outer.addStretch(1)
+            outer.addWidget(title, 0, Qt.AlignmentFlag.AlignHCenter)
+            outer.addWidget(body, 0, Qt.AlignmentFlag.AlignHCenter)
+            outer.addStretch(1)
+            return card
 
-        container = QWidget()
-        outer = QVBoxLayout(container)
-        outer.setContentsMargins(0, 0, 0, 0)
+        title = QLabel(page.title)
+        title.setProperty("role", "h2")
+        outer.addWidget(title)
         note = QLabel(f"本页字段（{page.note}）。标「（需重启）」的字段 v1 只在启动时读取一次；"
-                      "即时生效边界待用户拍板，本窗保存只产草稿。")
-        note.setObjectName("SettingsSubtitle")
+                      "保存写入 config.json，重启后生效。")
+        note.setProperty("role", "hint")
         note.setWordWrap(True)
         outer.addWidget(note)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; }"
-                             "QScrollArea > QWidget > QWidget { background: transparent; }")
         host = QWidget()
         form = QFormLayout(host)
-        form.setContentsMargins(4, 6, 10, 6)
-        form.setVerticalSpacing(8)
-        form.setHorizontalSpacing(14)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setVerticalSpacing(SPACING["sm"])
+        form.setHorizontalSpacing(SPACING["md"])
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
 
@@ -749,7 +727,7 @@ class SettingsDialog(QDialog):
             if field.section and field.section != current_section:
                 current_section = field.section
                 section = QLabel(current_section)
-                section.setObjectName("SettingsSection")
+                section.setProperty("role", "h3")
                 form.addRow(section)
             editor, getter, setter = _build_editor(field)
             binder = _Binder(field, editor, getter, setter)
@@ -769,7 +747,7 @@ class SettingsDialog(QDialog):
                 form.addRow(label, editor)
                 if field.pending:
                     hint = QLabel("⏳ " + field.pending)
-                    hint.setObjectName("SettingsHint")
+                    hint.setProperty("role", "hint")
                     hint.setWordWrap(True)
                     form.addRow("", hint)
             binder.set_value(self._initial[field.key])
@@ -778,15 +756,17 @@ class SettingsDialog(QDialog):
 
         if page.key == "llm":
             outer.addWidget(self._build_probe_row())
-        return container
+        return card
 
     def _build_probe_row(self) -> QWidget:
         """LLM 连通性「测试连接…」——**只留接口**：本批不联网、不在 UI 线程跑真 probe。"""
         holder = QWidget()
         row = QHBoxLayout(holder)
-        row.setContentsMargins(4, 2, 10, 2)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING["sm"])
         self._probe_button = QPushButton("测试连接…")
         self._probe_button.setObjectName("SettingsProbe")
+        self._probe_button.setProperty("variant", "ghost")
         enabled = callable(self._llm_probe)
         self._probe_button.setEnabled(enabled)
         self._probe_button.setToolTip(
@@ -795,7 +775,7 @@ class SettingsDialog(QDialog):
         self._probe_result = QLabel(
             "未接线（接口已留）：接线任务注入 tools/set_llm.py::_probe 的**非阻塞**包装"
             if not enabled else "")
-        self._probe_result.setObjectName("SettingsHint")
+        self._probe_result.setProperty("role", "hint")
         self._probe_result.setWordWrap(True)
         self._probe_button.clicked.connect(self._on_probe_clicked)
         row.addWidget(self._probe_button)
@@ -861,6 +841,49 @@ class SettingsDialog(QDialog):
         """打开时的只读快照（key → 值）。"""
         return dict(self._initial)
 
+    # -- 脏状态（页脚：有未保存更改）--------------------------------------
+    def _wire_dirty_tracking(self) -> None:
+        """把每个字段控件的编辑信号接到脏状态刷新（初始回填在连接之前完成）。"""
+        for key, binder in self._binders.items():
+            widget = binder.widget
+            kind = binder.field.kind
+            try:
+                if kind == "secret":
+                    widget.edit.textChanged.connect(self._on_edited)
+                elif kind == "bool":
+                    widget.toggled.connect(self._on_edited)
+                elif kind in ("int", "float"):
+                    widget.valueChanged.connect(self._on_edited)
+                elif kind == "choice":
+                    widget.currentTextChanged.connect(self._on_edited)
+                elif kind == "multiline":
+                    widget.textChanged.connect(self._on_edited)
+                else:
+                    widget.textChanged.connect(self._on_edited)
+            except Exception:                                    # noqa: BLE001
+                log.warning("[settings] 脏状态监听接线失败：key=%s", key, exc_info=True)
+
+    def _on_edited(self, *_args: Any) -> None:
+        self._refresh_dirty()
+
+    def _has_unsaved_changes(self) -> bool:
+        """控件当前值是否与「编辑基线」不同（基线 = 打开时/上次保存成功的控件值）。"""
+        baseline = self._dirty_baseline
+        if not baseline:
+            return False
+        current = self.field_values()
+        return any(current.get(key) != value for key, value in baseline.items())
+
+    def _refresh_dirty(self) -> None:
+        """刷新页脚提示：有改动 → 「有未保存更改」（warning 色）；无改动 → 清空提示。"""
+        if self._status is None:                                 # 构造早期信号（防御）
+            return
+        self._dirty = self._has_unsaved_changes()
+        if self._dirty:
+            self.set_status(DIRTY_TEXT, tone="warning")
+        else:
+            self.set_status(CLEAN_TEXT)
+
     # -- 草稿：收集 → 校验 → payload --------------------------------------
     def collect_values(self) -> tuple[dict[str, Any], list[str]]:
         """读所有控件 → 规范化（密钥清洗）→ 校验。返回 (values, errors)；errors 非空 = 不提交。"""
@@ -895,7 +918,11 @@ class SettingsDialog(QDialog):
         }
 
     def save(self) -> bool:
-        """校验并提交草稿：**只调 on_save 回调 + 发 saved 信号**，不写 config.json。"""
+        """校验并提交：调 ``on_save``（接线侧事务落盘）+ 发 ``saved`` 信号；本窗不写盘。
+
+        成功 → 更新脏状态基线并关窗；``on_save`` 抛异常（写盘失败/回滚）→ 保持打开并把
+        错误写到页脚（原值由接线侧恢复）。
+        """
         values, errors = self.collect_values()
         self.last_errors = list(errors)
         if errors:
@@ -908,28 +935,35 @@ class SettingsDialog(QDialog):
         payload = self.build_payload(values)
         if not payload["changed"]:
             self.last_payload = payload
-            self.set_status("没有改动（草稿未提交；可继续编辑或点「取消」）")
+            self.set_status("没有改动（回调未触发；可继续编辑或点「取消」）")
             log.info("[settings] 保存：无变更 → 回调未触发（不写 config.json）")
             return False
         self.last_payload = payload
-        log.info("[settings] 保存草稿：changed=%s needs_restart=%s；本窗不写 config.json"
-                 "（持久化/运行时 apply 待接线任务）",
+        log.info("[settings] 保存：changed=%s needs_restart=%s；落盘由 on_save 接线侧事务完成",
                  sorted(payload["changed"]), payload["needs_restart"])
         if callable(self._on_save):
             try:
-                self._on_save(payload)
+                result = self._on_save(payload)
             except Exception as exc:                             # noqa: BLE001
-                log.exception("[settings] on_save 回调失败（草稿未提交）")
-                self.set_status(f"保存回调失败：{exc!r}（草稿未提交）", error=True)
+                log.exception("[settings] on_save 回调失败（写盘失败/已回滚；设置窗保持打开）")
+                self.set_status(f"保存失败：{exc}（已回滚，原值保留）", error=True)
                 return False
+            if result is False:
+                # 接线侧（UiBridge.on_settings_saved）已把具体错误写进聊天窗/日志；
+                # 这里保持设置窗打开，用户可修正后重试，原值已由接线侧回滚。
+                log.warning("[settings] on_save 返回 False（写盘失败/已回滚）→ 设置窗保持打开")
+                self.set_status("保存失败：写入未完成（已回滚，原值保留）", error=True)
+                return False
+        self._dirty_baseline = self.field_values()
+        self._dirty = False
         self.saved.emit(payload)
-        self.set_status(f"已生成草稿：{len(payload['changed'])} 项变更（未写 config.json）")
+        self.set_status(f"已保存（{len(payload['changed'])} 项变更）；设置窗关闭")
         self.accept()
         return True
 
     # -- 恢复默认 / 状态 ---------------------------------------------------
     def reset_current_page(self) -> None:
-        """把当前页控件恢复成 shared.config.DEFAULTS 的值（草稿，不提交、不落盘）。"""
+        """把当前页控件恢复成 shared.config.DEFAULTS 的值（仍需点「保存」才写盘）。"""
         page_key = self.current_page_key()
         page = _PAGE_BY_KEY.get(page_key)
         if page is None or not page.implemented:
@@ -937,17 +971,30 @@ class SettingsDialog(QDialog):
             return
         for key in self._page_fields.get(page_key, []):
             self._binders[key].set_value(dotted_get(DEFAULTS, key))
-        self.set_status(f"已恢复「{page.title}」默认值（草稿；点「保存草稿」才提交）")
+        self._refresh_dirty()
+        tail = DIRTY_TEXT if self._dirty else CLEAN_TEXT
+        self.set_status(f"已恢复「{page.title}」默认值（{tail}；点「保存」才写盘）",
+                        tone="warning" if self._dirty else "")
         log.info("[settings] 恢复本页默认值：page=%s keys=%s",
                  page_key, self._page_fields.get(page_key, []))
 
-    def set_status(self, text: str, *, error: bool = False) -> None:
+    def set_status(self, text: str, *, error: bool = False, tone: str = "") -> None:
+        """页脚状态：颜色由 ``tone`` / ``error`` 走 tokens 全局 QSS（不写内联样式）。"""
         label = self._status
         if label is None:
             return
-        color = ERROR_COLOR.name() if error else "#7a5b68"
         label.setText(str(text))
-        label.setStyleSheet(f"color: {color}; font-size: 12px;")
+        self._set_label_tone(label, "error" if error else tone)
+
+    @staticmethod
+    def _set_label_tone(label: QLabel, tone: str) -> None:
+        """改 QSS 动态属性 ``tone`` 后重新 polish（等价于换 class，不写局部样式表）。"""
+        label.setProperty("tone", tone or "")
+        style = label.style()
+        if style is not None:
+            style.unpolish(label)
+            style.polish(label)
+        label.update()
 
     # -- 连通性测试（注入式；默认未接线）-----------------------------------
     def _on_probe_clicked(self) -> None:
@@ -959,14 +1006,14 @@ class SettingsDialog(QDialog):
         result_label = self._probe_result
         if result_label is not None:
             result_label.setText("测试中…")
-            result_label.setStyleSheet("color: #7a5b68; font-size: 11px;")
+            self._set_label_tone(result_label, "")
         try:
             result = self._llm_probe(base_url, api_key, model)
         except Exception as exc:                                 # noqa: BLE001
             log.warning("[settings] LLM 连通性 probe 抛异常：%r", exc)
             if result_label is not None:
                 result_label.setText(f"FAIL：{type(exc).__name__}: {exc}")
-                result_label.setStyleSheet(f"color: {ERROR_COLOR.name()}; font-size: 11px;")
+                self._set_label_tone(result_label, "error")
             return
         if isinstance(result, tuple) and len(result) >= 2:
             ok, detail = bool(result[0]), str(result[1])
@@ -976,19 +1023,55 @@ class SettingsDialog(QDialog):
         log.info("[settings] LLM 连通性 probe（注入件）：%s", text)
         if result_label is not None:
             result_label.setText(text)
-            result_label.setStyleSheet(
-                f"color: {'#2e7d32' if ok else ERROR_COLOR.name()}; font-size: 11px;")
+            self._set_label_tone(result_label, "success" if ok else "error")
 
-    # -- 关窗 = 丢弃草稿 ---------------------------------------------------
+    # -- 取消 / 关窗：有未保存更改先确认 ----------------------------------
+    def _confirm_discard(self, action: str) -> bool:
+        """有未保存更改时确认是否丢弃；返回 True = 继续（丢弃/无改动）。"""
+        if not self._has_unsaved_changes() or self.skip_discard_prompt:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "有未保存更改",
+            f"当前{DIRTY_TEXT}，{action}会丢弃这些修改。是否继续？",
+            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        discard = answer == QMessageBox.StandardButton.Discard
+        if discard:
+            log.info("[settings] 用户确认丢弃未保存更改（action=%s）", action)
+        else:
+            log.info("[settings] 用户取消%s（保留未保存更改）", action)
+        return discard
+
+    def reject(self) -> None:
+        """「取消」/Esc：有未保存更改先确认，否则丢弃并关窗。"""
+        if not self._confirm_discard("取消"):
+            self.set_status(f"{DIRTY_TEXT}（已取消关闭，修改仍在）", tone="warning")
+            return
+        log.info("[settings] 取消设置 → 丢弃未保存更改（未调用 on_save）")
+        super().reject()
+
     def closeEvent(self, event: Any) -> None:                    # noqa: N802
-        log.info("[settings] 关闭设置窗 → 丢弃草稿（未调用 on_save；未写 config.json）")
-        super().closeEvent(event)
+        if not self._confirm_discard("关闭"):
+            self.set_status(f"{DIRTY_TEXT}（已取消关闭，修改仍在）", tone="warning")
+            event.ignore()
+            return
+        log.info("[settings] 关闭设置窗 → 丢弃未保存更改（未调用 on_save）")
+        # QDialog::closeEvent 内部还会再走一次 reject()（Qt 的默认行为）；这里临时跳过，
+        # 避免同一个「有未保存更改」确认框弹两次。
+        previous = self.skip_discard_prompt
+        self.skip_discard_prompt = True
+        try:
+            super().closeEvent(event)
+        finally:
+            self.skip_discard_prompt = previous
 
 
 def log_draft_payload(payload: dict[str, Any]) -> None:
-    """默认 ``on_save``：只记日志（不落盘）。接线任务会替换成「写盘 + 运行时 apply」。"""
+    """默认 ``on_save``：只记日志（不落盘）。UiBridge 注入的回调负责事务写盘。"""
     changed = payload.get("changed") or {}
-    log.info("[settings] 草稿 payload（draft_only=%s，未落盘）：%d 项变更 %s；needs_restart=%s",
+    log.info("[settings] payload（draft_only=%s，本回调未落盘）：%d 项变更 %s；needs_restart=%s",
              payload.get("draft_only"), len(changed), sorted(changed),
              payload.get("needs_restart") or [])
 
@@ -997,17 +1080,17 @@ def open_settings(
     cfg: Any = None,
     *,
     parent: QWidget | None = None,
-    on_save: Optional[Callable[[dict[str, Any]], None]] = None,
+    on_save: Optional[Callable[[dict[str, Any]], Any]] = None,
     llm_probe: Optional[Callable[[str, str, str], Any]] = None,
 ) -> SettingsDialog:
     """**非模态**打开设置窗并返回对话框（不要用 ``exec()``，会阻塞事件循环）。
 
-    ``cfg=None`` 时惰性构造 ``ConfigManager()``（只读 ``app/config.json``，本窗不写盘）。
-    接线任务：``UiBridge`` 里 ``TrayController(settings_opener=lambda: open_settings(self.cfg, on_save=...))``。
+    ``cfg=None`` 时惰性构造 ``ConfigManager()``。``on_save`` 缺省只记日志；UiBridge 注入
+    ``on_settings_saved`` 后由它用 ``ConfigManager`` 事务写盘。
     """
     cfg_obj = cfg if cfg is not None else ConfigManager()
     dialog = SettingsDialog(cfg_obj, parent=parent, on_save=on_save, llm_probe=llm_probe)
     dialog.show()
-    log.info("[settings] 非模态打开设置窗：cfg=%s（只读加载；不写 config.json）",
+    log.info("[settings] 非模态打开设置窗：cfg=%s（只读加载；保存经 on_save 接线落盘）",
              getattr(cfg_obj, "path", "?"))
     return dialog

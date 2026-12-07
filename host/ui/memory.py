@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -43,7 +43,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -55,6 +54,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QStyleFactory,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -62,6 +62,9 @@ from PySide6.QtWidgets import (
 
 #: kind 标签与注入块同源（relationship 是纯数据模块，不碰 DB/Qt）。
 from host.memory.relationship import MEMORY_KIND_LABELS
+#: 视觉 token 唯一真相源（design-ui-console §2.1）：本文件不出现裸色值，
+#: 只引用语义 token + 全局 QSS 属性选择器（role / tone / variant）。
+from host.ui.tokens import FONT_SIZES, LIGHT, SPACING
 from shared.config import DEFAULTS
 
 log = logging.getLogger("host.ui.memory")
@@ -104,88 +107,6 @@ _WRITE_OK_LABELS = {
     "backup": "已备份记忆",
 }
 
-# --------------------------------------------------------------------------- #
-# 配色（与 chat.py / settings.py 同一套浅底深字）
-# --------------------------------------------------------------------------- #
-TEXT_COLOR = QColor("#243b55")
-BASE_COLOR = QColor("#ffffff")
-PLACEHOLDER_COLOR = QColor("#9b7c8b")
-HIGHLIGHT_COLOR = QColor("#f4b8d3")
-HIGHLIGHTED_TEXT_COLOR = QColor("#243b55")
-ERROR_COLOR = QColor("#c62839")
-WINDOW_BG = QColor("#fdf7fa")
-
-_STYLE = """
-QDialog#MemoryDialog { background: #fdf7fa; }
-QLabel#MemoryTitle { color: #a8507e; font-size: 18px; font-weight: bold; }
-QLabel#MemorySubtitle { color: #7a5b68; font-size: 12px; }
-QLabel#MemoryHint { color: #9b7c8b; font-size: 11px; }
-QLabel#MemoryEmptyTitle { color: #a8507e; font-size: 14px; font-weight: bold; }
-QLabel#MemoryCount { color: #7a5b68; font-size: 12px; }
-QLabel#MemoryBadge {
-    color: #a8507e; background: #ffffff; border: 1px solid #e9b9cf;
-    border-radius: 8px; padding: 3px 8px; font-size: 11px;
-}
-QGroupBox {
-    color: #a8507e; font-weight: bold; font-size: 13px;
-    border: 1px solid #f0cfe0; border-radius: 10px; margin-top: 10px; padding-top: 6px;
-}
-QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
-QLineEdit, QComboBox {
-    background: #ffffff; color: #243b55;
-    border: 1px solid #e9b9cf; border-radius: 6px; padding: 4px 6px; font-size: 13px;
-}
-QLineEdit:focus, QComboBox:focus { border: 1px solid #d16d9e; }
-QListWidget#MemoryList {
-    background: #ffffff; color: #243b55;
-    border: 1px solid #f0cfe0; border-radius: 10px; padding: 4px; font-size: 13px;
-}
-QListWidget#MemoryList::item { padding: 7px 8px; border-radius: 7px; }
-QListWidget#MemoryList::item:selected { background: #f4b8d3; color: #243b55; }
-QListWidget#MemoryMoodList {
-    background: #ffffff; color: #243b55;
-    border: 1px solid #f0cfe0; border-radius: 8px; padding: 3px; font-size: 12px;
-}
-QPlainTextEdit {
-    background: #ffffff; color: #243b55;
-    border: 1px solid #e9b9cf; border-radius: 8px; padding: 6px; font-size: 13px;
-}
-QLabel#MemoryMetricName { color: #7a5b68; font-size: 12px; }
-QLabel#MemoryMetricValue { color: #243b55; font-size: 12px; }
-QProgressBar {
-    background: #f8eef3; border: 1px solid #f0cfe0; border-radius: 6px;
-    min-height: 12px; max-height: 12px;
-}
-QProgressBar::chunk { background: #e586b3; border-radius: 5px; }
-QPushButton {
-    background: #ffffff; color: #a8507e;
-    border: 1px solid #e9b9cf; border-radius: 10px; padding: 6px 14px; font-size: 13px;
-}
-QPushButton:hover { background: #fdeef5; }
-QPushButton:disabled { color: #b9a3ac; border-color: #eedbe5; }
-QPushButton#MemoryRefresh {
-    background: #e586b3; color: white; border: none; border-radius: 10px;
-    padding: 7px 16px; font-size: 13px;
-}
-QPushButton#MemoryRefresh:hover { background: #d16d9e; }
-QPushButton#MemoryPrimary {
-    background: #e586b3; color: white; border: none; border-radius: 10px;
-    padding: 6px 14px; font-size: 13px;
-}
-QPushButton#MemoryPrimary:hover { background: #d16d9e; }
-QPushButton#MemoryDanger { color: #c62839; border-color: #eab6bd; }
-QPushButton#MemoryDanger:hover { background: #fbe9eb; }
-QPushButton#MemoryToolbar { padding: 5px 10px; font-size: 12px; }
-QDialog#MemoryEditDialog, QDialog#MemoryAuditDialog { background: #fdf7fa; }
-QLabel#MemoryEditTitle { color: #a8507e; font-size: 16px; font-weight: bold; }
-QLabel#MemoryEditError { color: #c62839; font-size: 12px; }
-QSpinBox {
-    background: #ffffff; color: #243b55; border: 1px solid #e9b9cf;
-    border-radius: 6px; padding: 3px 6px; font-size: 13px;
-}
-QCheckBox { color: #243b55; font-size: 13px; }
-"""
-
 #: 空态标题：**真库当前就是 0 条**（design §1.3），必须解释原因，否则用户以为坏了。
 #: 2026-11-28 R3：不再写「S4 修复中」（Q12 已修），改成正常空态文案。
 EMPTY_TITLE = "还没有记忆"
@@ -218,20 +139,52 @@ SEARCH_DEBOUNCE_MS = 250
 DEFAULT_LIMIT = 50
 
 
+def _token_color(name: str) -> QColor:
+    """语义 token → ``QColor``（本文件不写裸色值；颜色只从 tokens 来）。"""
+    return QColor(LIGHT[str(name)])
+
+
 def _apply_light_palette(widget: QWidget) -> None:
-    """显式浅色 QPalette（D-006e 同类问题：系统深色主题下白底白字）。"""
+    """显式浅色 QPalette（D-006e 同类问题：系统深色主题下白底白字）。
+
+    值全部来自 :data:`host.ui.tokens.LIGHT`；QSS 负责卡片/控件外观，
+    palette 负责 QSS 没覆盖到的原生控件（下拉框、微调框、消息框）文字对比度。
+    """
     palette = widget.palette()
-    palette.setColor(QPalette.ColorRole.Window, WINDOW_BG)
-    palette.setColor(QPalette.ColorRole.WindowText, TEXT_COLOR)
-    palette.setColor(QPalette.ColorRole.Base, BASE_COLOR)
-    palette.setColor(QPalette.ColorRole.AlternateBase, WINDOW_BG)
-    palette.setColor(QPalette.ColorRole.Text, TEXT_COLOR)
-    palette.setColor(QPalette.ColorRole.Button, QColor("#ffffff"))
-    palette.setColor(QPalette.ColorRole.ButtonText, TEXT_COLOR)
-    palette.setColor(QPalette.ColorRole.PlaceholderText, PLACEHOLDER_COLOR)
-    palette.setColor(QPalette.ColorRole.Highlight, HIGHLIGHT_COLOR)
-    palette.setColor(QPalette.ColorRole.HighlightedText, HIGHLIGHTED_TEXT_COLOR)
+    palette.setColor(QPalette.ColorRole.Window, _token_color("background"))
+    palette.setColor(QPalette.ColorRole.WindowText, _token_color("foreground"))
+    palette.setColor(QPalette.ColorRole.Base, _token_color("card"))
+    palette.setColor(QPalette.ColorRole.AlternateBase, _token_color("card-muted"))
+    palette.setColor(QPalette.ColorRole.Text, _token_color("foreground"))
+    palette.setColor(QPalette.ColorRole.Button, _token_color("card"))
+    palette.setColor(QPalette.ColorRole.ButtonText, _token_color("foreground"))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, _token_color("muted-foreground"))
+    palette.setColor(QPalette.ColorRole.Highlight, _token_color("secondary"))
+    palette.setColor(QPalette.ColorRole.HighlightedText, _token_color("foreground"))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, _token_color("card"))
+    palette.setColor(QPalette.ColorRole.ToolTipText, _token_color("foreground"))
+    palette.setColor(QPalette.ColorRole.Link, _token_color("accent"))
+    palette.setColor(QPalette.ColorRole.BrightText, _token_color("danger"))
     widget.setPalette(palette)
+
+
+def _repolish(widget: QWidget) -> None:
+    """动态属性（tone / variant）变化后重算 QSS（Qt 不自动重算动态属性）。"""
+    style = widget.style()
+    if style is not None:
+        style.unpolish(widget)
+        style.polish(widget)
+    widget.update()
+
+
+#: 关系指标条专用 QStyle 由每个指标条自己持有（不能模块级缓存：
+#: 前一个窗口销毁时 QApplication 会回收 QStyle，第二个窗口再 setStyle 会触发
+#: “Internal C++ object already deleted”）。
+def _metric_bar_style() -> Any:
+    try:
+        return QStyleFactory.create("Fusion")
+    except Exception:                                          # noqa: BLE001
+        return None
 
 
 # --------------------------------------------------------------------------- #
@@ -254,18 +207,28 @@ class UserProfileDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.profile_path = Path(profile_path)
+        self.setObjectName("MemoryProfileDialog")
         self.setWindowTitle(f"让她记住你 · {display_name}")
         self.setModal(True)
         self.resize(600, 460)
         layout = QVBoxLayout(self)
-        layout.setSpacing(8)
+        layout.setContentsMargins(
+            SPACING["lg"], SPACING["md"], SPACING["lg"], SPACING["md"])
+        layout.setSpacing(SPACING["sm"])
+        title = QLabel("我的信息（全局人设）")
+        title.setObjectName("MemoryProfileTitle")
+        title.setProperty("role", "h2")
+        layout.addWidget(title)
         tip = QLabel(
             "在这里写关于你的信息（称呼/身份/喜好/相处习惯）。\n"
             "保存后会自动追加到人设末尾，**每次对话都会带上**（下一轮生效，无需重启）。"
         )
+        tip.setObjectName("MemoryProfileHint")
+        tip.setProperty("role", "hint")
         tip.setWordWrap(True)
         layout.addWidget(tip)
         self.editor = QTextEdit()
+        self.editor.setObjectName("MemoryProfileEditor")
         self.editor.setPlaceholderText("例如：\n叫我小张。我是上班族，晚上写代码时容易忘记喝水。")
         text = ""
         if self.profile_path.is_file():
@@ -281,15 +244,20 @@ class UserProfileDialog(QDialog):
         self.editor.setPlainText(text)
         layout.addWidget(self.editor, 1)
         buttons = QHBoxLayout()
+        buttons.setSpacing(SPACING["sm"])
         buttons.addStretch(1)
         cancel = QPushButton("取消")
+        cancel.setObjectName("MemoryProfileCancel")
+        cancel.setProperty("variant", "ghost")
         save = QPushButton("保存（让她记住）")
         save.setObjectName("MemoryPrimary")
+        save.setProperty("variant", "primary")
         buttons.addWidget(cancel)
         buttons.addWidget(save)
         layout.addLayout(buttons)
         cancel.clicked.connect(self.reject)
         save.clicked.connect(self._save)
+        _apply_light_palette(self)
 
     def _save(self) -> None:
         text = self.editor.toPlainText().strip()
@@ -344,6 +312,8 @@ class MemoryWindow(QDialog):
         self._limit = DEFAULT_LIMIT
         self._db_total: Optional[int] = None
         self._scope_counts: Dict[str, int] = {}
+        #: 列表首次查询是否已回来（决定「加载中」与「无匹配」的边界）
+        self._query_loaded = False
         self._selected_id = 0
         #: 最近一次 apply_detail 的完整行（编辑/删除/置顶要 owner、expected_content、pinned）
         self._detail_row: Dict[str, Any] = {}
@@ -358,6 +328,8 @@ class MemoryWindow(QDialog):
         self._pending_status_note = ""
         #: 写成功后希望选中的条目 id（新增/编辑后刷新列表时保持定位）
         self._preferred_selected_id = 0
+        #: 错误条来源（snapshot/query/write/audit）：并发返回时不让快照成功吞掉列表错误
+        self._error_scope = ""
         #: 子窗口（非阻塞模态）：编辑对话框 / 审计查看器
         self._edit_dialog: Optional["MemoryEditDialog"] = None
         self._audit_dialog: Optional["MemoryAuditDialog"] = None
@@ -372,14 +344,16 @@ class MemoryWindow(QDialog):
         self.setObjectName("MemoryDialog")
         self.setWindowTitle(f"记忆库 · {self.display_name}")
         self.setModal(False)                         # 非模态（测试锁死：别用 exec()）
-        self.resize(880, 640)
-        self.setMinimumSize(720, 480)
+        self.setProperty("role", "page")              # 全局 QSS 页面底色
+        self.resize(1100, 720)                       # 双栏控制台（design §2.3）
+        self.setMinimumSize(900, 600)
+        self.setSizeGripEnabled(True)
 
         self._build_ui()
         _apply_light_palette(self)
-        self.setStyleSheet(_STYLE)
+        # 不调用 setStyleSheet：外观全部来自 app 级 ``build_qss``（tokens.py 唯一色源）。
         log.info(
-            "[memory] 记忆库窗已构造（只读 v0，非模态）：display=%s user=%s；"
+            "[memory] 记忆库窗已构造（双栏控制台，非模态）：display=%s user=%s；"
             "本窗不写 DB/config（Qt 线程不碰 SQLite，数据经 UiBridge 注入）",
             self.display_name, self.user_name,
         )
@@ -389,54 +363,92 @@ class MemoryWindow(QDialog):
     # ------------------------------------------------------------------ #
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(
+            SPACING["lg"], SPACING["md"], SPACING["lg"], SPACING["md"])
+        root.setSpacing(SPACING["sm"])
 
-        title = QLabel(f"记忆库 · {self.display_name}")
-        title.setObjectName("MemoryTitle")
-        root.addWidget(title)
-        subtitle = QLabel(
-            "可编辑模式 v2（写库经 asyncio 线程；写操作记入审计 jsonl（含修改前正文快照，可追溯）；"
-            "仅「导入覆盖」会先自动备份到 _data/backups/；关系/心情/会话只读）"
-            "· 注入预览与回合同源（relationship.build_memory_block）· 关窗=隐藏，下次打开自动刷新"
-        )
-        subtitle.setObjectName("MemorySubtitle")
-        subtitle.setWordWrap(True)
-        root.addWidget(subtitle)
-        root.addLayout(self._build_toolbar())
+        # 顶部工具栏分组（新增 / 导出·导入 / 审计 + 个人信息）
+        root.addWidget(self._build_toolbar_card())
+
+        # 错误条：错误不被吞；成功快照/列表后自动收起
+        self.error_banner = QFrame()
+        self.error_banner.setObjectName("MemoryErrorBanner")
+        self.error_banner.setProperty("role", "card")
+        self.error_banner.setProperty("tone", "danger")
+        banner_row = QHBoxLayout(self.error_banner)
+        banner_row.setContentsMargins(
+            SPACING["md"], SPACING["sm"], SPACING["md"], SPACING["sm"])
+        banner_row.setSpacing(SPACING["sm"])
+        self.error_banner_label = QLabel("")
+        self.error_banner_label.setObjectName("MemoryErrorBannerText")
+        self.error_banner_label.setProperty("tone", "error")
+        self.error_banner_label.setWordWrap(True)
+        banner_row.addWidget(self.error_banner_label, 1)
+        self.error_banner.setVisible(False)
+        root.addWidget(self.error_banner)
 
         body = QHBoxLayout()
-        body.setSpacing(10)
-        body.addWidget(self._build_left_column())
+        body.setSpacing(SPACING["md"])
+        body.addWidget(self._build_left_column(), 0)
         body.addWidget(self._build_right_column(), 1)
         root.addLayout(body, 1)
         root.addWidget(self._build_footer())
 
+    @staticmethod
+    def _group_label(text: str) -> QLabel:
+        """工具栏分组小标题（role=caption；只是视觉分组，不参与业务）。"""
+        label = QLabel(str(text))
+        label.setProperty("role", "caption")
+        return label
+
+    def _build_toolbar_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("MemoryToolbarCard")
+        card.setProperty("role", "card")
+        card.setProperty("tone", "muted")
+        row = QHBoxLayout(card)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING["sm"])
+        row.addLayout(self._build_toolbar(), 1)
+        return card
+
     # -- 顶部工具栏：新增 / 导出 / 导入 / 查看审计 -------------------------
     def _build_toolbar(self) -> QHBoxLayout:
         bar = QHBoxLayout()
-        bar.setSpacing(8)
+        bar.setSpacing(SPACING["sm"])
         self.add_button = QPushButton("新增记忆…")
         self.add_button.setObjectName("MemoryPrimary")
+        self.add_button.setProperty("variant", "primary")
         self.add_button.setToolTip("手动新增一条长期记忆（默认 kind=manual、重要度 60）")
         self.export_button = QPushButton("导出…")
         self.export_button.setObjectName("MemoryToolbar")
+        self.export_button.setProperty("variant", "ghost")
         self.export_button.setToolTip("把长期记忆导出为 JSON（当前范围筛选：全部/本角色/跨角色）")
         self.import_button = QPushButton("导入…")
         self.import_button.setObjectName("MemoryToolbar")
+        self.import_button.setProperty("variant", "ghost")
         self.import_button.setToolTip("从 JSON 导入记忆：merge（按内容去重合并）/ replace（先自动备份再整体替换）")
         self.audit_button = QPushButton("查看审计")
         self.audit_button.setObjectName("MemoryToolbar")
+        self.audit_button.setProperty("variant", "ghost")
         self.audit_button.setToolTip("查看最近写操作审计（_data/memory-audit.jsonl，只读）")
         self.profile_button = QPushButton("我的信息…")
         self.profile_button.setObjectName("MemoryToolbar")
+        self.profile_button.setProperty("variant", "ghost")
         self.profile_button.setToolTip(
             "填写关于你的信息（称呼/喜好/习惯）：追加到人设末尾，每次对话全局生效，"
             "不受记忆条数上限影响")
-        for button in (self.add_button, self.export_button, self.import_button,
-                       self.audit_button, self.profile_button):
-            bar.addWidget(button)
+        bar.addWidget(self._group_label("记忆"))
+        bar.addWidget(self.add_button)
+        bar.addSpacing(SPACING["md"])
+        bar.addWidget(self._group_label("数据"))
+        bar.addWidget(self.export_button)
+        bar.addWidget(self.import_button)
+        bar.addSpacing(SPACING["md"])
+        bar.addWidget(self._group_label("审计"))
+        bar.addWidget(self.audit_button)
         bar.addStretch(1)
+        bar.addWidget(self.profile_button)
         self.add_button.clicked.connect(self._on_add_clicked)
         self.export_button.clicked.connect(self._on_export_clicked)
         self.import_button.clicked.connect(self._on_import_clicked)
@@ -462,13 +474,43 @@ class MemoryWindow(QDialog):
         self._set_status("已保存「我的信息」：下一轮对话即生效（全局人设，不受记忆上限影响）")
 
 
-    # -- 左栏：搜索 / 筛选 / 列表 / 空态 / 分页 ---------------------------
+    # -- 左栏卡片：标题 / 计数 / 搜索 / 筛选 / 列表 / 三态 / 分页 ---------
     def _build_left_column(self) -> QWidget:
-        box = QWidget()
-        box.setFixedWidth(330)
-        col = QVBoxLayout(box)
+        card = QFrame()
+        self.left_card = card
+        card.setObjectName("MemoryLeftCard")
+        card.setProperty("role", "card")
+        card.setFixedWidth(352)
+        col = QVBoxLayout(card)
         col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(6)
+        col.setSpacing(SPACING["sm"])
+
+        header = QHBoxLayout()
+        header.setSpacing(SPACING["sm"])
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title = QLabel(f"记忆库 · {self.display_name}")
+        title.setObjectName("MemoryTitle")
+        title.setProperty("role", "h1")
+        subtitle = QLabel("可编辑 v2 · 写库经 asyncio 线程 · 写操作记入审计")
+        subtitle.setObjectName("MemorySubtitle")
+        subtitle.setProperty("role", "hint")
+        subtitle.setWordWrap(True)
+        subtitle.setToolTip(
+            "可编辑模式 v2（写库经 asyncio 线程；写操作记入审计 jsonl（含修改前正文快照，可追溯）；"
+            "仅「导入覆盖」会先自动备份到 _data/backups/；关系/心情/会话只读）"
+            "· 注入预览与回合同源（relationship.build_memory_block）· 关窗=隐藏，下次打开自动刷新"
+        )
+        title_col.addWidget(title)
+        title_col.addWidget(subtitle)
+        header.addLayout(title_col, 1)
+        self.count_label = QLabel("共 0 条，已显示 0")
+        self.count_label.setObjectName("MemoryCount")
+        self.count_label.setProperty("role", "hint")
+        self.count_label.setWordWrap(True)
+        header.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignTop
+                         | Qt.AlignmentFlag.AlignRight)
+        col.addLayout(header)
 
         self.search = QLineEdit()
         self.search.setObjectName("MemorySearch")
@@ -479,7 +521,7 @@ class MemoryWindow(QDialog):
         col.addWidget(self.search)
 
         filters = QHBoxLayout()
-        filters.setSpacing(6)
+        filters.setSpacing(SPACING["sm"])
         self.scope_combo = QComboBox()
         self.scope_combo.setObjectName("MemoryScopeFilter")
         for value, label in SCOPE_CHOICES:
@@ -495,44 +537,49 @@ class MemoryWindow(QDialog):
         filters.addWidget(self.kind_combo, 1)
         col.addLayout(filters)
 
+        # 列表行卡片感：两行文本 + 行高 + item margin/圆角（全局 QSS 的 QListWidget::item）
         self.list = QListWidget()
         self.list.setObjectName("MemoryList")
+        self.list.setProperty("role", "memory-list")
+        self.list.setWordWrap(True)
+        self.list.setSpacing(SPACING["xs"])
+        self.list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.list.currentRowChanged.connect(self._on_row_changed)
         col.addWidget(self.list, 1)
 
-        # 空态：真库记忆=0 时占据列表区，解释原因（不能只留一片空白）
-        self.empty_panel = QWidget()
-        self.empty_panel.setObjectName("MemoryEmptyPanel")
-        empty = QVBoxLayout(self.empty_panel)
-        empty.setContentsMargins(4, 8, 4, 8)
-        empty.setSpacing(6)
-        self.empty_title = QLabel(EMPTY_TITLE)
-        self.empty_title.setObjectName("MemoryEmptyTitle")
-        self.empty_title.setWordWrap(True)
-        self.empty_hint = QLabel(self._empty_hint_text())
-        self.empty_hint.setObjectName("MemoryHint")
-        self.empty_hint.setWordWrap(True)
-        self.recheck_button = QPushButton("重新检查")
-        self.recheck_button.setObjectName("MemoryRecheck")
-        self.recheck_button.clicked.connect(self._on_recheck_clicked)
-        empty.addWidget(self.empty_title)
-        empty.addWidget(self.empty_hint, 1)
-        empty.addWidget(self.recheck_button, 0, Qt.AlignmentFlag.AlignLeft)
-        self.empty_panel.setVisible(False)
+        # 三态之一：真库记忆=0（解释原因，不能只留一片空白）
+        self.empty_panel = self._build_empty_panel()
         col.addWidget(self.empty_panel, 1)
 
+        # 三态之二：加载中（快照/列表在 asyncio 线程读取）
+        self.loading_panel = self._build_loading_panel()
+        col.addWidget(self.loading_panel, 1)
+
+        # 三态之三：错误（错误条 + 列表区错误态；不吞错误）
+        self.error_panel = self._build_error_panel()
+        col.addWidget(self.error_panel, 1)
+
         self.no_match_label = QLabel("没有匹配的记忆（试试清空搜索 / 筛选）")
-        self.no_match_label.setObjectName("MemoryHint")
+        self.no_match_label.setObjectName("MemoryNoMatch")
+        self.no_match_label.setProperty("role", "hint")
         self.no_match_label.setWordWrap(True)
         self.no_match_label.setVisible(False)
         col.addWidget(self.no_match_label)
 
         pager = QHBoxLayout()
-        pager.setSpacing(6)
+        pager.setSpacing(SPACING["sm"])
         self.prev_button = QPushButton("上一页")
+        self.prev_button.setObjectName("MemoryPrevPage")
+        self.prev_button.setProperty("variant", "ghost")
         self.next_button = QPushButton("下一页")
+        self.next_button.setObjectName("MemoryNextPage")
+        self.next_button.setProperty("variant", "ghost")
         self.page_label = QLabel("第 1/1 页")
-        self.page_label.setObjectName("MemoryHint")
+        self.page_label.setObjectName("MemoryPage")
+        self.page_label.setProperty("role", "hint")
         self.prev_button.setEnabled(False)
         self.next_button.setEnabled(False)
         self.prev_button.clicked.connect(self._on_prev_page)
@@ -542,51 +589,190 @@ class MemoryWindow(QDialog):
         pager.addWidget(self.next_button)
         col.addLayout(pager)
 
-        self.count_label = QLabel("共 0 条，已显示 0")
-        self.count_label.setObjectName("MemoryCount")
-        self.count_label.setWordWrap(True)
-        col.addWidget(self.count_label)
-
         # 参考图其余页 v2 仍不做：只留占位说明，别让用户以为漏了
         self.planned_hint = QLabel(
             "规划中（v2 不做）：记忆相册 / 聊天记录 / 数据统计 —— 见 docs/progress-S6m.md 待办"
         )
-        self.planned_hint.setObjectName("MemoryHint")
+        self.planned_hint.setObjectName("MemoryPlanned")
+        self.planned_hint.setProperty("role", "caption")
         self.planned_hint.setWordWrap(True)
         col.addWidget(self.planned_hint)
-        return box
 
-    # -- 右栏（可滚动）：详情 / 注入预览 / 关系与心情 ----------------------
+        self._set_list_state("loading")
+        return card
+
+    def _build_empty_panel(self) -> QWidget:
+        """空记忆态：解释「为什么没有」+ 关系/最近说过仍会注入（design §1.3）。"""
+        panel = QWidget()
+        panel.setObjectName("MemoryEmptyPanel")
+        empty = QVBoxLayout(panel)
+        empty.setContentsMargins(
+            SPACING["xs"], SPACING["sm"], SPACING["xs"], SPACING["sm"])
+        empty.setSpacing(SPACING["sm"])
+        self.empty_title = QLabel(EMPTY_TITLE)
+        self.empty_title.setObjectName("MemoryEmptyTitle")
+        self.empty_title.setProperty("role", "empty-title")
+        self.empty_title.setWordWrap(True)
+        self.empty_hint = QLabel(self._empty_hint_text())
+        self.empty_hint.setObjectName("MemoryHint")
+        self.empty_hint.setProperty("role", "empty-body")
+        self.empty_hint.setWordWrap(True)
+        self.empty_hint.setAlignment(
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        # 最小窗口 900×600 下文案较长：放进透明滚动区，宁可滚动也不裁字
+        self.empty_hint_scroll = QScrollArea()
+        self.empty_hint_scroll.setObjectName("MemoryEmptyHintScroll")
+        self.empty_hint_scroll.setWidgetResizable(True)
+        self.empty_hint_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.empty_hint_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.empty_hint_scroll.setWidget(self.empty_hint)
+        self.recheck_button = QPushButton("重新检查")
+        self.recheck_button.setObjectName("MemoryRecheck")
+        self.recheck_button.setProperty("variant", "ghost")
+        self.recheck_button.clicked.connect(self._on_recheck_clicked)
+        empty.addWidget(self.empty_title)
+        empty.addWidget(self.empty_hint_scroll, 1)
+        empty.addWidget(self.recheck_button, 0, Qt.AlignmentFlag.AlignLeft)
+        panel.setVisible(False)
+        return panel
+
+    def _build_loading_panel(self) -> QWidget:
+        """加载中态（不新增 QProgressBar：关系区固定 4 条细条）。"""
+        panel = QWidget()
+        panel.setObjectName("MemoryLoadingPanel")
+        loading = QVBoxLayout(panel)
+        loading.setContentsMargins(
+            SPACING["xs"], SPACING["lg"], SPACING["xs"], SPACING["lg"])
+        loading.setSpacing(SPACING["sm"])
+        loading.addStretch(1)
+        title = QLabel("正在读取记忆库…")
+        title.setObjectName("MemoryLoadingTitle")
+        title.setProperty("role", "empty-title")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body = QLabel("统计 / 关系 / 列表在 asyncio 线程读取，Qt 主线程不阻塞。")
+        body.setObjectName("MemoryLoadingBody")
+        body.setProperty("role", "empty-body")
+        body.setWordWrap(True)
+        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        loading.addWidget(title)
+        loading.addWidget(body)
+        loading.addStretch(1)
+        panel.setVisible(False)
+        return panel
+
+    def _build_error_panel(self) -> QWidget:
+        """列表读取错误态（错误条之外的列表区兜底；保留状态栏红字与原因）。"""
+        panel = QWidget()
+        panel.setObjectName("MemoryErrorPanel")
+        error = QVBoxLayout(panel)
+        error.setContentsMargins(
+            SPACING["xs"], SPACING["lg"], SPACING["xs"], SPACING["lg"])
+        error.setSpacing(SPACING["sm"])
+        error.addStretch(1)
+        title = QLabel("记忆列表读取失败")
+        title.setObjectName("MemoryErrorTitle")
+        title.setProperty("role", "empty-title")
+        title.setProperty("tone", "error")
+        self.list_error_label = QLabel("")
+        self.list_error_label.setObjectName("MemoryErrorDetail")
+        self.list_error_label.setProperty("role", "empty-body")
+        self.list_error_label.setWordWrap(True)
+        self.error_retry_button = QPushButton("重新检查")
+        self.error_retry_button.setObjectName("MemoryErrorRetry")
+        self.error_retry_button.setProperty("variant", "ghost")
+        self.error_retry_button.clicked.connect(self._on_recheck_clicked)
+        error.addWidget(title)
+        error.addWidget(self.list_error_label)
+        error.addWidget(self.error_retry_button, 0, Qt.AlignmentFlag.AlignLeft)
+        error.addStretch(1)
+        panel.setVisible(False)
+        return panel
+
+    # -- 右栏（可滚动）：详情 / 关系 / 注入预览 ---------------------------
     def _build_right_column(self) -> QWidget:
         scroll = QScrollArea()
+        self.right_scroll = scroll
         scroll.setObjectName("MemoryRightScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; }"
-                             "QScrollArea > QWidget > QWidget { background: transparent; }")
         holder = QWidget()
+        holder.setObjectName("MemoryRightHolder")
         col = QVBoxLayout(holder)
-        col.setContentsMargins(2, 0, 2, 0)
-        col.setSpacing(8)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(SPACING["md"])
 
-        # 1) 详情 + 写操作（编辑/删除/置顶；v2 只改记忆条目，关系/心情不动）
-        detail_box = QGroupBox("详情（可编辑：新增/编辑/删除/置顶只影响记忆条目）")
-        detail_layout = QVBoxLayout(detail_box)
-        detail_layout.setSpacing(4)
+        col.addWidget(self._build_detail_card())
+        col.addWidget(self._build_relationship_card())
+        col.addWidget(self._build_preview_card(), 1)
+
+        scroll.setWidget(holder)
+        return scroll
+
+    def _build_detail_card(self) -> QFrame:
+        """详情卡片 + 写操作；无选中时显示空态（不显示空白表单）。"""
+        card = QFrame()
+        card.setObjectName("MemoryDetailCard")
+        card.setProperty("role", "card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACING["sm"])
+
+        header = QHBoxLayout()
+        header.setSpacing(SPACING["sm"])
+        title = QLabel("详情")
+        title.setObjectName("MemoryDetailTitle")
+        title.setProperty("role", "h3")
+        hint = QLabel("可编辑：新增/编辑/删除/置顶只影响记忆条目")
+        hint.setObjectName("MemoryDetailHint")
+        hint.setProperty("role", "hint")
+        hint.setWordWrap(True)
+        header.addWidget(title)
+        header.addWidget(hint, 1)
+        layout.addLayout(header)
+
+        self.detail_empty_panel = QWidget()
+        self.detail_empty_panel.setObjectName("MemoryDetailEmpty")
+        empty = QVBoxLayout(self.detail_empty_panel)
+        empty.setContentsMargins(0, SPACING["sm"], 0, SPACING["sm"])
+        empty.setSpacing(SPACING["xs"])
+        empty_title = QLabel("未选择记忆")
+        empty_title.setObjectName("MemoryDetailEmptyTitle")
+        empty_title.setProperty("role", "empty-title")
+        empty_body = QLabel("在左侧列表选择一条记忆，这里会显示完整内容、类型/范围/重要度，"
+                            "以及编辑 / 删除 / 置顶操作。")
+        empty_body.setObjectName("MemoryDetailEmptyBody")
+        empty_body.setProperty("role", "empty-body")
+        empty_body.setWordWrap(True)
+        empty.addWidget(empty_title)
+        empty.addWidget(empty_body)
+        layout.addWidget(self.detail_empty_panel)
+
+        self.detail_body = QWidget()
+        self.detail_body.setObjectName("MemoryDetailBody")
+        body = QVBoxLayout(self.detail_body)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(SPACING["sm"])
         self.detail_content = QPlainTextEdit()
         self.detail_content.setObjectName("MemoryDetailContent")
         self.detail_content.setReadOnly(True)
         self.detail_content.setPlaceholderText("在左侧列表选一条记忆，这里显示完整内容")
-        self.detail_content.setFixedHeight(84)
+        self.detail_content.setFixedHeight(92)
         self.detail_meta = QLabel("—")
-        self.detail_meta.setObjectName("MemoryHint")
+        self.detail_meta.setObjectName("MemoryDetailMeta")
+        self.detail_meta.setProperty("role", "hint")
         self.detail_meta.setWordWrap(True)
         detail_actions = QHBoxLayout()
-        detail_actions.setSpacing(8)
+        detail_actions.setSpacing(SPACING["sm"])
         self.edit_button = QPushButton("编辑")
+        self.edit_button.setObjectName("MemoryEditAction")
+        self.edit_button.setProperty("variant", "primary")
         self.delete_button = QPushButton("删除")
         self.delete_button.setObjectName("MemoryDanger")
+        self.delete_button.setProperty("variant", "danger")
         self.pin_button = QPushButton("置顶")
+        self.pin_button.setObjectName("MemoryPinAction")
+        self.pin_button.setProperty("variant", "ghost")
         self.pin_button.setCheckable(True)
         self.edit_button.setToolTip("编辑选中记忆的 内容/类型/重要度/置顶（范围不可改）")
         self.delete_button.setToolTip("删除选中记忆（会先自动备份 + 二次确认）")
@@ -598,99 +784,169 @@ class MemoryWindow(QDialog):
         self.edit_button.clicked.connect(self._on_edit_clicked)
         self.delete_button.clicked.connect(self._on_delete_clicked)
         self.pin_button.clicked.connect(self._on_pin_clicked)
-        detail_layout.addWidget(self.detail_content)
-        detail_layout.addWidget(self.detail_meta)
-        detail_layout.addLayout(detail_actions)
-        col.addWidget(detail_box)
+        body.addWidget(self.detail_content)
+        body.addWidget(self.detail_meta)
+        body.addLayout(detail_actions)
+        self.detail_body.setVisible(False)
+        layout.addWidget(self.detail_body)
+        return card
 
-        # 2) 注入预览（与回合步骤 2 同源）
-        preview_box = QGroupBox("注入预览 —— 下一轮她实际会看到的那段")
-        preview_layout = QVBoxLayout(preview_box)
-        preview_layout.setSpacing(4)
-        self.preview_note = QLabel(
-            "每轮实时生成，改动在下一轮生效；标题/正文与 host.brain.context_blocks 注入同源。"
-        )
-        self.preview_note.setObjectName("MemoryHint")
-        self.preview_note.setWordWrap(True)
-        self.preview_text = QPlainTextEdit()
-        self.preview_text.setObjectName("MemoryPreviewContent")
-        self.preview_text.setReadOnly(True)
-        self.preview_text.setPlaceholderText("（等待快照…）")
-        self.preview_text.setMinimumHeight(150)
-        self.preview_meta = QLabel("—")
-        self.preview_meta.setObjectName("MemoryHint")
-        self.preview_meta.setWordWrap(True)
-        preview_layout.addWidget(self.preview_note)
-        preview_layout.addWidget(self.preview_text, 1)
-        preview_layout.addWidget(self.preview_meta)
-        col.addWidget(preview_box, 1)
+    def _build_relationship_card(self) -> QFrame:
+        """关系与心情（只读）：好感/信任/熟悉度/心情 四项「细进度条 + 数字」。"""
+        card = QFrame()
+        card.setObjectName("MemoryRelationshipCard")
+        card.setProperty("role", "card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACING["xs"])
 
-        # 3) 关系与心情（只读卡）——参考 BandoriPet「好感度/记忆」页：
-        #    好感度/信任/熟悉度/心情 四项「进度条 + 数值」，下面才是心情流水。
-        relationship_box = QGroupBox("关系与心情（只读）")
-        relationship_layout = QVBoxLayout(relationship_box)
-        relationship_layout.setSpacing(5)
-        self.affection_row, self.affection_bar, self.affection_value = self._build_metric_row("好感度")
+        header = QHBoxLayout()
+        header.setSpacing(SPACING["sm"])
+        title = QLabel("关系与心情")
+        title.setObjectName("MemoryRelationshipTitle")
+        title.setProperty("role", "h3")
+        hint = QLabel("只读 · 0–100")
+        hint.setObjectName("MemoryRelationshipHint")
+        hint.setProperty("role", "hint")
+        header.addWidget(title)
+        header.addWidget(hint)
+        header.addStretch(1)
+        layout.addLayout(header)
+
+        self.affection_row, self.affection_bar, self.affection_value = \
+            self._build_metric_row("好感度")
         self.trust_row, self.trust_bar, self.trust_value = self._build_metric_row("信任")
         self.familiarity_row, self.familiarity_bar, self.familiarity_value = \
             self._build_metric_row("熟悉度")
         self.mood_row, self.mood_bar, self.mood_value = self._build_metric_row("当前心情")
         for row_widget in (self.affection_row, self.trust_row,
                            self.familiarity_row, self.mood_row):
-            relationship_layout.addWidget(row_widget)
+            layout.addWidget(row_widget)
         self.relationship_label = QLabel("—")
         self.relationship_label.setObjectName("MemoryRelationship")
+        self.relationship_label.setProperty("role", "hint")
         self.relationship_label.setWordWrap(True)
-        relationship_layout.addWidget(self.relationship_label)
+        layout.addWidget(self.relationship_label)
         mood_hint = QLabel("最近 10 条心情/关系流水（mood_events，只读）")
-        mood_hint.setObjectName("MemoryHint")
-        relationship_layout.addWidget(mood_hint)
+        mood_hint.setObjectName("MemoryMoodHint")
+        mood_hint.setProperty("role", "hint")
+        layout.addWidget(mood_hint)
         self.mood_list = QListWidget()
         self.mood_list.setObjectName("MemoryMoodList")
-        self.mood_list.setMaximumHeight(150)
-        relationship_layout.addWidget(self.mood_list)
-        col.addWidget(relationship_box)
+        self.mood_list.setProperty("role", "mood-list")
+        self.mood_list.setWordWrap(True)
+        self.mood_list.setSpacing(2)
+        self.mood_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.mood_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.mood_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.mood_list.setMaximumHeight(96)
+        layout.addWidget(self.mood_list)
+        return card
 
-        scroll.setWidget(holder)
-        return scroll
+    def _build_preview_card(self) -> QFrame:
+        """注入预览（与回合步骤 2 同源；原有功能保留）。"""
+        card = QFrame()
+        card.setObjectName("MemoryPreviewCard")
+        card.setProperty("role", "card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACING["xs"])
+
+        header = QHBoxLayout()
+        header.setSpacing(SPACING["sm"])
+        title = QLabel("注入预览")
+        title.setObjectName("MemoryPreviewTitle")
+        title.setProperty("role", "h3")
+        hint = QLabel("下一轮她实际会看到的那段")
+        hint.setObjectName("MemoryPreviewHint")
+        hint.setProperty("role", "hint")
+        header.addWidget(title)
+        header.addWidget(hint)
+        header.addStretch(1)
+        layout.addLayout(header)
+
+        self.preview_note = QLabel(
+            "每轮实时生成，改动在下一轮生效；标题/正文与 host.brain.context_blocks 注入同源。"
+        )
+        self.preview_note.setObjectName("MemoryPreviewNote")
+        self.preview_note.setProperty("role", "hint")
+        self.preview_note.setWordWrap(True)
+        self.preview_text = QPlainTextEdit()
+        self.preview_text.setObjectName("MemoryPreviewContent")
+        self.preview_text.setReadOnly(True)
+        self.preview_text.setPlaceholderText("（等待快照…）")
+        self.preview_text.setMinimumHeight(140)
+        self.preview_meta = QLabel("—")
+        self.preview_meta.setObjectName("MemoryPreviewMeta")
+        self.preview_meta.setProperty("role", "hint")
+        self.preview_meta.setWordWrap(True)
+        layout.addWidget(self.preview_note)
+        layout.addWidget(self.preview_text, 1)
+        layout.addWidget(self.preview_meta)
+        return card
 
     @staticmethod
     def _build_metric_row(title: str) -> tuple[QWidget, QProgressBar, QLabel]:
-        """关系数值一行：名称 + 进度条(0-100) + 「N/100（标签）」（BandoriPet 参考布局）。"""
+        """关系数值一行：名称 + 细进度条(0-100) + 「N/100（标签）」。"""
         holder = QWidget()
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
+        row.setSpacing(SPACING["sm"])
         name = QLabel(f"{title}")
         name.setObjectName("MemoryMetricName")
+        name.setProperty("role", "hint")
         name.setFixedWidth(56)
         bar = QProgressBar(holder)
+        bar.setObjectName("MemoryMetricBar")
+        bar.setProperty("role", "metric")
         bar.setRange(0, 100)
         bar.setValue(0)
         bar.setTextVisible(False)
-        bar.setFixedHeight(12)
+        bar.setFixedHeight(6)                       # 细进度条（design §2.3）
+        # 原生 Windows 样式会忽略 palette（画出系统绿条）；这里只对指标条用 Fusion，
+        # 保证颜色仍来自 token（不写局部样式表、不出现裸色值）。
+        metric_style = _metric_bar_style()
+        if metric_style is not None:
+            bar.setStyle(metric_style)
+            # QStyle 没有 QObject 父对象；挂在 bar 上保证生命周期覆盖整个窗口。
+            bar._metric_style = metric_style
+        # 全局 QSS 没有 QProgressBar 规则：用 token 色写进 palette（不写局部样式表）
+        bar_palette = bar.palette()
+        bar_palette.setColor(QPalette.ColorRole.Highlight, _token_color("primary"))
+        bar_palette.setColor(QPalette.ColorRole.Base, _token_color("card-muted"))
+        bar.setPalette(bar_palette)
         value = QLabel("—")
         value.setObjectName("MemoryMetricValue")
         value.setMinimumWidth(150)
+        value_font = value.font()
+        value_font.setPixelSize(int(FONT_SIZES["md"]))
+        value_font.setBold(True)
+        value.setFont(value_font)
         row.addWidget(name)
         row.addWidget(bar, 1)
         row.addWidget(value)
         return holder, bar, value
 
-    # -- 底栏：状态栏 + 刷新 + 只读徽标 -----------------------------------
+    # -- 底栏：状态栏 + 刷新 + 可编辑徽标 ---------------------------------
     def _build_footer(self) -> QWidget:
         footer = QWidget()
+        footer.setObjectName("MemoryFooter")
         row = QHBoxLayout(footer)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
+        row.setSpacing(SPACING["sm"])
         self.status_label = QLabel("正在读取记忆库…（v2 可编辑）")
         self.status_label.setObjectName("MemoryStatus")
+        self.status_label.setProperty("role", "hint")
+        self.status_label.setProperty("tone", "muted")
         self.status_label.setWordWrap(True)
         row.addWidget(self.status_label, 1)
         self.readonly_badge = QLabel("可编辑 v2 · 写库经 asyncio 线程")
         self.readonly_badge.setObjectName("MemoryBadge")
+        self.readonly_badge.setProperty("role", "caption")
+        self.readonly_badge.setProperty("tone", "accent")
         self.refresh_button = QPushButton("刷新")
         self.refresh_button.setObjectName("MemoryRefresh")
+        self.refresh_button.setProperty("variant", "primary")
         self.refresh_button.clicked.connect(self._on_refresh_clicked)
         row.addWidget(self.readonly_badge)
         row.addWidget(self.refresh_button)
@@ -1025,6 +1281,11 @@ class MemoryWindow(QDialog):
             stats.get("extract_after_turns") or _DEFAULT_EXTRACT_TURNS)
         self._db_total = int(stats.get("total") or 0)
         self._scope_counts = dict(stats.get("by_scope") or {})
+        if self._error_scope != "query":
+            # 列表错误由 apply_query 的成功结果负责收起（并发时快照成功不能吞列表错误）
+            self._clear_error()
+        if self.empty_title.text() != EMPTY_TITLE:
+            self.empty_title.setText(EMPTY_TITLE)
         self._render_stats(stats)
         self._render_relationship(dict(snapshot.get("relationship") or {}))
         self._render_mood_events(list(snapshot.get("mood_events") or []))
@@ -1037,14 +1298,23 @@ class MemoryWindow(QDialog):
         result = dict(data or {}) if isinstance(data, dict) else {}
         status = str(result.get("status") or "")
         if status != "ok":
-            self._set_status("记忆列表读取失败：%s" % (
-                result.get("reason") or result.get("error") or "未知错误"), error=True)
+            reason = str(result.get("reason") or result.get("error") or "未知错误")
+            self._set_status("记忆列表读取失败：%s" % reason, error=True)
+            self._show_error("记忆列表读取失败：%s" % reason, scope="query")
+            if self._rows:
+                # 刷新失败：保留上次列表，避免把已有数据吞成空白
+                self._set_list_state("list")
+            else:
+                self.list_error_label.setText(reason)
+                self._set_list_state("error")
             return
         rows = [dict(row) for row in (result.get("rows") or []) if isinstance(row, dict)]
         self._rows = rows
         self._total = int(result.get("total") or 0)
         self._offset = int(result.get("offset") or 0)
         self._limit = max(1, int(result.get("limit") or DEFAULT_LIMIT))
+        self._query_loaded = True
+        self._clear_error()
         self._populate(rows)
         self._refresh_empty_state()
         self._update_count()
@@ -1059,13 +1329,20 @@ class MemoryWindow(QDialog):
             self._detail_row = {}
             text = ("（该记忆已不存在——可能刚被删除/淘汰，点「刷新」重看列表）"
                     if status == "not_found" else "（详情读取失败；详见日志）")
+            self.detail_empty_panel.setVisible(False)
+            self.detail_body.setVisible(True)
             self.detail_content.setPlainText(text)
             self.detail_meta.setText("—")
             self._sync_detail_buttons()
             return
         row = dict(result.get("row") or {})
+        if not row or int(row.get("id") or 0) <= 0:
+            self._clear_detail()
+            return
         self._selected_id = int(row.get("id") or 0)
         self._detail_row = row
+        self.detail_empty_panel.setVisible(False)
+        self.detail_body.setVisible(True)
         self.detail_content.setPlainText(str(row.get("content") or ""))
         source = row.get("source_message_id")
         pinned_text = " · 📌 已置顶（不会被 300 上限淘汰）" if row.get("pinned") else ""
@@ -1105,6 +1382,7 @@ class MemoryWindow(QDialog):
             self._reset_write_state()
             error = str(result.get("error") or result.get("reason") or "写入失败")
             self._set_status("写入失败：%s" % error, error=True)
+            self._show_error("写入失败：%s" % error, scope="write")
             dialog = self._edit_dialog
             if dialog is not None:
                 try:
@@ -1190,6 +1468,8 @@ class MemoryWindow(QDialog):
         self._detail_row = {}
         self.detail_content.setPlainText("（未选择条目）")
         self.detail_meta.setText("—")
+        self.detail_empty_panel.setVisible(True)
+        self.detail_body.setVisible(False)
         self._sync_detail_buttons()
 
     def _close_edit_dialog(self) -> None:
@@ -1208,6 +1488,7 @@ class MemoryWindow(QDialog):
         if str(result.get("status") or "") != "ok":
             error = str(result.get("reason") or result.get("error") or "审计读取失败")
             self._set_status("审计读取失败：%s" % error, error=True)
+            self._show_error("审计读取失败：%s" % error, scope="audit")
             log.warning("[ui.memory] 审计读取失败：%s", error)
             return
         dialog = self._audit_dialog
@@ -1218,28 +1499,34 @@ class MemoryWindow(QDialog):
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
+        if self._error_scope == "audit":
+            self._clear_error()
         self._set_status("已打开审计（最近 %d 条，只读）" % int(result.get("total") or 0))
 
     def apply_unavailable(self, reason: str) -> None:
         """宿主降级（brain 未初始化 / asyncio 未就绪）：显示不可用态，**不崩**。"""
         text = str(reason or "记忆库不可用")
         self._set_status("记忆库不可用：%s" % text, error=True)
+        self._show_error("记忆库不可用：%s" % text, scope="snapshot")
         self.empty_title.setText("记忆库暂不可用")
         self.empty_hint.setText(
             "原因：%s\n\n宿主降级或 asyncio 线程未就绪时会出现这种状态（聊天/语音不受影响）；"
             "先看日志，再点「重新检查」。" % text
         )
-        self._show_empty_panel(True)
+        self._set_list_state("empty")
         log.warning("[memory] 记忆库不可用：%s", text)
 
     def set_loading(self) -> None:
-        """刷新中（只改状态栏，不清空已显示内容，避免闪烁成空白）。
+        """刷新中：状态栏 + 列表区加载态（三态之一）。
 
-        写成功后的第一次刷新**不覆盖**「✓ 已保存…」提示（由快照渲染时合并显示）。
+        写成功后的第一次刷新**不覆盖**「✓ 已保存…」提示（由快照渲染时合并显示）；
+        且保留已渲染列表，避免写后刷新闪成空白。
         """
         if self._pending_status_note:
             return
         self._set_status("正在读取记忆库…（v2 可编辑，写库经 asyncio 线程）")
+        self._clear_error()
+        self._set_list_state("loading")
 
     # ------------------------------------------------------------------ #
     # 渲染（纯显示）
@@ -1249,9 +1536,22 @@ class MemoryWindow(QDialog):
             turns=int(self._extract_after_turns or _DEFAULT_EXTRACT_TURNS))
 
     def _set_status(self, text: str, *, error: bool = False) -> None:
-        color = ERROR_COLOR.name() if error else "#7a5b68"
+        """状态栏文字 + ``tone`` 属性（颜色由全局 QSS 的 QLabel[tone=...] 决定）。"""
         self.status_label.setText(str(text))
-        self.status_label.setStyleSheet(f"color: {color}; font-size: 12px;")
+        self.status_label.setProperty("tone", "error" if error else "muted")
+        _repolish(self.status_label)
+
+    def _show_error(self, text: str, *, scope: str = "") -> None:
+        """错误条：错误不被吞（同时保留状态栏红字与各 apply_* 的降级文案）。"""
+        self.error_banner_label.setText(str(text or "未知错误"))
+        self.error_banner.setVisible(True)
+        self._error_scope = str(scope or "")
+        _repolish(self.error_banner_label)
+
+    def _clear_error(self) -> None:
+        self.error_banner.setVisible(False)
+        self.error_banner_label.setText("")
+        self._error_scope = ""
 
     def _render_stats(self, stats: Dict[str, Any]) -> None:
         by_scope = dict(stats.get("by_scope") or {})
@@ -1366,6 +1666,7 @@ class MemoryWindow(QDialog):
             item = QListWidgetItem(self._row_text(row))
             item.setData(Qt.ItemDataRole.UserRole, int(row.get("id") or 0))
             item.setToolTip(str(row.get("content") or ""))
+            item.setSizeHint(QSize(0, 58))           # 卡片感行高（全局 QSS 给圆角/margin）
             self.list.addItem(item)
             if int(row.get("id") or 0) == preferred:
                 target = index
@@ -1376,7 +1677,10 @@ class MemoryWindow(QDialog):
 
     @staticmethod
     def _row_text(row: Dict[str, Any]) -> str:
-        return "%s · %s · 重要度 %s · %s" % (
+        """两行卡片文本：首行内容摘要，次行类型/重要度/时间（信息密度不变）。"""
+        prefix = "📌 " if row.get("pinned") else ""
+        return "%s%s\n%s · 重要度 %s · %s" % (
+            prefix,
             row.get("summary") or row.get("content") or "（空）",
             row.get("kind_label") or row.get("kind") or "—",
             row.get("importance", "—"),
@@ -1406,21 +1710,30 @@ class MemoryWindow(QDialog):
                     or str(self.scope_combo.currentData() or "all") != "all")
 
     def _refresh_empty_state(self) -> None:
-        db_empty = self._db_total == 0
-        if db_empty:
-            self._show_empty_panel(True)
-            self.no_match_label.setVisible(False)
+        """在「列表 / 空记忆 / 加载中 / 无匹配 / 错误」之间切换（三态的唯一出口）。"""
+        if self._db_total == 0:
+            self._set_list_state("empty")
+            return
+        if not self._query_loaded:
+            self._set_list_state("loading")
             return
         if self._total == 0:
-            self._show_empty_panel(False)
-            self.no_match_label.setVisible(True)
+            self._set_list_state("no_match")
             return
-        self._show_empty_panel(False)
-        self.no_match_label.setVisible(False)
+        self._set_list_state("list")
+
+    def _set_list_state(self, state: str) -> None:
+        """列表区五态互斥显示；错误条/状态栏与这里解耦。"""
+        state = str(state or "loading")
+        self.list.setVisible(state == "list")
+        self.empty_panel.setVisible(state == "empty")
+        self.loading_panel.setVisible(state == "loading")
+        self.error_panel.setVisible(state == "error")
+        self.no_match_label.setVisible(state == "no_match")
 
     def _show_empty_panel(self, visible: bool) -> None:
-        self.empty_panel.setVisible(bool(visible))
-        self.list.setVisible(not visible)
+        """兼容旧调用：True=空记忆态，False=回到列表态。"""
+        self._set_list_state("empty" if visible else "list")
 
     # ------------------------------------------------------------------ #
     # 生命周期：关窗 = 隐藏（不销毁、不退出进程；下次显示并刷新）
@@ -1486,7 +1799,6 @@ class MemoryEditDialog(QDialog):
         self.resize(520, 430)
         self._build_ui()
         _apply_light_palette(self)
-        self.setStyleSheet(_STYLE)
         self._load()
         log.info("[ui.memory] 编辑对话框已构造：mode=%s id=%s（只发 saved，写库在 asyncio 线程）",
                  self.mode, self._data.get("id") or "-")
@@ -1494,20 +1806,23 @@ class MemoryEditDialog(QDialog):
     # -- 构建 ----------------------------------------------------------
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(
+            SPACING["lg"], SPACING["md"], SPACING["lg"], SPACING["md"])
+        root.setSpacing(SPACING["sm"])
         title = QLabel("编辑记忆" if self.mode == "edit" else "新增记忆")
         title.setObjectName("MemoryEditTitle")
+        title.setProperty("role", "h2")
         root.addWidget(title)
         hint = QLabel("保存会记入审计 jsonl（含修改前正文快照，可事后追溯）；"
                       "保存后**下一轮对话**才会用新记忆（本轮 prompt 已装配）。")
-        hint.setObjectName("MemoryHint")
+        hint.setObjectName("MemoryEditHint")
+        hint.setProperty("role", "hint")
         hint.setWordWrap(True)
         root.addWidget(hint)
 
         form = QFormLayout()
-        form.setVerticalSpacing(8)
-        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(SPACING["sm"])
+        form.setHorizontalSpacing(SPACING["md"])
         self.kind_combo = QComboBox()
         for kind in KIND_ORDER:
             self.kind_combo.addItem(str(MEMORY_KIND_LABELS.get(kind, kind)), kind)
@@ -1528,7 +1843,9 @@ class MemoryEditDialog(QDialog):
         self.content_edit.setFixedHeight(110)
         self.content_edit.textChanged.connect(self._update_counter)
         self.counter_label = QLabel("0/%d 字（%d–%d）" % (_CONTENT_MAX, _CONTENT_MIN, _CONTENT_MAX))
-        self.counter_label.setObjectName("MemoryHint")
+        self.counter_label.setObjectName("MemoryEditCounter")
+        self.counter_label.setProperty("role", "caption")
+        self.counter_label.setProperty("tone", "muted")
         content_col.addWidget(self.content_edit)
         content_col.addWidget(self.counter_label)
         form.addRow("内容", content_holder)
@@ -1542,16 +1859,21 @@ class MemoryEditDialog(QDialog):
 
         self.error_label = QLabel("")
         self.error_label.setObjectName("MemoryEditError")
+        self.error_label.setProperty("tone", "error")
         self.error_label.setWordWrap(True)
         self.error_label.setVisible(False)
         root.addWidget(self.error_label)
         root.addStretch(1)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(SPACING["sm"])
         buttons.addStretch(1)
         self.cancel_button = QPushButton("取消")
+        self.cancel_button.setObjectName("MemoryEditCancel")
+        self.cancel_button.setProperty("variant", "ghost")
         self.save_button = QPushButton("保存")
         self.save_button.setObjectName("MemoryPrimary")
+        self.save_button.setProperty("variant", "primary")
         self.save_button.setDefault(True)
         self.cancel_button.clicked.connect(self.reject)
         self.save_button.clicked.connect(self.submit)
@@ -1628,9 +1950,11 @@ class MemoryEditDialog(QDialog):
 
     def _update_counter(self) -> None:
         length = len(str(self.content_edit.toPlainText()).strip())
-        color = "#c62839" if length and (length < _CONTENT_MIN or length > _CONTENT_MAX) else "#9b7c8b"
+        invalid = bool(length) and (length < _CONTENT_MIN or length > _CONTENT_MAX)
         self.counter_label.setText("%d/%d 字（%d–%d）" % (length, _CONTENT_MAX, _CONTENT_MIN, _CONTENT_MAX))
-        self.counter_label.setStyleSheet("color: %s; font-size: 11px;" % color)
+        # 局部差异只打属性，颜色由全局 QSS 的 QLabel[tone="error"/"muted"] 决定
+        self.counter_label.setProperty("tone", "error" if invalid else "muted")
+        _repolish(self.counter_label)
 
 
 # --------------------------------------------------------------------------- #
@@ -1646,30 +1970,36 @@ class MemoryAuditDialog(QDialog):
         self.setModal(False)
         self.resize(780, 540)
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(
+            SPACING["lg"], SPACING["md"], SPACING["lg"], SPACING["md"])
+        root.setSpacing(SPACING["sm"])
         title = QLabel("记忆审计（最近写操作，只读）")
-        title.setObjectName("MemoryEditTitle")
+        title.setObjectName("MemoryAuditTitle")
+        title.setProperty("role", "h2")
         root.addWidget(title)
         self.path_label = QLabel("—")
-        self.path_label.setObjectName("MemoryHint")
+        self.path_label.setObjectName("MemoryAuditPath")
+        self.path_label.setProperty("role", "hint")
         self.path_label.setWordWrap(True)
         root.addWidget(self.path_label)
         self.text_edit = QPlainTextEdit()
+        self.text_edit.setObjectName("MemoryAuditContent")
         self.text_edit.setReadOnly(True)
         self.text_edit.setPlaceholderText("（暂无审计记录）")
         root.addWidget(self.text_edit, 1)
         footer = QHBoxLayout()
         hint = QLabel("每行：UTC 时间 · 操作 · 来源 · trace · 内容 before → after（正文已截断）")
-        hint.setObjectName("MemoryHint")
+        hint.setObjectName("MemoryAuditHint")
+        hint.setProperty("role", "hint")
         hint.setWordWrap(True)
         footer.addWidget(hint, 1)
         self.close_button = QPushButton("关闭")
+        self.close_button.setObjectName("MemoryAuditClose")
+        self.close_button.setProperty("variant", "ghost")
         self.close_button.clicked.connect(self.close)
         footer.addWidget(self.close_button)
         root.addLayout(footer)
         _apply_light_palette(self)
-        self.setStyleSheet(_STYLE)
 
     def apply(self, data: Dict[str, Any]) -> None:
         entries = list((data or {}).get("entries") or [])

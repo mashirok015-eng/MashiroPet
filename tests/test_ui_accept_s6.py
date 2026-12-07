@@ -632,21 +632,25 @@ def test_single_instance_guard_and_clean_quit() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# F. 设置窗当前口径（v1 草稿，不落盘）
+# F. 设置窗口径（v1.1.0 P0：设置窗产 payload，UiBridge 事务落盘）
 # --------------------------------------------------------------------------- #
-def test_settings_dialog_is_draft_only() -> None:
-    """设置窗 v1：保存只产 payload，**本窗不写 config.json**（持久化/apply 待批次 B）。"""
+def test_settings_persisted_via_bridge() -> None:
+    """设置窗自身不写盘；``UiBridge.on_settings_saved`` 用 ConfigManager 事务落盘。"""
     settings_src = _source("host/ui/settings.py")
-    check("settings_module_draft_only",
+    check("settings_module_still_draft_only",
           "本模块从不写 config.json" in settings_src
           and "def save(self) -> bool" in settings_src,
-          "settings.py：保存只调 on_save 回调，不写配置文件")
+          "settings.py：保存只调 on_save 回调（模块自身不写配置文件）")
     from host.ui.app import UiBridge
 
     saved_src = inspect.getsource(UiBridge.on_settings_saved)
-    check("settings_saved_no_disk_write",
-          "cfg.set(" not in saved_src and "cfg.save(" not in saved_src,
-          "UiBridge.on_settings_saved 不写盘（draft_only=True）")
+    check("settings_saved_persists_via_config_manager",
+          "persist_changed_settings" in saved_src
+          and "changed" in saved_src and "needs_restart" in saved_src,
+          "UiBridge.on_settings_saved 事务写盘 + needs_restart 提示（不再只记 payload）")
+    check("settings_saved_chat_feedback",
+          "设置已保存（" in saved_src and "settings.saved" in saved_src,
+          "写入成功 → 聊天窗「设置已保存（N 项）」+ settings.saved 日志")
     pages = _source("host/ui/settings.py")
     check("settings_pages_current_scope",
           '"角色与模型"' in pages and '"LLM"' in pages and '"语音"' in pages
@@ -675,7 +679,7 @@ def main() -> int:
         test_pet_context_menu_items,
         test_tray_entries,
         test_single_instance_guard_and_clean_quit,
-        test_settings_dialog_is_draft_only,
+        test_settings_persisted_via_bridge,
     ):
         fn()
     passed = sum(1 for ok, _n, _d in _RESULTS if ok)

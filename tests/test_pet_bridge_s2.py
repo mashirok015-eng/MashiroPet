@@ -458,6 +458,58 @@ def test_bubble_and_window_fx_reach_sinks() -> None:
     check_true("emotion 的 intensity 传给了 fx", all(i == 70 for _, i in fx.applied))
 
 
+def test_bubble_logs_do_not_contain_text() -> None:
+    """隐私：bridge 的气泡日志（info + 无 sink 的 warning）只记 len + sha256 前 8 位。
+
+    覆盖两条路径：正常到 bubble sink 的 info、没有 sink 的 warning。
+    """
+    import logging
+
+    from pet import bridge as bridge_mod
+
+    records: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record) -> None:                    # noqa: ANN001
+            try:
+                records.append(record.getMessage())
+            except Exception:                              # noqa: BLE001
+                pass
+
+    logger = logging.getLogger("pet.bridge")
+    handler = _Capture()
+    previous_disable = logging.root.manager.disable
+    previous_level = logger.level
+    secret = "桥接隐私台词-不要进日志-ABC123"
+    try:
+        logging.disable(logging.NOTSET)
+        logger.setLevel(logging.INFO)
+        logger.addHandler(handler)
+
+        with_sink, _client, _renderer, _loop = _bridge(bubble=FakeBubble())
+        with_sink.mailbox.put(contracts.pet_bubble(
+            "mashiro", secret, ttl_ms=2000, mode="append"))
+        with_sink.pump()
+
+        no_sink, _client2, _renderer2, _loop2 = _bridge()   # bubble=None → warning 路径
+        no_sink.mailbox.put(contracts.pet_bubble("mashiro", secret, ttl_ms=2000))
+        no_sink.pump()
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+        logging.disable(previous_disable)
+
+    joined = "\n".join(records)
+    expected_len, expected_digest = bridge_mod._text_fingerprint(secret)
+    check_true("bridge 气泡日志有记录", bool(records))
+    check_true("info 与 warning 两条路径都记了",
+               sum("bubble" in line for line in records) >= 2)
+    check_true("bridge 日志不含正文", secret not in joined)
+    check_true("bridge 日志不含正文切片", secret[:8] not in joined)
+    check_true("bridge 日志含 len(text)", f"len={expected_len}" in joined)
+    check_true("bridge 日志含 sha256 前 8 位", f"sha256={expected_digest}" in joined)
+
+
 def test_five_rapid_actions_go_through_executor() -> None:
     """连发 5 次 pet.action：渲染器都收到，回执 5 条，token 推到 5（只有最后一轮会收尾）。"""
     bridge, client, renderer, _loop = _bridge()
@@ -567,6 +619,7 @@ def main() -> int:
     test_lip_consecutive_drop_fallback()
     test_lip_no_at_counted_separately()
     test_bubble_and_window_fx_reach_sinks()
+    test_bubble_logs_do_not_contain_text()
     test_five_rapid_actions_go_through_executor()
     test_action_finished_trace()
     test_model_load_failed_reports_error()

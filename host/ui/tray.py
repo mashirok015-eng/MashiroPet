@@ -23,6 +23,8 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
+from host.ui.tokens import LIGHT
+
 __all__ = ["TrayController", "make_tray_icon"]
 
 log = logging.getLogger("host.ui.tray")
@@ -40,15 +42,15 @@ def _draw_icon_pixmap(size: int) -> QPixmap:
     painter = QPainter(pixmap)
     try:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setBrush(QColor("#e586b3"))
-        painter.setPen(QColor("#c95b90"))
+        painter.setBrush(QColor(LIGHT["primary"]))
+        painter.setPen(QColor(LIGHT["primary-hover"]))
         margin = max(1, size // 16)
         painter.drawEllipse(margin, margin, size - 2 * margin, size - 2 * margin)
         font = QFont()
         font.setPointSizeF(max(6.0, size * 0.40))
         font.setBold(True)
         painter.setFont(font)
-        painter.setPen(QColor("#ffffff"))
+        painter.setPen(QColor(LIGHT["primary-foreground"]))
         painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "真")
     finally:
         painter.end()

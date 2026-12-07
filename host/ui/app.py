@@ -43,11 +43,84 @@ from shared.contracts import Msg                                      # noqa: E4
 from shared.loopbridge import AsyncLoopThread, Mailbox                # noqa: E402
 from host.integrate import Integration                               # noqa: E402
 from host.ui.chat import ChatWindow                                  # noqa: E402
+from host.ui.theme import apply_theme                                # noqa: E402
 from host.ui.tray import TrayController                              # noqa: E402
 
 log = logging.getLogger("host.ui")
 
-__all__ = ["UiBridge", "UiIntegration", "apply_mute_runtime", "run_ui"]
+__all__ = ["UiBridge", "UiIntegration", "apply_mute_runtime",
+           "persist_changed_settings", "run_ui"]
+
+#: ``persist_changed_settings`` 的哨兵：区分「原值就是 None」和「键不存在」
+_MISSING = object()
+
+
+def persist_changed_settings(cfg: Any, updates: dict[str, Any]) -> dict[str, Any]:
+    """把 ``updates``（点分键 → 值）**事务**写入配置；失败回滚内存值，不部分写。
+
+    优先 ``cfg.set_many``（若未来 ConfigManager 提供原子批量接口）；v1.1.0 的
+    :class:`shared.config.ConfigManager` 没有 ``set_many``，退化为
+    ``with cfg.transaction(): cfg.set(key, value, save=False)``：
+
+    * ``transaction`` 退出时只算一次 diff、做**一次**原子 ``save()``；
+    * 任何一步抛异常 → 磁盘仍是旧内容；这里再把内存里的已改键恢复成调用前的值，
+      保证「失败后原值保留、不会部分生效」。
+
+    返回证据 dict：``{"count", "keys", "path"}``。
+    """
+    keys = list(updates)
+    path = str(getattr(cfg, "path", "") or "")
+    if not keys:
+        return {"count": 0, "keys": [], "path": path}
+    getter = getattr(cfg, "get", None)
+    before = ({key: getter(key, _MISSING) for key in keys}
+              if callable(getter) else {key: _MISSING for key in keys})
+    try:
+        set_many = getattr(cfg, "set_many", None)
+        if callable(set_many):
+            set_many(dict(updates))
+        else:
+            transaction = getattr(cfg, "transaction", None)
+            if callable(transaction):
+                with transaction():
+                    for key, value in updates.items():
+                        cfg.set(key, value, save=False)
+            else:                                        # 最小 cfg 接口兜底（仍只 save 一次）
+                for key, value in updates.items():
+                    cfg.set(key, value, save=False)
+                cfg.save()
+    except Exception:
+        # 回滚内存：ConfigManager 写盘失败时 _data 已被改，必须恢复；磁盘本身未变。
+        for key, old in before.items():
+            if old is _MISSING:
+                continue
+            try:
+                cfg.set(key, old, save=False)
+            except Exception:                            # noqa: BLE001
+                log.warning("[settings.saved] 回滚内存配置失败：key=%s", key, exc_info=True)
+        raise
+    return {"count": len(keys), "keys": keys, "path": path}
+
+
+def _collect_setting_updates(cfg: Any, changed: dict[str, Any],
+                             values: dict[str, Any]) -> dict[str, Any]:
+    """合并 payload 的 changed / values：以 changed 为准，values 只补「与磁盘现值不同」的键。
+
+    这样既保证最小写入集（changed），又不会在旧 payload/直接调用时丢掉 values 里的有效值。
+    """
+    updates: dict[str, Any] = {}
+    getter = getattr(cfg, "get", None)
+    if values and callable(getter):
+        for key, value in values.items():
+            try:
+                if getter(key, _MISSING) != value:
+                    updates[key] = value
+            except Exception:                                    # noqa: BLE001
+                log.debug("[settings.saved] 读取现值失败（跳过 values 合并）：key=%s", key,
+                          exc_info=True)
+    updates.update(changed)
+    return updates
+
 
 #: Qt → Qt 事件泵间隔（ms）：流式文字/系统消息都从这里进聊天窗。
 PUMP_INTERVAL_MS = 30
@@ -485,6 +558,16 @@ class UiBridge:
         self.app = QApplication.instance() or QApplication(sys.argv[:1])
         self.app.setApplicationName("BandoriPet")
         self.app.setQuitOnLastWindowClosed(False)          # 关窗最小化到托盘，不退出进程
+        # P0（design-ui-console §2.1）：QApplication 创建后立即应用全局主题。
+        # 颜色/尺度唯一真相源 = host/ui/tokens.py；ui.theme=light/dark/system（system 暂按 light）。
+        # apply_theme 内部异常兜底，绝不影响窗口与业务；这里只记录实际主题便于排查。
+        self.theme = "light"
+        try:
+            self.theme = apply_theme(self.app, cfg)
+        except Exception:                                  # noqa: BLE001
+            log.warning("[ui] 全局主题应用失败（继续用 Qt 默认样式；不影响业务）", exc_info=True)
+        log.info("[ui] 全局主题：%s（token 唯一源 host/ui/tokens.py；system 暂映射 light）",
+                 self.theme)
 
         self.inbox = Mailbox(maxsize=8192)
         self.integration: Optional[UiIntegration] = None
@@ -516,7 +599,9 @@ class UiBridge:
         #: v2（task-23 阶段 B）：写操作/审计 tail 的请求序号（防旧结果覆盖）
         self._memory_last_write_req = ""
         self._memory_last_audit_req = ""
-        # M5 批次 A 接线（task-16）：托盘「设置…」→ UiBridge.open_settings（非模态，只读配置、不写盘）
+        # M5 批次 A 接线（task-16）：托盘「设置…」→ UiBridge.open_settings（非模态）。
+        # v1.1.0 P0：保存经 on_settings_saved 用 ConfigManager 事务写盘；运行时 apply 仍只做
+        # 「需重启」提示，不伪造即时生效。
         # 记忆库 v0 接线（task-7）：托盘「记忆库…」→ UiBridge.open_memory（非模态只读窗，不写 DB）。
         self.tray = TrayController(muted=bool(cfg.get("voice.mute", False)),
                                    settings_opener=self.open_settings,
@@ -544,6 +629,8 @@ class UiBridge:
         # 成功后后端回调 _notify_new_chat → inbox new_chat → 清屏 + 系统提示。
         self.chat.new_chat_requested.connect(self.on_new_chat)
         self.chat.update_requested.connect(self.on_check_update)
+        self.chat.memory_requested.connect(self.open_memory)
+        self.chat.settings_requested.connect(self.open_settings)
         # 记忆库 v0 辅助入口（task-7）：托盘「记忆库…」（聊天窗按钮见 progress-S6m 待办：
         # 本轮已试做但因 test_ui_s6 的 UiBridge.run offscreen 用例既有偶发不稳定而回滚，单独复验后再加）。
         self.tray.open_chat_requested.connect(self.on_open_chat)
@@ -553,7 +640,7 @@ class UiBridge:
         self.tray.quit_requested.connect(self.on_quit)
 
     # ------------------------------------------------------------------ #
-    # 设置窗（M5 批次 A：入口接线；持久化/运行时 apply 等用户「即时生效边界」拍板）
+    # 设置窗（M5 批次 A 入口 + v1.1.0 P0 真落盘）
     # ------------------------------------------------------------------ #
     def open_settings(self) -> None:
         """托盘「设置…」→ 非模态打开设置窗（用户动作路径，可聚焦；不阻塞事件循环）。"""
@@ -570,16 +657,53 @@ class UiBridge:
         self._settings_dialog = open_settings(self.cfg, parent=self.chat,
                                               on_save=self.on_settings_saved)
 
-    def on_settings_saved(self, payload: dict[str, Any]) -> None:
-        """设置草稿已提交：**v1 只记录 payload，不写 config.json**（即时生效边界待用户拍板）。"""
-        changed = payload.get("changed") or {}
-        log.info("[ui] 设置草稿 payload（draft_only=True，未落盘）：%d 项变更 %s；needs_restart=%s",
-                 len(changed), sorted(changed), payload.get("needs_restart") or [])
+    def on_settings_saved(self, payload: dict[str, Any]) -> bool:
+        """设置保存回调：``ConfigManager`` 事务写盘 → 聊天窗反馈 + ``settings.saved`` 日志。
+
+        * 写入用 :func:`persist_changed_settings`：优先 ``ConfigManager.set_many``；没有则
+          ``with cfg.transaction(): cfg.set(key, value, save=False)``（退出时一次原子
+          ``cfg.save()``），失败回滚内存、磁盘不部分写；
+        * 写入 ``payload["changed"]``（最小变更集）；``payload["values"]`` 只补「与磁盘现值
+          不同」的键（旧 payload/直接调用也能落盘）；
+        * 成功：聊天窗「设置已保存（N 项）」；``needs_restart`` 里的键明确提示需重启；
+        * 失败：回滚内存、磁盘保持原值；聊天窗显示错误并**返回 False**，让设置窗保持
+          打开（``SettingsDialog.save`` 识别 False 后不 accept），原值保留；
+        * **不做运行时 apply**：除提示外不重建 LLM/TTS/ASR/模型；需重启项只提示。
+        """
+        changed = dict(payload.get("changed") or {})
+        values = dict(payload.get("values") or {})
+        updates = _collect_setting_updates(self.cfg, changed, values)
         try:
-            self.chat.append_system(
-                "设置草稿已记录；v1 尚未接持久化/生效（待「即时生效边界」拍板）。")
+            evidence = persist_changed_settings(self.cfg, updates)
+        except Exception as exc:                                   # noqa: BLE001
+            log.exception("[settings.saved] 失败：已回滚，config.json 与原值保持不变（keys=%s）",
+                          sorted(updates))
+            message = (
+                f"设置保存失败：{type(exc).__name__}: {exc}\n"
+                "已回滚：config.json 与原值保持不变（没有部分写入）。"
+            )
+            try:
+                self.chat.append_system(message)
+            except Exception:                                      # noqa: BLE001
+                log.debug("设置保存失败提示写入聊天窗失败", exc_info=True)
+            return False
+        needs_restart = [key for key in (payload.get("needs_restart") or [])
+                         if key in updates]
+        count = int(evidence.get("count", len(updates)))
+        log.info("[settings.saved] event=settings.saved count=%d keys=%s "
+                 "needs_restart=%s path=%s",
+                 count, sorted(updates), needs_restart, evidence.get("path", ""))
+        lines = [f"设置已保存（{count} 项）"]
+        if needs_restart:
+            lines.append("需重启后生效：" + "、".join(needs_restart))
+        others = [key for key in updates if key not in needs_restart]
+        if others:
+            lines.append("其余已写入 config.json，未做运行时应用：" + "、".join(others))
+        try:
+            self.chat.append_system("\n".join(lines))
         except Exception:                         # noqa: BLE001
-            log.debug("设置保存提示写入聊天窗失败", exc_info=True)
+            log.debug("设置保存成功提示写入聊天窗失败", exc_info=True)
+        return True
 
     # ------------------------------------------------------------------ #
     # 记忆库（记忆库 v0 / task-7）：非模态只读窗；DB 查询全部经 asyncio 线程
@@ -1064,7 +1188,7 @@ class UiBridge:
             if outcome == "error":
                 # 之前只在日志里报错，聊天窗看起来"没反应"；这里明确告诉用户下一步怎么做。
                 detail = error or "未知错误"
-                hint = "请打开 1-首次配置.cmd，在第 1 步重新填写 API Key 并点“保存并测试”。"
+                hint = "请打开 1-启动与设置.cmd，在第 1 步重新填写 API Key 并点“保存并测试”。"
                 self.chat.append_system(f"这次没有回复：{detail}\n{hint}")
                 log.warning("[ui] 回合失败已提示用户：%s", detail)
             if bool(self.cfg.get("ui.debug_turn_notes", False)):

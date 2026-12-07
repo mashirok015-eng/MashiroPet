@@ -459,9 +459,14 @@ def test_window_construct_nonmodal_light_and_readonly() -> None:
               "QMessageBox.exec 只包在 _exec_message_box（测试 monkeypatch 上层方法绕过）")
         palette_window = win.palette().color(QPalette.ColorRole.Window).name()
         palette_text = win.palette().color(QPalette.ColorRole.Text).name()
+        # v1.1.0：memory.py 删除旧色板，显式浅色 palette 改为引用 tokens.LIGHT（唯一色源）。
+        from host.ui.tokens import LIGHT as _LIGHT
+
         check("window_explicit_light_palette",
-              palette_window == "#fdf7fa" and palette_text == "#243b55",
-              f"Window={palette_window} Text={palette_text}")
+              palette_window == _LIGHT["background"].lower()
+              and palette_text == _LIGHT["foreground"].lower(),
+              f"Window={palette_window} Text={palette_text}"
+              f"（tokens: {_LIGHT['background']}/{_LIGHT['foreground']}）")
         check("window_has_scroll_area",
               isinstance(win.findChild(QScrollArea), QScrollArea), "右栏 QScrollArea（可滚动）")
         check("window_relationship_metric_bars",

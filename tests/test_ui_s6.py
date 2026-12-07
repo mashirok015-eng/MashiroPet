@@ -528,43 +528,44 @@ def test_ime_stale_time_window() -> None:
 
 
 def test_dark_mode_chat_colors() -> None:
-    """D-006e（真机 P0）：Windows 深色模式下聊天窗文字/光标必须可见。
+    """D-006e（真机 P0）+ token 迁移：Windows 深色模式下聊天窗文字/光标必须可见。
 
-    做法：样式表显式 ``color`` + 控件显式 QPalette（Text/Base/PlaceholderText/Highlight/
-    HighlightedText）；并**模拟深色平台**（先给 QApplication 设深色 palette 再构造），
+    做法：全局 QSS（token）显式 ``color`` + 控件显式 QPalette（Text/Base/PlaceholderText/
+    Highlight/HighlightedText）；并**模拟深色平台**（先给 QApplication 设深色 palette 再构造），
     断言我们的显式值不被系统主题覆盖。光标颜色跟随 ``QPalette.Text``，因此一并可见。
+    v1.1.0：颜色只来自 ``host/ui/tokens.py``，chat.py 不再有裸色值/页面级样式表。
     """
+    import re
+
     from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication
 
     import host.ui.chat as chat_mod
     from host.ui.chat import ChatComposer, ChatWindow
+    from host.ui.tokens import LIGHT
 
     app = QApplication.instance() or QApplication([])
-    #: 期望的显式浅底深字（与 host/ui/chat.py 的常量一致）
+    #: 期望的显式浅底深字（与 host/ui/chat.py 的 token 取值一致）
     expected = {
-        "Text": "#243b55",
-        "Base": "#ffffff",
-        "PlaceholderText": "#9b7c8b",
-        "Highlight": "#f4b8d3",
-        "HighlightedText": "#243b55",
+        "Text": LIGHT["foreground"],
+        "Base": LIGHT["card"],
+        "PlaceholderText": LIGHT["muted-foreground"],
+        "Highlight": LIGHT["secondary"],
+        "HighlightedText": LIGHT["foreground"],
     }
 
     def _palette_bad(palette: QPalette) -> list[str]:
         return [name for name, want in expected.items()
-                if palette.color(getattr(QPalette.ColorRole, name)).name().lower() != want]
+                if palette.color(getattr(QPalette.ColorRole, name)).name().lower()
+                != str(want).lower()]
 
-    def _style_block(selector: str) -> str:
-        style = chat_mod._WINDOW_STYLE
-        start = style.index(selector)
-        return style[start:style.index("}", start)]
-
-    check("chat_style_input_has_explicit_color",
-          "color:" in _style_block("QTextEdit#ChatInput"),
-          "#ChatInput 段有显式 color（深色主题下不继承浅色字）")
-    check("chat_style_history_has_explicit_color",
-          "color:" in _style_block("QTextEdit#ChatHistory"),
-          "#ChatHistory 段有显式 color")
+    src = Path(chat_mod.__file__).read_text(encoding="utf-8")
+    check("chat_py_has_no_bare_hex",
+          not re.search(r"#[0-9a-fA-F]{6}\b", src),
+          "chat.py 不写裸 #rrggbb（颜色只来自 host/ui/tokens.py）")
+    check("chat_py_no_page_stylesheet",
+          ".setStyleSheet(" not in src,
+          "不使用页面级 setStyleSheet（全局 QSS + 属性选择器）")
 
     composer = ChatComposer()
     pal = composer.palette()
@@ -602,6 +603,14 @@ def test_dark_mode_chat_colors() -> None:
               not dark_bad and not theme_leaked,
               f"深色平台下 Text={dark_pal.color(QPalette.ColorRole.Text).name()}"
               f" Base={dark_pal.color(QPalette.ColorRole.Base).name()}（不符={dark_bad}）")
+        dark_window = ChatWindow("仓田真白")
+        dark_hist = dark_window.history.palette()
+        dark_hist_bad = _palette_bad(dark_hist)
+        check("history_palette_survives_dark_platform",
+              not dark_hist_bad,
+              f"深色平台下 history Text={dark_hist.color(QPalette.ColorRole.Text).name()}"
+              f" Base={dark_hist.color(QPalette.ColorRole.Base).name()}（不符={dark_hist_bad}）")
+        dark_window.deleteLater()
         dark_composer.deleteLater()
     finally:
         app.setPalette(saved)                    # 还原，避免影响后续测试

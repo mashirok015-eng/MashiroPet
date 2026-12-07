@@ -1,14 +1,37 @@
 # -*- coding: utf-8 -*-
-"""聊天窗（「打字框」）：历史区只读 + 输入框回车发送 + 流式追加 + 打断。
+"""聊天窗（「打字框」）：语境栏 + 对话区 + 输入区。
 
-设计要点（task-5 / directive-S6 D-005）
---------------------------------------
-* 纯 Qt 控件，**不认识 asyncio / Integration**：只发 :class:`ChatWindow` 的三个信号
-  ``message_submitted(str)`` / ``interrupt_requested()`` / ``closed_to_tray()``，
-  由 :mod:`host.ui.app` 负责把它们投递到 asyncio 侧（Qt 主线程不 await）。
-* 流式语义：``begin_stream()`` 起一行「真白：」，``append_stream_delta(text)`` 逐 delta
-  追加，``end_stream()`` 收尾换行。等价于 pet 头顶气泡的增量显示。
+设计（design-ui-console §2.3 / v1.1.0 P0）
+-----------------------------------------
+* 980×700（最小 760×560）：「左侧 248px 语境栏 + 右侧对话区」；
+* 左栏：圆形头像「真」、角色名、模型/语音/记忆**静态文字**状态、导航入口、版本号；
+* 右栏：顶栏「对话」+ 状态 pill、消息区（保留 ``QTextEdit`` 文本流）、空态、
+  圆角输入容器 + 发送/打断 + 提示行；
+* 样式一律走 :mod:`host.ui.tokens` 的全局 QSS + 属性选择器
+  （``QLabel[role=...]`` / ``QPushButton[variant=...]`` / ``QFrame[role=card]``），
+  本文件不写裸 ``#rrggbb``，也不对窗口做页面级样式表；
+* 头像 / 状态 pill 这类全局 QSS 未覆盖的原子用 ``QPainter`` + token 取色。
+
+必须保留的语义（历史回归，见 tests/test_ui_s6.py / test_ui_accept_s6.py）
+-----------------------------------------------------------------------
+* 纯 Qt 控件，**不认识 asyncio / Integration**：只发 ``message_submitted`` /
+  ``interrupt_requested`` / ``closed_to_tray`` / ``new_chat_requested`` /
+  ``update_requested`` 五个信号；
+* ``history`` 仍是 ``QTextEdit`` 文本流，``toPlainText()`` 里始终有
+  「你：…」「仓田真白：…」；流式增量追加到最后一条助手正文；
+* 收尾仍用权威 ``final_text`` **整段替换**流式正文（task-20：修「部分字缺失」），
+  ``assistant_final`` 先于 TTS 的路径不变（``end_stream(reply)``）；
 * 关主窗 = 隐藏到托盘（``closeEvent`` 里 ``event.ignore(); hide()``），进程不退出。
+
+状态机（P0）
+------------
+``idle → sending → streaming → idle``：
+
+* ``submit_text`` / 语音 ``append_user`` → ``sending``：发送按钮禁用，输入框仍可编辑；
+* ``begin_stream`` → ``streaming``：顶栏显示「正在输入…」，发送继续禁用；
+* ``end_stream``（含权威终稿替换）→ ``idle``：发送恢复、提示隐藏；
+* 正常 ``turn_done`` 的最终校正仍由 ``host/ui/app.py::_finish_stream`` 调
+  ``end_stream(reply)``，本文件不改这段语义。
 """
 
 from __future__ import annotations
@@ -16,12 +39,13 @@ from __future__ import annotations
 import logging
 import time
 
-from PySide6.QtCore import QEvent, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QGuiApplication,
     QKeySequence,
+    QPainter,
     QPalette,
     QShortcut,
     QTextCharFormat,
@@ -29,18 +53,27 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
+    QStackedWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from host.ui.tokens import FONT_SIZES, LIGHT, SPACING
+
 __all__ = ["ChatComposer", "ChatWindow"]
 
 log = logging.getLogger("host.ui.chat")
+
+try:                                                               # 版本号只用于左栏页脚
+    from shared.version import __version__ as APP_VERSION
+except Exception:                                                  # noqa: BLE001
+    APP_VERSION = "1.1.0"
 
 #: D-006f：IME 组合态**时间窗自愈**阈值（秒）。真实组合中 IME 事件很密（每次按键/N 次
 #: preedit 更新，间隔远小于 1.5s）；若 ``_composing`` 还挂着但超过这么久没有任何 IME
@@ -49,65 +82,40 @@ log = logging.getLogger("host.ui.chat")
 #: OR 主判据方向不变（``_composing`` 或 ``isVisible()`` 任一成立就让 Enter 给输入法）。
 IME_STALE_SECS = 1.5
 
+#: 状态机（P0）：idle 可发送；sending 等首个 delta；streaming 正在收流。
+STATE_IDLE = "idle"
+STATE_SENDING = "sending"
+STATE_STREAMING = "streaming"
+STATES = (STATE_IDLE, STATE_SENDING, STATE_STREAMING)
+
+#: 「sending」看门狗：``submit_text`` 之后如果后端连首个 delta / turn_done 都没来
+#: （例如 ``UiBridge.on_user_text`` 在启动未就绪时提前 return），发送按钮不会永久禁用。
+#: 正常回合首个 delta 通常远快于此；触发时只恢复 idle 并记日志，不伪造回复。
+SENDING_WATCHDOG_MS = 90_000
+
 #: D-006e：聊天窗**显式**浅底深字配色（不跟随系统深色主题）。
 #: 用户 Windows 深色模式（``AppsUseLightTheme=0``）时，样式表只写白底、不写 ``color``
-#: → 文字/光标沿用深色主题的浅色 = 白底白字看不见（真机 P0）。所以样式表 + QPalette
-#: 双管齐下；光标颜色跟随 ``QPalette.Text``，显式设置后光标也可见。
-TEXT_COLOR = QColor("#243b55")              # 正文/光标（深色主题下也强制深字）
-BASE_COLOR = QColor("#ffffff")              # 输入区/历史区底色
-PLACEHOLDER_COLOR = QColor("#9b7c8b")       # 占位提示（灰紫）
-HIGHLIGHT_COLOR = QColor("#f4b8d3")         # 选中背景（樱花粉）
-HIGHLIGHTED_TEXT_COLOR = QColor("#243b55")  # 选中文字
+#: → 文字/光标沿用深色主题的浅色 = 白底白字看不见（真机 P0）。所以 QSS + QPalette
+#: 双管齐下；颜色来自 tokens（本文件不写裸 hex）。
+TEXT_COLOR = QColor(LIGHT["foreground"])
+BASE_COLOR = QColor(LIGHT["card"])
+PLACEHOLDER_COLOR = QColor(LIGHT["muted-foreground"])
+HIGHLIGHT_COLOR = QColor(LIGHT["secondary"])
+HIGHLIGHTED_TEXT_COLOR = QColor(LIGHT["foreground"])
 
-#: 与 pet/bubble.py 同一套观感（ASCII 字体 + 12px 圆角 + 樱花粉描边）
-_WINDOW_STYLE = """
-QWidget#ChatRoot { background: #fdf7fa; }
-QTextEdit#ChatHistory {
-    background: #ffffff;
-    color: #243b55;
-    border: 1px solid #f0cfe0;
-    border-radius: 12px;
-    padding: 8px;
-    font-size: 14px;
-    selection-background-color: #f4b8d3;
-}
-QTextEdit#ChatInput {
-    background: #ffffff;
-    color: #243b55;
-    border: 1px solid #e9b9cf;
-    border-radius: 10px;
-    padding: 6px 8px;
-    font-size: 14px;
-}
-QTextEdit#ChatInput:focus { border: 1px solid #d16d9e; }QPushButton#ChatSend {
-    background: #e586b3; color: white; border: none;
-    border-radius: 10px; padding: 8px 16px; font-size: 14px;
-}
-QPushButton#ChatSend:hover { background: #d16d9e; }
-QPushButton#ChatSend:disabled { background: #e9c8d8; }
-QPushButton#ChatInterrupt {
-    background: #ffffff; color: #a8507e; border: 1px solid #e9b9cf;
-    border-radius: 10px; padding: 8px 14px; font-size: 14px;
-}
-QPushButton#ChatInterrupt:hover { background: #fdeef5; }
-QPushButton#ChatNewChat {
-    background: #ffffff; color: #8a5a74; border: 1px solid #e9b9cf;
-    border-radius: 9px; padding: 4px 12px; font-size: 12px;
-}
-QPushButton#ChatNewChat:hover { background: #fdeef5; color: #a8507e; }
-QPushButton#ChatCheckUpdate {
-    background: #ffffff; color: #8a5a74; border: 1px solid #e9b9cf;
-    border-radius: 9px; padding: 4px 12px; font-size: 12px;
-}
-QPushButton#ChatCheckUpdate:hover { background: #fdeef5; color: #a8507e; }
-"""
+#: 富文本/字符格式用的 token 色（变量引用，避免在本文件出现裸 ``#rrggbb``）。
+_FOREGROUND = LIGHT["foreground"]
+_ACCENT = LIGHT["accent"]
+_PRIMARY = LIGHT["primary"]
+_MUTED = LIGHT["muted-foreground"]
 
 
 def apply_explicit_text_palette(widget: QTextEdit) -> None:
     """给文本控件设**显式** QPalette（D-006e）：深色模式下文字/光标/占位色不被系统主题覆盖。
 
     至少落这 5 个角色：``Text``（正文 + 光标色）、``Base``（背景）、``PlaceholderText``、
-    ``Highlight``、``HighlightedText``。样式表里同样写了显式 ``color`` 作双保险。
+    ``Highlight``、``HighlightedText``。颜色来自 :mod:`host.ui.tokens`；全局 QSS 同样
+    用 token 写显式 ``color`` 作双保险。
     """
     palette = widget.palette()
     palette.setColor(QPalette.ColorRole.Text, TEXT_COLOR)
@@ -146,6 +154,87 @@ def _body_font_families() -> list[str]:
         if name not in families:
             families.append(name)
     return families
+
+
+class _AvatarBadge(QWidget):
+    """圆形头像「真」：全局 QSS 没有 avatar 组件，这里用 QPainter + token 取色。"""
+
+    def __init__(self, text: str = "真", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._text = str(text or "真")
+        self.setObjectName("ChatAvatar")
+        self.setFixedSize(56, 56)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setToolTip("真白（角色头像）")
+
+    def text(self) -> str:
+        return self._text
+
+    def paintEvent(self, event) -> None:                       # noqa: N802 —— Qt 命名
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(LIGHT["accent"]))
+            painter.drawEllipse(rect)
+            font = QFont(self.font())
+            font.setPixelSize(int(FONT_SIZES["xl"]))
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(QColor(LIGHT["primary-foreground"]))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._text)
+        finally:
+            painter.end()
+
+
+class _StatusPill(QWidget):
+    """顶栏状态胶囊（在线/等待/正在输入）；token 取色，圆角由绘制半径决定。"""
+
+    def __init__(self, text: str = "在线", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._text = str(text or "在线")
+        self.setObjectName("ChatStatusPill")
+        self.setFixedHeight(26)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        font = QFont(self.font())
+        font.setPixelSize(int(FONT_SIZES["sm"]))
+        self.setFont(font)
+
+    def text(self) -> str:
+        return self._text
+
+    def setText(self, text: str) -> None:                     # noqa: N802 —— Qt 命名
+        self._text = str(text or "")
+        self.updateGeometry()
+        self.update()
+
+    def sizeHint(self) -> QSize:                               # noqa: N802 —— Qt 命名
+        width = self.fontMetrics().horizontalAdvance(self._text) + 34
+        return QSize(max(64, width), 26)
+
+    def paintEvent(self, event) -> None:                       # noqa: N802 —— Qt 命名
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            radius = rect.height() / 2.0
+            painter.setPen(QColor(LIGHT["success"]))
+            painter.setBrush(QColor(LIGHT["success-background"]))
+            painter.drawRoundedRect(rect, radius, radius)
+
+            # 小圆点 + 文本，颜色 use token（success）
+            dot = 6.0
+            center_y = rect.center().y()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(LIGHT["success"]))
+            painter.drawEllipse(QRectF(rect.left() + 12.0, center_y - dot / 2.0, dot, dot))
+            painter.setPen(QColor(LIGHT["success"]))
+            painter.drawText(rect.adjusted(22.0, 0.0, -10.0, 0.0),
+                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                             self._text)
+        finally:
+            painter.end()
 
 
 class ChatComposer(QTextEdit):
@@ -315,7 +404,7 @@ class ChatComposer(QTextEdit):
 
 
 class ChatWindow(QWidget):
-    """聊天主窗（历史 + 输入 + 流式当前气泡 + 打断 + 新聊天）。"""
+    """聊天主窗（语境栏 + 对话区 + 输入 + 流式状态机 + 打断 + 新聊天）。"""
 
     message_submitted = Signal(str)
     interrupt_requested = Signal()
@@ -326,10 +415,17 @@ class ChatWindow(QWidget):
     new_chat_requested = Signal()
     #: 显式「检查更新」：不在后台轮询；由 UiBridge 转 asyncio 线程查 GitHub Release。
     update_requested = Signal()
+    #: 左栏「记忆库 / 设置」：接到 UiBridge 的既有窗口入口。
+    memory_requested = Signal()
+    settings_requested = Signal()
 
     def __init__(self, display_name: str = "仓田真白", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.display_name = str(display_name or "仓田真白")
+        self._state = STATE_IDLE
+        #: 是否已有真正的会话内容（用户/助手消息）。系统提示不算，否则启动时
+        #: ``app.py`` 的「启动中…」会立刻把空态盖掉（空态在真机就永远看不到）。
+        self._has_conversation = False
         self._streaming = False
         self._normal_fmt: QTextCharFormat | None = None
         #: task-20：当前流式正文的起点（文档字符位置，即「真白：」之后）——
@@ -338,75 +434,367 @@ class ChatWindow(QWidget):
         #: showEvent 里是否把焦点给输入框。用户动作路径 True（D-006）；
         #: 启动路径 False（D-006b：可见但不抢焦点）。
         self._focus_on_show = True
+        #: sending 状态看门狗（异常/未就绪时避免发送按钮永久禁用）
+        self._sending_watchdog = QTimer(self)
+        self._sending_watchdog.setSingleShot(True)
+        self._sending_watchdog.timeout.connect(self._on_sending_timeout)
+
         self.setObjectName("ChatRoot")
+        self.setProperty("role", "page")
         self.setWindowTitle(f"BandoriPet · {self.display_name}")
-        self.setMinimumWidth(460)                      # D-005：聊天窗宽度 ≥ 420px
-        self.resize(560, 640)
+        self.setMinimumSize(760, 560)                  # P0：980×700 / min 760×560
+        self.resize(980, 700)
         self._build_ui()
-        self.setStyleSheet(_WINDOW_STYLE)
+        self._set_state(STATE_IDLE)
 
     # ------------------------------------------------------------------ #
     # 构建
     # ------------------------------------------------------------------ #
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(8)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(SPACING["lg"], SPACING["lg"], SPACING["lg"], SPACING["lg"])
+        root.setSpacing(SPACING["lg"])
 
-        title_row = QHBoxLayout()
-        title = QLabel(f"{self.display_name}  ·  聊天")
-        title_font = QFont()
-        title_font.setPointSizeF(13.5)
-        title_font.setBold(True)
-        title.setFont(title_font)
-        title.setStyleSheet("color: #a8507e;")
-        # task-22：「新聊天」放标题栏右侧（清屏是破坏性操作，不放进发送按钮行，避免误点）
-        self.new_chat_button = QPushButton("新聊天", self)
-        self.new_chat_button.setObjectName("ChatNewChat")
-        self.new_chat_button.setToolTip("开始新聊天：清空聊天窗显示；旧会话与长期记忆都保留，"
-                                        "之后的对话照常回忆")
-        title_row.addWidget(title)
-        title_row.addStretch(1)
-        self.update_button = QPushButton("检查更新", self)
+        self.sidebar = self._build_sidebar()
+        root.addWidget(self.sidebar)
+
+        main = QWidget(self)
+        main.setObjectName("ChatMain")
+        main_layout = QVBoxLayout(main)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(SPACING["md"])
+        main_layout.addLayout(self._build_header())
+        main_layout.addWidget(self._build_body(), 1)
+        main_layout.addWidget(self._build_composer())
+        root.addWidget(main, 1)
+
+        # 信号接线（对象名 / 属性名均对外保持）
+        self.input.submit_requested.connect(self.submit_from_input)
+        self.input.textChanged.connect(self._on_input_changed)
+        self.send_button.clicked.connect(self.submit_from_input)
+        self.interrupt_button.clicked.connect(self._on_interrupt)
+        self.new_chat_button.clicked.connect(self._on_new_chat)
+        self.update_button.clicked.connect(self.update_requested.emit)
+        self.memory_button.clicked.connect(self.memory_requested.emit)
+        self.settings_button.clicked.connect(self.settings_requested.emit)
+        for button in self.quick_question_buttons:
+            question = button.text()
+            button.clicked.connect(
+                lambda _checked=False, q=question: self.submit_text(q))
+        QShortcut(QKeySequence("Escape"), self, activated=self._on_interrupt)
+        QShortcut(QKeySequence("Ctrl+I"), self, activated=self._on_interrupt)
+
+    def _build_sidebar(self) -> QFrame:
+        side = QFrame(self)
+        side.setObjectName("ChatSidebar")
+        side.setProperty("role", "card")
+        side.setProperty("tone", "muted")
+        side.setFixedWidth(248)                        # P0：左栏 248px
+
+        layout = QVBoxLayout(side)
+        layout.setContentsMargins(SPACING["lg"], SPACING["lg"],
+                                  SPACING["lg"], SPACING["lg"])
+        layout.setSpacing(SPACING["sm"])
+
+        top = QHBoxLayout()
+        top.setSpacing(SPACING["md"])
+        self.avatar = _AvatarBadge("真", side)
+        name_col = QVBoxLayout()
+        name_col.setContentsMargins(0, 0, 0, 0)
+        name_col.setSpacing(SPACING["xs"])
+        self.name_label = QLabel(self.display_name, side)
+        self.name_label.setObjectName("ChatName")
+        self.name_label.setProperty("role", "h2")
+        self.subtitle_label = QLabel("Mashiro · 灰蓝角色", side)
+        self.subtitle_label.setProperty("role", "hint")
+        name_col.addWidget(self.name_label)
+        name_col.addWidget(self.subtitle_label)
+        top.addWidget(self.avatar, 0, Qt.AlignmentFlag.AlignTop)
+        top.addLayout(name_col, 1)
+        layout.addLayout(top)
+
+        layout.addSpacing(SPACING["sm"])
+        section = QLabel("状态", side)
+        section.setProperty("role", "caption")
+        layout.addWidget(section)
+        # P0：模型/语音/记忆只做文字静态占位，不新增任何后端调用。
+        self.status_model = QLabel("模型 · 已接入", side)
+        self.status_model.setObjectName("ChatStatusModel")
+        self.status_model.setProperty("role", "hint")
+        self.status_voice = QLabel("语音 · 可用", side)
+        self.status_voice.setObjectName("ChatStatusVoice")
+        self.status_voice.setProperty("role", "hint")
+        self.status_memory = QLabel("记忆 · 已开启", side)
+        self.status_memory.setObjectName("ChatStatusMemory")
+        self.status_memory.setProperty("role", "hint")
+        for label in (self.status_model, self.status_voice, self.status_memory):
+            layout.addWidget(label)
+
+        layout.addSpacing(SPACING["sm"])
+        nav = QLabel("导航", side)
+        nav.setProperty("role", "caption")
+        layout.addWidget(nav)
+        self.dialogue_nav = QLabel("● 对话", side)
+        self.dialogue_nav.setObjectName("ChatNavDialogue")
+        self.dialogue_nav.setProperty("role", "h3")
+        self.dialogue_nav.setProperty("tone", "accent")
+        self.dialogue_nav.setAlignment(Qt.AlignmentFlag.AlignLeft
+                                       | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.dialogue_nav)
+
+        # 记忆库/设置：本轮只做视觉入口（点击给一条系统提示，不接 app.py / 后端）。
+        self.memory_button = QPushButton("记忆库", side)
+        self.memory_button.setObjectName("ChatMemoryNav")
+        self.memory_button.setProperty("variant", "ghost")
+        self.memory_button.setToolTip("记忆库入口（本轮为视觉占位，后续版本接线）")
+        self.memory_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.memory_button, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.settings_button = QPushButton("设置", side)
+        self.settings_button.setObjectName("ChatSettingsNav")
+        self.settings_button.setProperty("variant", "ghost")
+        self.settings_button.setToolTip("设置入口（本轮为视觉占位，后续版本接线）")
+        self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignLeft)
+
+        layout.addStretch(1)
+
+        # 既要保留既有入口（真机回归要求「检查更新」不能丢），也要保留 objectName。
+        self.update_button = QPushButton("检查更新", side)
         self.update_button.setObjectName("ChatCheckUpdate")
+        self.update_button.setProperty("variant", "ghost")
         self.update_button.setToolTip(
             "显式检查 GitHub 最新 Release；发现新版本后下载、校验并迁移旧数据"
             "（聊天/语音包/ASR/日志；不迁移旧模型包）")
-        title_row.addWidget(self.update_button)
-        title_row.addWidget(self.new_chat_button)
-        root.addLayout(title_row)
+        self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.update_button, 0, Qt.AlignmentFlag.AlignLeft)
 
+        self.new_chat_button = QPushButton("新聊天", side)
+        self.new_chat_button.setObjectName("ChatNewChat")
+        self.new_chat_button.setProperty("variant", "primary")
+        self.new_chat_button.setToolTip(
+            "开始新聊天：清空聊天窗显示；旧会话与长期记忆都保留，之后的对话照常回忆")
+        self.new_chat_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.new_chat_button)
+
+        self.version_label = QLabel(f"v{APP_VERSION}", side)
+        self.version_label.setObjectName("ChatVersion")
+        self.version_label.setProperty("role", "caption")
+        self.version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.version_label)
+        return side
+
+    def _build_header(self) -> QHBoxLayout:
+        header = QHBoxLayout()
+        header.setSpacing(SPACING["md"])
+        title = QLabel("对话", self)
+        title.setObjectName("ChatHeaderTitle")
+        title.setProperty("role", "h2")
+        # 「正在输入…」状态在 begin_stream 时显示（P0 状态机可见反馈）。
+        self.typing_label = QLabel("正在输入…", self)
+        self.typing_label.setObjectName("ChatTyping")
+        self.typing_label.setProperty("role", "caption")
+        self.typing_label.setProperty("tone", "accent")
+        self.typing_label.setVisible(False)
+        self.status_pill = _StatusPill("在线", self)
+        header.addWidget(title)
+        header.addWidget(self.typing_label)
+        header.addStretch(1)
+        header.addWidget(self.status_pill)
+        return header
+
+    def _build_body(self) -> QStackedWidget:
+        self.body_stack = QStackedWidget(self)
+        self.body_stack.setObjectName("ChatBody")
+        self.empty_state = self._build_empty_state()
         self.history = QTextEdit(self)
         self.history.setObjectName("ChatHistory")
         self.history.setReadOnly(True)
         self.history.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         apply_explicit_text_palette(self.history)     # D-006e：深色模式下历史区同样深字浅底
-        root.addWidget(self.history, 1)
+        self.body_stack.addWidget(self.empty_state)
+        self.body_stack.addWidget(self.history)
+        self.body_stack.setCurrentWidget(self.empty_state)
+        return self.body_stack
 
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.input = ChatComposer(self)                 # D-006：QTextEdit 子类（非 QLineEdit）
-        self.send_button = QPushButton("发送", self)
+    def _build_empty_state(self) -> QWidget:
+        page = QFrame(self)
+        page.setObjectName("ChatEmptyState")
+        page.setProperty("role", "card")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(SPACING["lg"], SPACING["lg"],
+                                  SPACING["lg"], SPACING["lg"])
+        layout.setSpacing(SPACING["md"])
+        layout.addStretch(1)
+
+        self.empty_title = QLabel("晚上好，我在。", page)
+        self.empty_title.setObjectName("ChatEmptyTitle")
+        self.empty_title.setProperty("role", "h1")
+        self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_body = QLabel("挑一句开始，或者直接在下面输入。", page)
+        self.empty_body.setProperty("role", "empty-body")
+        self.empty_body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.empty_title)
+        layout.addWidget(self.empty_body)
+
+        chips = QHBoxLayout()
+        chips.setSpacing(SPACING["sm"])
+        chips.addStretch(1)
+        self.quick_question_buttons: list[QPushButton] = []
+        for index, question in enumerate((
+                "今天还好吗？", "陪我聊一会儿", "讲个笑话")):
+            button = QPushButton(question, page)
+            button.setObjectName(f"ChatQuickQuestion{index}")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            chips.addWidget(button)
+            self.quick_question_buttons.append(button)
+        chips.addStretch(1)
+        layout.addLayout(chips)
+
+        # 系统提示（启动中/更新进度/新聊天）在空态下也可见：以通知行显示在快捷问题下方，
+        # 不单独收起空态；真正的用户/助手消息才切到消息流。
+        self.empty_notice = QLabel("", page)
+        self.empty_notice.setObjectName("ChatEmptyNotice")
+        self.empty_notice.setProperty("role", "hint")
+        self.empty_notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.empty_notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_notice.setWordWrap(True)
+        self.empty_notice.setMaximumWidth(460)
+        self.empty_notice.setVisible(False)
+        layout.addWidget(self.empty_notice, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        layout.addStretch(1)
+        return page
+
+    def _build_composer(self) -> QFrame:
+        card = QFrame(self)
+        card.setObjectName("ChatComposerCard")
+        card.setProperty("role", "card")
+        self.composer_card = card
+        row = QHBoxLayout(card)
+        row.setContentsMargins(SPACING["sm"], SPACING["sm"],
+                               SPACING["sm"], SPACING["sm"])
+        row.setSpacing(SPACING["sm"])
+
+        self.input = ChatComposer(card)                 # D-006：QTextEdit 子类（非 QLineEdit）
+        self.send_button = QPushButton("发送", card)
         self.send_button.setObjectName("ChatSend")
-        self.interrupt_button = QPushButton("打断", self)
+        self.send_button.setProperty("variant", "primary")
+        self.send_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.send_button.setMinimumHeight(40)
+        self.interrupt_button = QPushButton("打断", card)
         self.interrupt_button.setObjectName("ChatInterrupt")
+        self.interrupt_button.setProperty("variant", "ghost")
+        self.interrupt_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.interrupt_button.setMinimumHeight(40)
         row.addWidget(self.input, 1)
-        row.addWidget(self.send_button)
-        row.addWidget(self.interrupt_button)
-        root.addLayout(row)
+        row.addWidget(self.send_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.interrupt_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        hint = QLabel("Enter 发送 · Shift+Enter 换行 · Esc 打断 · 新聊天（长期记忆保留）"
-                      " · 关窗收进托盘（程序不退出）", self)
-        hint.setStyleSheet("color: #9b7c8b; font-size: 12px;")
-        root.addWidget(hint)
+        hint_row = QHBoxLayout()
+        hint_row.setContentsMargins(SPACING["xs"], 0, SPACING["xs"], 0)
+        self.hint_label = QLabel("Enter 发送 · Shift+Enter 换行 · Esc 打断", self)
+        self.hint_label.setObjectName("ChatHint")
+        self.hint_label.setProperty("role", "caption")
+        self.hint_label.setToolTip(
+            "Enter 发送 / Ctrl+Enter 发送 / Shift+Enter 换行 / Esc 打断；"
+            "关窗只是收进托盘，程序不退出")
+        self.char_count_label = QLabel("", self)
+        self.char_count_label.setObjectName("ChatCharCount")
+        self.char_count_label.setProperty("role", "caption")
+        hint_row.addWidget(self.hint_label)
+        hint_row.addStretch(1)
+        hint_row.addWidget(self.char_count_label)
 
-        self.input.submit_requested.connect(self.submit_from_input)
-        self.send_button.clicked.connect(self.submit_from_input)
-        self.interrupt_button.clicked.connect(self._on_interrupt)
-        self.new_chat_button.clicked.connect(self._on_new_chat)
-        self.update_button.clicked.connect(self.update_requested.emit)
-        QShortcut(QKeySequence("Escape"), self, activated=self._on_interrupt)
-        QShortcut(QKeySequence("Ctrl+I"), self, activated=self._on_interrupt)
+        # 输入卡片 + 提示行放进同一个 wrapper，主布局只加这一块。
+        wrapper = QFrame(self)
+        wrapper.setObjectName("ChatComposerWrap")
+        wrapper_layout = QVBoxLayout(wrapper)
+        wrapper_layout.setContentsMargins(0, 0, 0, 0)
+        wrapper_layout.setSpacing(SPACING["xs"])
+        wrapper_layout.addWidget(card)
+        wrapper_layout.addLayout(hint_row)
+        return wrapper
+
+    # ------------------------------------------------------------------ #
+    # 状态机（P0）
+    # ------------------------------------------------------------------ #
+    @property
+    def state(self) -> str:
+        """当前状态：``idle`` / ``sending`` / ``streaming``（只读）。"""
+        return self._state
+
+    def _set_state(self, state: str) -> None:
+        """切换状态并同步可见反馈；输入框始终可编辑，只有发送按钮随 busy 禁用。"""
+        target = state if state in STATES else STATE_IDLE
+        previous = self._state
+        self._state = target
+        busy = target != STATE_IDLE
+        try:
+            self.send_button.setEnabled(not busy)
+            if self.input.isReadOnly():
+                self.input.setReadOnly(False)          # 输入框可继续编辑（P0）
+            if target == STATE_STREAMING:
+                self.typing_label.setText("正在输入…")
+                self.typing_label.setVisible(True)
+                self.status_pill.setText("正在输入…")
+            elif target == STATE_SENDING:
+                self.typing_label.setText("等待真白回应…")
+                self.typing_label.setVisible(True)
+                self.status_pill.setText("等待回复")
+            else:
+                self.typing_label.setVisible(False)
+                self.status_pill.setText("在线")
+        except RuntimeError:                           # 控件已销毁（测试 deleteLater 后）
+            return
+        if target != STATE_SENDING:
+            self._sending_watchdog.stop()
+        if previous != target:
+            log.debug("[ui.chat] 状态机：%s → %s", previous, target)
+
+    def _on_sending_timeout(self) -> None:
+        """sending 看门狗：没有 delta / turn_done 时恢复可发送（不伪造回复）。"""
+        if self._state != STATE_SENDING:
+            return
+        log.warning("[ui.chat] 等待回复超时（%dms）仍无流式/终稿 → 恢复 idle（可重试发送）",
+                    SENDING_WATCHDOG_MS)
+        self._set_state(STATE_IDLE)
+
+    def _show_history_page(self) -> None:
+        if self.body_stack.currentWidget() is not self.history:
+            self.body_stack.setCurrentWidget(self.history)
+
+    def _show_empty_page(self) -> None:
+        if self.body_stack.currentWidget() is not self.empty_state:
+            self.body_stack.setCurrentWidget(self.empty_state)
+
+    def _hide_empty_state(self) -> None:
+        self._has_conversation = True
+        self._show_history_page()
+
+    def _append_empty_notice(self, text: str) -> None:
+        """空态下的系统通知（启动/更新/新聊天），不打断空态。"""
+        notice = str(text or "").strip()
+        if not notice:
+            return
+        current = str(self.empty_notice.text() or "").strip()
+        combined = f"{current}\n{notice}" if current else notice
+        if len(combined) > 600:                        # 只保留最近一段，避免通知刷屏
+            combined = "…" + combined[-600:]
+        self.empty_notice.setText(combined)
+        self.empty_notice.setVisible(True)
+
+    def _on_input_changed(self) -> None:
+        try:
+            count = len(self.input.toPlainText().strip())
+        except RuntimeError:
+            return
+        self.char_count_label.setText(f"{count} 字" if count else "")
+
+    def _on_unwired_entry(self, name: str) -> None:
+        """记忆库/设置：本轮是视觉入口，不新增 app.py 依赖，只给可解释反馈。"""
+        self.append_system(f"{name}入口将在后续版本接线（本轮为视觉入口）。")
 
     # ------------------------------------------------------------------ #
     # 历史区：追加各类行
@@ -440,7 +828,7 @@ class ChatWindow(QWidget):
         系统字体替换/高 DPI 下可能渲染成异常字形（用户真机「回复字体缺失」的次要因素）。
         """
         if self._normal_fmt is None:
-            self._normal_fmt = self._fmt("#2b2b2b")
+            self._normal_fmt = self._fmt(_FOREGROUND)
         cursor = self.history.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertText(text, self._normal_fmt)
@@ -449,31 +837,42 @@ class ChatWindow(QWidget):
         bar.setValue(bar.maximum())
 
     def append_user(self, text: str) -> None:
-        """用户一行（蓝）。"""
+        """用户一行（蓝）→ 空态收起、进入 sending（语音路径也走这里）。"""
+        text = str(text)
+        self._hide_empty_state()
         self._insert_rich(
-            f'<div style="margin:6px 0;"><span style="color:#3a7bd5;font-weight:bold;">你：</span>'
-            f'<span style="color:#243b55;">{_escape(str(text))}</span></div>'
+            f'<div style="margin:6px 0;"><span style="color:{_ACCENT};font-weight:bold;">你：</span>'
+            f'<span style="color:{_FOREGROUND};">{_escape(text)}</span></div>'
         )
+        if not self._streaming:
+            self._set_state(STATE_SENDING)
+            self._sending_watchdog.start(SENDING_WATCHDOG_MS)
 
     def append_system(self, text: str) -> None:
-        """系统提示一行（灰斜体）。"""
+        """系统提示一行（灰斜体）；空态下同时作为通知行显示，不打断空态。"""
+        text = str(text)
         self._insert_rich(
-            f'<div style="margin:2px 0;color:#9b7c8b;font-style:italic;font-size:12px;">'
-            f'{_escape(str(text))}</div>'
+            f'<div style="margin:2px 0;color:{_MUTED};font-style:italic;'
+            f'font-size:{int(FONT_SIZES["sm"])}px;">{_escape(text)}</div>'
         )
+        if not self._has_conversation:
+            self._append_empty_notice(text)
 
     # -- 流式当前气泡 ------------------------------------------------------
     def begin_stream(self) -> None:
         """开始一条助手回复：插入「真白：」并记录**正文起点**（task-20）。"""
         if self._streaming:
+            self._set_state(STATE_STREAMING)
             return
         self._streaming = True
-        name_fmt = self._fmt("#a8507e", bold=True)
+        self._hide_empty_state()
+        name_fmt = self._fmt(_PRIMARY, bold=True)
         cursor = self.history.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertText(f"\n{self.display_name}：", name_fmt)
         self._stream_start_pos = int(cursor.position())        # 「真白：」之后的正文起点
         self.history.setTextCursor(cursor)
+        self._set_state(STATE_STREAMING)
 
     def append_stream_delta(self, text: str) -> None:
         """流式追加（与 asyncio 侧 ``AssistantDelta.text`` 一一对应）。"""
@@ -482,6 +881,8 @@ class ChatWindow(QWidget):
             return
         if not self._streaming:
             self.begin_stream()
+        elif self._state != STATE_STREAMING:
+            self._set_state(STATE_STREAMING)
         self._insert_plain(text)
 
     def replace_stream_body(self, final_text: str) -> int:
@@ -504,6 +905,7 @@ class ChatWindow(QWidget):
         final_text = str(final_text)
         if start is None:                                      # 兜底：没有记录起点
             self._insert_plain(final_text + "\n")
+            self._set_state(STATE_IDLE)
             return 0
         cursor = QTextCursor(self.history.document())
         cursor.setPosition(start)
@@ -511,11 +913,12 @@ class ChatWindow(QWidget):
         replaced = cursor.selectedText()
         cursor.removeSelectedText()
         if final_text:
-            cursor.insertText(final_text, self._normal_fmt or self._fmt("#2b2b2b"))
-        cursor.insertText("\n", self._normal_fmt or self._fmt("#2b2b2b"))
+            cursor.insertText(final_text, self._normal_fmt or self._fmt(_FOREGROUND))
+        cursor.insertText("\n", self._normal_fmt or self._fmt(_FOREGROUND))
         self.history.setTextCursor(cursor)
         bar = self.history.verticalScrollBar()
         bar.setValue(bar.maximum())
+        self._set_state(STATE_IDLE)
         return len(replaced.replace("\u2029", "\n"))
 
     def end_stream(self, final_text: str | None = None) -> None:
@@ -525,6 +928,7 @@ class ChatWindow(QWidget):
         * ``final_text=None`` → 保持旧行为（只补一个换行），兼容旧调用/自证；
         * 没有进行中的流时：给了 ``final_text`` 就补一条**完整回复行**（避免整条回复缺失，
           不会插出空的「真白：」行）；没给则什么都不做。
+        * 无论哪条路径，收尾后状态回到 ``idle``（发送按钮恢复）。
         """
         if not self._streaming:
             if final_text:
@@ -535,11 +939,13 @@ class ChatWindow(QWidget):
                 self._streaming = False
                 self._stream_start_pos = None
                 self._insert_plain("\n")
+            self._set_state(STATE_IDLE)
             return
         if final_text is None:
             self._streaming = False
             self._stream_start_pos = None
             self._insert_plain("\n")
+            self._set_state(STATE_IDLE)
             return
         replaced = self.replace_stream_body(str(final_text))
         log.info("[ui.chat] 流式收尾：聊天窗正文按最终文本校正（流式 %d 字 → 最终 %d 字）",
@@ -558,7 +964,12 @@ class ChatWindow(QWidget):
         """
         self._streaming = False
         self._stream_start_pos = None
+        self._has_conversation = False
         self.history.clear()
+        self.empty_notice.clear()
+        self.empty_notice.setVisible(False)
+        self._show_empty_page()
+        self._set_state(STATE_IDLE)
         bar = self.history.verticalScrollBar()
         bar.setValue(0)
         log.info("[ui.chat] 聊天窗已清屏（新聊天；流式状态已复位；DB/长期记忆未动）")
@@ -570,7 +981,14 @@ class ChatWindow(QWidget):
     # 输入 → 信号（提交路径：回车 / 发送按钮 / 自证程序化调用 都走这里）
     # ------------------------------------------------------------------ #
     def submit_text(self, text: str | None = None) -> bool:
-        """提交一条用户输入。``text=None`` 时取输入框内容（Enter/发送按钮/程序化自证同一条路径）。"""
+        """提交一条用户输入。``text=None`` 时取输入框内容（Enter/发送按钮/程序化自证同一条路径）。
+
+        P0 状态机：``idle`` 才能提交；提交后进入 ``sending``（发送按钮禁用、输入框仍可编辑），
+        直到 ``end_stream`` 收尾才恢复。重复提交（含流式期回车）直接忽略。
+        """
+        if self._state != STATE_IDLE:
+            log.info("[ui.chat] 当前状态 %s，忽略重复提交（发送按钮已禁用）", self._state)
+            return False
         body = self.input.take_text() if text is None else str(text).strip()
         if text is not None:
             self.input.clear()

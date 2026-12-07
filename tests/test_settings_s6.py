@@ -9,8 +9,9 @@
 1. 框架：6 页导航 / 3 页实现 + 3 页占位；``open_settings()`` 非模态
 2. schema：所有字段键都存在于 ``shared.config.DEFAULTS``、kind 合法、需重启标记
 3. 打开只读：从 temp config 读进控件；磁盘文件字节不变
-4. 保存草稿：changed/values/needs_restart payload、``on_save`` 回调 + ``saved`` 信号、
-   **不写 cfg**（spy）/ 不写磁盘 / ``draft_only=True``
+4. 保存：changed/values/needs_restart payload、``on_save`` 回调 + ``saved`` 信号；
+   **设置窗自身不写 cfg/磁盘**（落盘由 UiBridge 事务写，见 test_settings_persist_v110.py），
+   页脚脏状态「有未保存更改」在编辑后出现、保存成功后清除
 5. 校验拦截：URL / DeepSeek key 格式 / 热键格式 / 必填 / 数值范围 clamp
 6. 取消 / 无改动 / 恢复默认 / 密钥掩码 / LLM 连通性注入接口（不联网）
 7. 托盘「设置…」：默认保持 4 项基线；注入 ``settings_opener`` 后出现第 5 项并生效
@@ -85,6 +86,11 @@ def _make_cfg(overrides: dict | None = None) -> tuple[Path, Path, ConfigManager]
 
 
 def _close(dlg) -> None:
+    # v1.1.0 P0：有未保存更改时关闭会弹确认框；测试里显式跳过（真实用户路径仍会提示）
+    try:
+        dlg.skip_discard_prompt = True
+    except Exception:                                              # noqa: BLE001
+        pass
     try:
         dlg.close()
     except Exception:                                              # noqa: BLE001
@@ -321,6 +327,9 @@ def test_save_draft_payload_and_no_disk_write() -> None:
             dlg.set_field_value("brain.model", "deepseek-chat")
             dlg.set_field_value("brain.api_key", "sk-" + "b" * 32)
             dlg.set_field_value("voice.speed", 1.25)
+            app.processEvents()
+            check("dirty_status_after_edit",
+                  "有未保存更改" in dlg._status.text(), f"status={dlg._status.text()!r}")
             dlg.save_button.click()
             app.processEvents()
         check("on_save_called_once", len(payloads) == 1, f"payloads={len(payloads)}")
@@ -352,9 +361,9 @@ def test_save_draft_payload_and_no_disk_write() -> None:
         check("dialog_accepted_and_closed",
               dlg.result() == int(QDialog.DialogCode.Accepted) and dlg.isVisible() is False,
               f"result={dlg.result()} visible={dlg.isVisible()}")
-        check("save_log_says_not_writing_config",
-              any("本窗不写 config.json" in line for line in logs.records),
-              f"log={[line for line in logs.records if '保存草稿' in line][-1:]}")
+        check("save_log_says_bridge_persists",
+              any("落盘由 on_save 接线侧事务完成" in line for line in logs.records),
+              f"log={[line for line in logs.records if '保存：' in line][-1:]}")
         _close(dlg)
         check("save_does_not_write_config_file",
               cfg_path.read_text(encoding="utf-8") == disk_before,
@@ -472,6 +481,9 @@ def test_cancel_and_no_change() -> None:
               and "没有改动" in dlg._status.text(),
               f"save={ok} status={dlg._status.text()!r}")
         dlg.set_field_value("brain.model", "deepseek-chat")
+        check("cancel_dirty_status",
+              "有未保存更改" in dlg._status.text(), f"status={dlg._status.text()!r}")
+        dlg.skip_discard_prompt = True          # 测试跳过确认框；真实路径会提示
         dlg.cancel_button.click()
         app.processEvents()
         check("cancel_discards_draft",
@@ -602,7 +614,8 @@ def test_on_save_exception_keeps_dialog_open() -> None:
         ok = dlg.save()
         check("callback_exception_blocks_accept",
               ok is False and dlg.isVisible() is True
-              and "保存回调失败" in dlg._status.text(),
+              and "保存失败" in dlg._status.text()
+              and "原值保留" in dlg._status.text(),
               f"save={ok} status={dlg._status.text()!r}")
         _close(dlg)
     finally:
