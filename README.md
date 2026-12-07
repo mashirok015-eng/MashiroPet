@@ -8,7 +8,8 @@
 > 角色设计 / Live2D 模型 / 贴图 / 动作 / 语音版权归 Bushiroad / Craft Egg / BanG Dream! Project 等原权利方所有，**本仓库与便携包不含任何角色模型与音频素材**，需使用者自备；公共 Release 另附**个人同人用途**的模型包/语音包（`personal-fan-use-only`），**请勿再分发、请勿商用**（见 [素材准备](#素材准备重要)、`docs/SETUP.md` 与 `NOTICE.md`）。
 > 本项目与任何官方实体无关联、无授权、无背书。
 
-> 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.0.4）。
+> 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.1.0）。
+> 每轮进展与下一步：[docs/PROGRESS.md](docs/PROGRESS.md)（含来源/commit/验证/后续方向）。
 
 ---
 
