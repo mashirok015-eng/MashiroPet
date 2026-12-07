@@ -15,7 +15,7 @@
 - 验证：全量 61/61；预览包 `dist/eval/MashiroPet-1.2.0-ui-preview3`。\n- 修复：服装下拉弹层浅色可读、设置同步右键换装、pet 连续崩溃第二次回退常服。
 - 详细进展/下一步/来源：见 [`docs/PROGRESS.md`](PROGRESS.md) 2026-12-07 条；UI 规格见
   [`docs/design-ui-console.md`](design-ui-console.md)。
-- 未发版；v1.1.0 仍为 GitHub 最新 Release。
+- 日志：启动时按 14 天/256MB 清理运行日志；新增 `tools/ops_log.py` 项目操作审计（90 天）。\n- 未发版；v1.1.0 仍为 GitHub 最新 Release。
 
 ---
 

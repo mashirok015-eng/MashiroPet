@@ -46,7 +46,7 @@ import contextlib
 import logging
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -69,6 +69,103 @@ LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)-12s %(message)s"
 
 #: 标记属性：只清理本模块装过的 handler，不动别人的（pytest/第三方）
 _MARK = "_mashiro_logging"
+
+#: 日志保留：默认 14 天 / 256 MB；可用环境变量覆盖。
+LOG_KEEP_DAYS_ENV = "MASHIRO_LOG_KEEP_DAYS"
+LOG_MAX_MB_ENV = "MASHIRO_LOG_MAX_MB"
+DEFAULT_LOG_KEEP_DAYS = 14
+DEFAULT_LOG_MAX_MB = 256
+
+#: 只会清理这些运行日志模式；不碰会话/审计等其它文件。
+LOG_GLOBS: tuple[str, ...] = (
+    "run-*.log",
+    "pet-*.err.log",
+    "pet-crash-*.log",
+    "console-*.log",
+)
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        value = int(os.environ.get(name, "").strip() or default)
+        return value if value > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def prune_logs(
+    log_dir: Optional[Path] = None,
+    *,
+    keep_days: Optional[int] = None,
+    max_total_mb: Optional[int] = None,
+    current: Optional[Path] = None,
+    now: Optional[datetime] = None,
+) -> dict[str, int]:
+    """清理过期/超量的运行日志；绝不删除当前正在写的日志。
+
+    规则：
+    1. 先删超过 ``keep_days`` 的 ``run/pet/console`` 日志；
+    2. 若剩余总量仍超过 ``max_total_mb``，从最旧开始删，直到达标；
+    3. ``current`` 指向的日志永远保留；只处理 :data:`LOG_GLOBS` 匹配的文件。
+    返回 ``{"removed": N, "bytes": B, "kept": K}``，失败文件跳过不抛。
+    """
+    directory = Path(log_dir) if log_dir is not None else default_log_dir()
+    days = int(keep_days if keep_days is not None else _env_int(
+        LOG_KEEP_DAYS_ENV, DEFAULT_LOG_KEEP_DAYS))
+    max_mb = int(max_total_mb if max_total_mb is not None else _env_int(
+        LOG_MAX_MB_ENV, DEFAULT_LOG_MAX_MB))
+    if not directory.is_dir():
+        return {"removed": 0, "bytes": 0, "kept": 0}
+
+    protected = Path(current).resolve() if current is not None else None
+    candidates: list[Path] = []
+    for pattern in LOG_GLOBS:
+        candidates.extend(p for p in directory.glob(pattern) if p.is_file())
+    # 去重（pattern 可能交叉匹配）并按 mtime 从旧到新
+    seen: set[Path] = set()
+    files: list[tuple[float, int, Path]] = []
+    for path in candidates:
+        try:
+            resolved = path.resolve()
+            if resolved in seen or (protected is not None and resolved == protected):
+                continue
+            seen.add(resolved)
+            stat = path.stat()
+            files.append((stat.st_mtime, stat.st_size, path))
+        except OSError:
+            continue
+    files.sort(key=lambda item: item[0])
+
+    cutoff = (now or datetime.now()) - timedelta(days=days)
+    cutoff_ts = cutoff.timestamp()
+    removed = 0
+    removed_bytes = 0
+    kept: list[tuple[float, int, Path]] = []
+    for mtime, size, path in files:
+        if mtime < cutoff_ts:
+            try:
+                path.unlink()
+                removed += 1
+                removed_bytes += size
+                continue
+            except OSError:
+                pass
+        kept.append((mtime, size, path))
+
+    total = sum(size for _mtime, size, _path in kept)
+    limit = max(1, max_mb) * 1024 * 1024
+    for _mtime, size, path in list(kept):
+        if total <= limit:
+            break
+        try:
+            path.unlink()
+            kept.remove((_mtime, size, path))
+            total -= size
+            removed += 1
+            removed_bytes += size
+        except OSError:
+            continue
+    return {"removed": removed, "bytes": removed_bytes, "kept": len(kept)}
 
 
 def default_log_dir() -> Path:
@@ -151,6 +248,9 @@ def setup_logging(
         setattr(file_handler, _MARK, True)
         setattr(file_handler, "_mashiro_kind", "file")
         root.addHandler(file_handler)
+        # 每次启动按天/体积清理旧运行日志；当前文件受保护。
+        with contextlib.suppress(Exception):
+            prune_logs(log_dir, current=log_path)
 
     if mirror:
         stream_handler = logging.StreamHandler(sys.stderr)
@@ -187,6 +287,7 @@ __all__ = [
     "current_log_path",
     "default_log_dir",
     "new_log_path",
+    "prune_logs",
     "setup_logging",
     "teardown_logging",
 ]

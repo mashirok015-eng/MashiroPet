@@ -1,3 +1,37 @@
+## 2026-12-07 晚 · 日志保留 + 操作审计（预览 `1.2.0-ui-preview3`，未发布）
+
+**commit**：待提交（基于 `5074f4e`）
+
+### 本轮完成
+
+1. **运行日志自动清理**：`host/logging_setup.py::prune_logs`
+   - 启动时清理 `run-*.log` / `pet-*.err.log` / `pet-crash-*.log` / `console-*.log`；
+   - 默认保留 **14 天 / 256 MB**，超体积从最旧删；当前正在写的日志永不删除；
+   - 环境变量 `MASHIRO_LOG_KEEP_DAYS` / `MASHIRO_LOG_MAX_MB` 可覆盖；
+   - 30 个现有 `_data/logs` 文件本轮清理结果：removed=0 / kept=29（都未过期）。
+2. **项目操作审计**：`tools/ops_log.py`
+   - 追加 `_data/ops/ops-YYYYMMDD.jsonl`，字段 ts/actor/action/target/result/note/pid；
+   - 默认保留 90 天，追加时清理旧文件；写失败不阻塞主操作；
+   - 本轮 UI 修复/日志/预览包操作已各写一条（`_data/ops/ops-20261207.jsonl`）。
+3. **测试**：新增 `tests/test_log_retention.py`（按天/按体积/当前日志保护/非日志文件保护/ops 追加与清理 16 项）。
+
+### 验证
+
+- `test_log_retention.py` **ALL PASS（16 项）**；`test_logging_s6.py` **ALL PASS（7 项）**。
+- 全量回归：见 `_data/ops-regression.md`（本轮 63 项）。
+
+### 下一步
+
+- 项目操作审计统一走 `tools/ops_log.py`（改代码/构建/发布/清理都记一条）；
+- 运行日志默认 14 天/256MB，需调整走环境变量；
+- P1 UI（消息卡片/实时状态/dark/诊断）继续。
+
+### 来源
+
+- `host/logging_setup.py`（prune_logs + setup_logging 接线）、`tools/ops_log.py`、`tests/test_log_retention.py`
+- 日志清理统计：`_data/logs`（removed=0/kept=29）；审计：`_data/ops/ops-20261207.jsonl`
+
+---
 ## 2026-12-07 晚 · UI 修复（预览 `1.2.0-ui-preview3`，未发布）
 
 **commit**：`5074f4e`（基于 `7b0c26a`）
