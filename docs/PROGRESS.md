@@ -1,3 +1,42 @@
+## 2026-12-07 · 九工作流接管简报（8 智能体只读熟悉 + S1 复核）
+
+**commit**：本轮 `docs: 新增九工作流接管简报`
+
+### 做法
+
+- 8 个**只读**智能体并行熟悉 S2/S3a/S3b/S4/S5/S6/S7/S8（S1 由 lead 兼，避免与 `shared/**` 抢写）；
+  首轮 S2/S7/S8 失败、S3a 返回占位符 → 补跑 4 个，S7 再失败 → 改用单 subagent 补齐。
+- 派活硬约束：不改/不建/不删文件、不 git 写、不起 GUI、不跑测试、不装依赖；只读文档与代码。
+- 如实汇报：智能体报告与我自己复核的结论分开标注。
+
+### 产出
+
+- 新增 `docs/WORKFLOW-BRIEFING.md`：一页速查、文件所有权、**碰撞矩阵**、9 条工作流简报、
+  并行排班、派活模板、真问题清单。
+- 补登记 5 个「所有权表没写但有人改」的文件并临时裁定 owner：`host/integrate.py`（→S6）、
+  `host/update.py`/`host/logging_setup.py`（→S6）、`resources/proactive/topics.json`（→S5）、
+  `host/voice/asr_sensevoice.py`（→S3a）；`tools/**` 归 S1。
+
+### 本轮我亲自复核的 4 条
+
+- 预览包 `dist/eval/MashiroPet-1.2.0-ui-preview5/config.json:39` = `live_event_242_ur`，
+  仓库 `config.json:39` = `casual` → 预览包默认就是已知崩溃那套服装。
+- S5 有 4 个用例定义在 `if __name__ == "__main__":` 之后：`test_senses_s5.py` 23 条只跑 21，
+  `test_proactive_s5.py` 38 条只跑 36。
+- `supersede` 无生产调用：全仓仅 `librarian.py:847/872/1153` 与 `db.py:1436`，无抽取/UI 调用点。
+- `git`：HEAD `b5d4d45`，ahead 19，工作树只有新增简报与既有未跟踪 zip。
+
+### 下一步
+
+- 等用户选第一批并行组合（建议 S2+S3a+S4+S5 四条，目录不相交）。
+- 若发 v1.2.0，先改预览包默认服装，否则用户装包即可能崩。
+
+### 来源
+
+- 8 份只读智能体简报（S2/S3a/S3b/S4/S5/S6/S7/S8）、`docs/task-cards.md` §2/§4、
+  实际代码与 `git`/`config.json`/日志文件。
+
+---
 ## 2026-12-07 · 交接 §6 GitHub/发版核对校正
 
 **commit**：本轮 `docs: 校正交接 §6 发版顺序与上传脚本风险`（`git log -1 -- docs/HANDOFF-NEXT-SESSION.md`）
