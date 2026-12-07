@@ -459,11 +459,11 @@ def load_costume_labels(character: Any, outfit_path: str | None = None) -> dict[
 
 
 def scan_costume_slugs(character: Any, models_dir: Any = None) -> list[str]:
-    """列出 ``<models_dir>/<character>/`` 下**带 model.json 的服装目录名**（slug），按名字排序。
+    """列出 ``<models_dir>/<character>/`` 下可换装的服装目录名（slug）。
 
-    * 目录名即换装身份；显示名由 :func:`load_costume_labels` 提供，缺失回落 slug；
-    * 跟随 symlink / Windows junction（本仓库大量服装是指向 ``dig/models`` 的联接）；
-    * 目录不存在 / 不可读 / 扫描出错 → 返回空列表（**不抛**：设置窗要能降级打开）。
+    直接复用 :func:`pet.modelinfo.list_costumes`，与右键菜单/运行时**同一口径**：
+    ``model.json`` 或 ``*.model3.json`` 都算，跟随 symlink/junction；
+    避免设置下拉只认 ``model.json`` 而漏掉 model3 服装。
     """
     character = str(character or "").strip()
     if not character:
@@ -471,33 +471,39 @@ def scan_costume_slugs(character: Any, models_dir: Any = None) -> list[str]:
     base_value = str(models_dir or "").strip() or str(
         dotted_get(DEFAULTS, "models.models_dir", "") or "")
     try:
-        base = resolve_path(base_value)
-        character_dir = base / character
-        if not character_dir.is_dir():
-            return []
-        entries = sorted(character_dir.iterdir(), key=lambda p: p.name.lower())
+        from pet.modelinfo import list_costumes
+        return list_costumes(character, base_value)
     except Exception:                                        # noqa: BLE001
         log.warning("[settings] 扫描服装目录失败：models_dir=%r character=%r（下拉为空）",
                     models_dir, character, exc_info=True)
         return []
-    slugs: list[str] = []
-    for entry in entries:
-        try:
-            if entry.is_dir() and (entry / "model.json").is_file():
-                slugs.append(entry.name)
-        except OSError:
-            continue
-    return slugs
 
 
 def costume_options(character: Any, models_dir: Any,
                     outfit_path: str | None = None) -> list[tuple[str, str]]:
-    """服装下拉选项：``[(slug, 显示名), ...]``；显示名缺失/为空/与 slug 相同都回落 slug。"""
-    labels = load_costume_labels(character, outfit_path)
+    """服装下拉选项：``[(slug, 显示名), ...]``，与右键菜单同源。
+
+    显示名缺失/为空/与 slug 相同都回落 slug；``outfit_path`` 为空时用模块常量。
+    """
+    character = str(character or "").strip()
+    if not character:
+        return []
+    base_value = str(models_dir or "").strip() or str(
+        dotted_get(DEFAULTS, "models.models_dir", "") or "")
+    labels_path = str(outfit_path if outfit_path is not None else OUTFIT_LABELS_PATH)
+    try:
+        from pet.modelinfo import list_costume_entries
+        entries = list_costume_entries(character, base_value, labels_path)
+    except Exception:                                        # noqa: BLE001
+        log.warning("[settings] 读取服装条目失败（回落空列表）：character=%r models_dir=%r",
+                    character, models_dir, exc_info=True)
+        return []
     options: list[tuple[str, str]] = []
-    for slug in scan_costume_slugs(character, models_dir):
-        label = labels.get(slug, "").strip()
-        options.append((slug, label if label and label != slug else slug))
+    for entry in entries:
+        slug = str(getattr(entry, "slug", "") or "").strip()
+        label = str(getattr(entry, "label", "") or "").strip()
+        if slug:
+            options.append((slug, label if label and label != slug else slug))
     return options
 
 

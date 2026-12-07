@@ -465,6 +465,27 @@ def test_external_costume_change_syncs_when_clean() -> None:
         _cleanup_tmp(tmp)
 
 
+def test_model3_json_costume_is_listed() -> None:
+    """设置下拉与右键同源：只有 *.model3.json 的服装也必须出现。"""
+    from host.ui.settings import costume_options
+    tmp = _make_tmp_dir()
+    try:
+        models = _make_models(tmp, "testchar", ["model_json"])
+        model3 = models / "testchar" / "model3_only"
+        model3.mkdir(parents=True)
+        (model3 / "model3_only.model3.json").write_text("{}", encoding="utf-8")
+        outfit = _write_outfit(tmp, {"model_json": "旧格式", "model3_only": "新格式"})
+        with _OutfitPath(outfit):
+            options = costume_options("testchar", str(models))
+        slugs = [slug for slug, _label in options]
+        check("model3_costume_included", slugs == ["model3_only", "model_json"],
+              f"slugs={slugs!r}")
+        check("model3_costume_label", dict(options).get("model3_only") == "新格式",
+              f"options={options!r}")
+    finally:
+        _cleanup_tmp(tmp)
+
+
 def main() -> int:
     print("设置窗服装下拉自证（offscreen Qt；临时 config + 临时模型目录，不碰真实资源）")
     print("=" * 78)
@@ -477,6 +498,7 @@ def main() -> int:
         test_duplicate_labels_still_switchable()
         test_character_switch_rescans_costume_combo()
         test_external_costume_change_syncs_when_clean()
+        test_model3_json_costume_is_listed()
     finally:
         for leftover in list(_CREATED_TMP):
             shutil.rmtree(leftover, ignore_errors=True)
