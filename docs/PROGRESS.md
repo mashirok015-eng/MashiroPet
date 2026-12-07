@@ -40,6 +40,46 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 - 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
 
 ---
+## 2026-12-08 · 定位 0xE24C4A02（LuaJIT SEH 噪声）+ 崩溃日志干净退出裁剪
+
+**commit**：本轮 `fix(pet): 崩溃日志区分真崩溃与 LuaJIT SEH 噪声`
+
+### 现象
+
+每次 Live2D 运行都会在 `_data/logs/pet-crash-*.log` 写入 100+ 条
+`Windows fatal exception: code 0xe24c4a02`（8 秒约 200 KB），但进程正常、`pet.ready` 成功。
+
+### 定位（实测）
+
+- 按栈分组：103 条在 `live2d_lua_adapter_base.py:796 Draw`、23 条 `_load_model_json`、
+  12 条 `_require_bundled_lua_module`、其余 `StartMotion`/`SetExpression` —— 覆盖所有 Lua API 入口。
+- 普通 Python 层 `lupa` 的 `LuaError` **不会**触发 dump（已用最小脚本验证），
+  说明 `0xE24C4A02` 是 **LuaJIT 用 SEH 做错误展开**、`faulthandler` 把被 lupa 接住的错误也逐条 dump。
+- 关掉 faulthandler（新增 `MASHIRO_PET_FAULTHANDLER=0`）：零 dump、渲染正常、`code=0` → **确认不是崩溃**。
+
+### 修复
+
+- `pet/main.py`：新增 `MASHIRO_PET_FAULTHANDLER=0` 逃生开关；
+- 干净退出时用 atexit 把崩溃日志**裁回身份头**（`exit=clean（无原生崩溃；faulthandler 噪声已裁剪）`），
+  真崩溃（进程走不到退出）**保留完整 dump**；裁剪前先 `faulthandler.disable()` 再关句柄。
+- 实测：噪声运行 194 KB → 裁剪后 **724 B**；`faulthandler=skipped` 时 689 B。
+
+### 同时发现（仍未解）
+
+一次 8 秒运行里 host 记录 `[pet] 子进程已退出 code=3221225477`（0xC0000005），
+但该次 dump 只有 `0xe24c4a02` 块、没有 `c0000005` 栈 —— 疑发生在退出/销毁阶段且 dump 被截断，
+需要下一步单独取证（例如退出阶段保留 faulthandler、或用 VEH 记录 exit-time 异常）。
+
+### 验证
+
+- `test_pet_bridge_s2` ALL PASS、`test_act_s2` ALL PASS。
+- 三轮实跑：干净退出都裁到 <1 KB；崩溃那轮保留 194 KB（含身份头）。
+
+### 下一步
+
+- 继续查退出阶段 0xC0000005；P1 UI；正式包。
+
+---
 ## 2026-12-08 · 74 套模型接入收尾 + preview6 冒烟（含一则误判更正）
 
 **commit**：本轮 `fix(assets): 74 套基线更新 + 更正包内默认服装误判`

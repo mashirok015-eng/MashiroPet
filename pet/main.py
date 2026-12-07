@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import logging
 import os
 import sys
@@ -1157,6 +1158,33 @@ def _force_utf8_stdio() -> None:
 #: 崩溃日志句柄由 faulthandler 持有；文件在正常退出时也保留（下次崩溃能对上现场）。
 _CRASH_LOG_HANDLE = None
 _CRASH_LOG_PATH: Path | None = None
+#: 我们自己写进崩溃日志的行（身份头/桥信息）。C 层 faulthandler 的 dump 不在这里，
+#: 干净退出时据此裁剪，把 LuaJIT 的 SEH 噪声丢掉、只留身份。
+_CRASH_OWN_LINES: list[str] = []
+
+
+def _compact_crash_log_on_clean_exit() -> None:
+    """正常退出时把崩溃日志裁回「身份头」——LuaJIT 用 SEH 做错误展开，faulthandler 会把
+    被 lupa 接住的 Lua 错误也逐条 dump（实测每次 100+ 条、约 200 KB），纯噪声。
+
+    只有进程走到正常退出才会执行到这里；真崩溃（0xC0000005 等）不会走 atexit，
+    完整 dump 保留。"""
+    if _CRASH_LOG_PATH is None or not _CRASH_OWN_LINES:
+        return
+    try:
+        if _CRASH_LOG_HANDLE is not None:
+            try:
+                import faulthandler as _fh
+
+                _fh.disable()                                  # 先摘掉，别让它在 close 后再写
+            except Exception:                                  # noqa: BLE001
+                pass
+            _CRASH_LOG_HANDLE.flush()
+            _CRASH_LOG_HANDLE.close()
+        body = "\n".join(_CRASH_OWN_LINES) + "\nexit=clean（无原生崩溃；faulthandler 噪声已裁剪）\n"
+        _CRASH_LOG_PATH.write_text(body, encoding="utf-8")
+    except Exception:                                          # noqa: BLE001
+        logging.getLogger("pet").debug("裁剪崩溃日志失败（忽略）", exc_info=True)
 
 
 def _crash_log_write(*lines: str) -> bool:
@@ -1167,6 +1195,7 @@ def _crash_log_write(*lines: str) -> bool:
     try:
         handle.write("\n".join(str(line) for line in lines) + "\n")
         handle.flush()
+        _CRASH_OWN_LINES.extend(str(line) for line in lines)
         return True
     except Exception:                                          # noqa: BLE001
         logging.getLogger("pet").debug("崩溃日志追加失败（忽略）", exc_info=True)
@@ -1223,6 +1252,16 @@ def _enable_crash_log(args: argparse.Namespace | None = None) -> None:
         ]
         handle.write("\n".join(identity) + "\n")
         handle.flush()                                         # 身份头先落盘
+        _CRASH_OWN_LINES.extend(identity)
+        atexit.register(_compact_crash_log_on_clean_exit)
+
+        # 逃生开关：LuaJIT 用 SEH（0xE24C4A02）做错误展开，faulthandler 会把**被 lupa 接住**的
+        # Lua 错误也逐条 dump（实测每次运行 100+ 条，纯噪声，会淹没真正的 0xC0000005）。
+        # 设 MASHIRO_PET_FAULTHANDLER=0 可只留身份头、不注册 faulthandler。
+        _fh_flag = str(os.environ.get("MASHIRO_PET_FAULTHANDLER", "1")).strip().lower()
+        if _fh_flag in ("0", "false", "no", "off"):
+            _crash_log_write("faulthandler=skipped (MASHIRO_PET_FAULTHANDLER=0)")
+            return
 
         try:
             faulthandler.enable(file=handle, all_threads=True)
