@@ -72,7 +72,7 @@ MashiroPet 功能不缺，缺的是**单一视觉真相源、消息流结构、�
 | `danger` | `#BB394B` | 删除/错误 |
 | `ring` | `#8B5F6E` | 焦点环 |
 
-尺度：字号 11/12/13/14/18；圆角 8/12/16；间距 4/8/12/16/24；动效出现 120ms、消失 220ms、常规 140ms。
+> 当前实现：用 `tools/theme_forge.py --preset sakura` 从品牌色 `#d16d9e` 生成（中性 warm）；浅色正文/次要/按钮对比度 11.85/4.88/4.93，深色 15.09/6.96/6.66，均 OK。换色只改生成 token，不手写 24 个 hex。`n`n尺度：字号 11/12/13/14/18；圆角 8/12/16；间距 4/8/12/16/24；动效出现 120ms、消失 220ms、常规 140ms。
 字体：`Microsoft YaHei UI → Microsoft YaHei → PingFang SC → Noto Sans SC → sans-serif`。
 
 ### 2.2 组件契约（P1 前先落 3 个原子）

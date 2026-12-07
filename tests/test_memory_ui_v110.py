@@ -373,8 +373,8 @@ def test_visual_tokens_no_bare_hex() -> None:
           and 'QPushButton[variant="primary"]' in qss,
           "全局 QSS 提供卡片/语气/按钮变体选择器")
     check("light_tokens_are_warm_paper",
-          LIGHT["background"].upper() == "#FBF8F3"
-          and LIGHT["card"].upper() == "#FFFDFA",
+          LIGHT["background"].upper() == "#FEFAF7"
+          and LIGHT["card"].upper() == "#FFFDFC",
           f"background={LIGHT['background']} card={LIGHT['card']}")
 
 

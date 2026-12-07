@@ -39,47 +39,47 @@ __all__ = [
 # 暖纸控制台 + 灰蓝角色：背景/卡片/正文/主色/语义状态。
 # --------------------------------------------------------------------------- #
 LIGHT: dict[str, str] = {
-    # 面
-    "background": "#FBF8F3",          # 窗口底（暖纸）
-    "card": "#FFFDFA",                # 抬升卡片 / 输入底
-    "card-muted": "#F4F0E9",          # 次级块 / 禁用底
-    "foreground": "#3D3833",          # 正文
-    "muted-foreground": "#7C746C",    # 说明 / 时间 / 占位
-    "border": "#E8E1D8",              # 1px 边
-    "selection": "#F1E9E3",           # hover / 选中底
+    # 面（由 theme_forge --preset sakura 生成：品牌樱粉 / 中性 warm）
+    "background": "#FEFAF7",          # 窗口底（暖纸）
+    "card": "#FFFDFC",                # 抬升卡片 / 输入底
+    "card-muted": "#F7F1ED",          # 次级块 / 禁用底
+    "foreground": "#3D332B",          # 正文
+    "muted-foreground": "#766D65",    # 说明 / 时间 / 占位
+    "border": "#E5DDD7",              # 1px 边
+    "selection": "#F4E5EB",           # hover / 选中底
     # 品牌
-    "primary": "#8B5F6E",             # 主按钮 / 选中
-    "primary-hover": "#7A5260",       # 主按钮 hover
-    "primary-foreground": "#FFFDFA",  # 主按钮文字
-    "secondary": "#F0E4E2",           # 次级选中底
-    "ring": "#8B5F6E",                # 焦点环
+    "primary": "#AE4E7F",             # 主按钮 / 选中
+    "primary-hover": "#9F4172",       # 主按钮 hover
+    "primary-foreground": "#FFFDFB",  # 主按钮文字
+    "secondary": "#F1D8E2",           # 次级选中底
+    "ring": "#AE4E7F",                # 焦点环
     # 角色色
     "accent": "#6677CC",              # 真白角色蓝（头像 / 状态）
     # 语义状态
     "success": "#4A7859",
-    "success-background": "#E8F0E9",
+    "success-background": "#E7EFE8",
     "warning": "#9A6732",
-    "warning-background": "#F6EDE1",
+    "warning-background": "#F5ECE0",
     "danger": "#BB394B",
-    "danger-background": "#FBEAEC",
+    "danger-background": "#FBE9EC",
 }
 
 DARK: dict[str, str] = {
     **LIGHT,
     # 面（暖黑，避免纯黑刺眼）
-    "background": "#1E1B19",
-    "card": "#262220",
-    "card-muted": "#2E2926",
-    "foreground": "#EFE7DE",
-    "muted-foreground": "#A69A8F",
-    "border": "#3B342F",
-    "selection": "#38302B",
+    "background": "#16120E",
+    "card": "#27221D",
+    "card-muted": "#201B16",
+    "foreground": "#EDE6E1",
+    "muted-foreground": "#A49D97",
+    "border": "#362F29",
+    "selection": "#38292F",
     # 品牌
-    "primary": "#D79AB0",
-    "primary-hover": "#E4AFC3",
-    "primary-foreground": "#241A20",
-    "secondary": "#3D2F35",
-    "ring": "#D79AB0",
+    "primary": "#D281A7",
+    "primary-hover": "#E390B7",
+    "primary-foreground": "#181008",
+    "secondary": "#412C35",
+    "ring": "#D281A7",
     # 角色色
     "accent": "#8E9BE0",
     # 语义状态
