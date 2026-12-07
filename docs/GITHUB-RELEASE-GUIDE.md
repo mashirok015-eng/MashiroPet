@@ -4,6 +4,13 @@
 > 挂到仓库的 Releases 页面，让其他人能下载。
 > 本文两条路：**A 网页/GitHub Desktop 手动**（不需要命令，第一次推荐）、**B 令牌 + 脚本自动**。
 
+> ⚠️ **2026-12-07 校正**：本文写于 v1.0.0 首次发布时期；仓库已建、`v1.1.0` 已发布，
+> 文中 `v1.0.0` 标签示例、`-CreateRepo` 建仓流程、以及 `release_preflight.py` 的默认 tag 都已过时。
+> 现状与发新版的正确顺序以 `docs/HANDOFF-NEXT-SESSION.md` §6 为准：
+> 先 commit → 构建/stage → 更新 SHA256SUMS/RELEASE-NOTES → **先打 tag 再跑预检** → 推 main+tag → 上传。
+> `_data/upload_release.ps1` 默认 `-Tag v1.0.0`，还会自动 `git push` 并把 `dist\release` 下全部文件当资产上传，不要直接跑。
+> 本文保留作首次建仓/网页上传的流程参考。
+
 ---
 
 ## 0. 先搞清楚：什么放仓库、什么放 Release

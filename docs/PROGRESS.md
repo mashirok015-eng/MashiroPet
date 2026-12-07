@@ -1,3 +1,46 @@
+## 2026-12-07 · 交接 §6 GitHub/发版核对校正
+
+**commit**：本轮 `docs: 校正交接 §6 发版顺序与上传脚本风险`（`git log -1 -- docs/HANDOFF-NEXT-SESSION.md`）
+
+### 核对结果（先核实，再改交接）
+
+- remote 与 `git remote -v` 一致；GitHub Releases API 显示最新 Release 实为 **v1.1.0**
+  （2026-12-02，10 个资产；当时语音包未变化，**未附 voicepkg**）。
+- `gh` 未安装；本机无存储 token（`git config` 无 `http.extraheader`，环境无 `GITHUB_TOKEN`）。
+- `tools/release_preflight.py`：`git_tag` 检查要求 `git tag <tag>` **已存在且指向 HEAD**；
+  原交接"先预检、后打 tag"的顺序在当前 HEAD 上必然 FAIL。`--version` 默认从便携 zip 名推断。
+- `_data/upload_release.ps1`：默认 `-Tag v1.0.0`、Release 名写死 v1.0.0、预检硬编码 1.0.0 资产名；
+  **上传 `dist\release` 下全部文件**；默认自动 `git push -u origin main` + push tag 并改写 origin。
+  不能当"一键发布"直接跑。
+- `VERSION` 不是手改文件，由 `packaging/stage_portable.ps1 -Version` 写进便携包根目录。
+- `docs/GITHUB-RELEASE-GUIDE.md` 是 v1.0.0 时代文档（建仓教程），默认 tag/一键脚本参数已过时。
+
+### 修改
+
+- `docs/HANDOFF-NEXT-SESSION.md`：§0/§1 校正为领先 **18** 个 commit、HEAD `46c31f5`；
+  §6.1 补 Release 链接/日期/"v1.1.0 未附语音包"；§6.3 改为 **先打 tag 再预检**，
+  补 `dist\release` 旧包提醒、`upload_release.ps1` 风险清单、VERSION 来源；
+  §6.4 改为"优先网页上传；脚本必须用 `$env:GITHUB_TOKEN`，用完 revoke"。
+- `docs/GITHUB-RELEASE-GUIDE.md`：顶部加校正横幅，指向交接 §6，声明默认参数已过时。
+
+### 验证
+
+- `.\.venv\Scripts\python.exe -X utf8 tools\release_preflight.py --docs`：
+  `docs_consistency` **PASS**（5 份发布文档口径一致），**exit 0**。
+- `git remote -v` 与 Releases API 双向核对 v1.1.0。
+
+### 下一步
+
+- v1.2.0 是否发、main 何时推，等用户拍板；本轮**未 push**。
+
+### 来源
+
+- `git remote -v`、`https://api.github.com/repos/mashirok015-eng/MashiroPet/releases`
+- `tools/release_preflight.py`（argparse / `_check_git_tag` / `_DOC_REQUIRED`）
+- `_data/upload_release.ps1`（param 默认值 / 资产枚举 / push 段）
+- `packaging/stage_portable.ps1`（VERSION 写入）
+
+---
 ## 2026-12-07 · 新会话交接文件
 
 **commit**：`3bf8d60`

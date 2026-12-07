@@ -9,8 +9,8 @@
 ## 0. 一句话现状
 
 MashiroPet 已是可日常运行的 PySide6 host + Qt/Live2D pet 双进程应用；**v1.1.0 已发 GitHub Release**。
-当前仓库在 `main` 上，写此文件时比 `origin/main` **领先 16 个本地 commit**（之后可能还有交接 commit，
-以 `git rev-list --count origin/main..main` 为准；尚未 push），最新一轮是 UI P0/P1 +
+当前仓库在 `main` 上，写此节时比 `origin/main` **领先 18 个本地 commit**（含本交接这次校正提交为 19；
+以后每提交一次都 +1，以 `git rev-list --count origin/main..main` 为准；尚未 push），最新一轮是 UI P0/P1 +
 设置换装 + 日志基础设施。最新本地预览包是 **`dist/eval/MashiroPet-1.2.0-ui-preview5`**（71 套服装），
 **不是** GitHub 发布版；GitHub 最新 Release 仍是 `v1.1.0`。
 
@@ -26,7 +26,7 @@ git remote -v               # origin = https://github.com/mashirok015-eng/Mashir
 .\.venv\Scripts\python.exe -X utf8 tools\run_all_tests.py --md _data\handoff-regression.md
 ```
 
-- HEAD（写此文件时）：`3bf8d60`（docs: 新增新会话交接）；以 `git log` 为准。
+- HEAD（写此节时）：`46c31f5`（docs: 交接说明 ahead 以命令为准）；每次提交都会变，以 `git log` 为准。
 - 全量回归最近一次：**63/63 PASS**（`_data/preview5-regression.md`）。
 - 环境：Windows，项目 venv：`D:\MashiroPet\.venv\Scripts\python.exe`（3.12）。
 - **不要用 DSH 共享解释器**（缺 PySide6/lupa），只用项目 venv。
@@ -161,12 +161,16 @@ docs/contracts.md 相关节 → 目标文件。
 
 ## 6. GitHub 上传 / 发版（这部分必须谨慎）
 
-### 6.1 当前远端与版本
+### 6.1 当前远端与版本（2026-12-07 核实）
 
-- remote：`https://github.com/mashirok015-eng/MashiroPet.git`
-- 最新 GitHub Release：**v1.1.0**（不是本地 UI preview）
+- remote：`https://github.com/mashirok015-eng/MashiroPet.git`（与 `git remote -v` 一致）
+- 最新 GitHub Release：**v1.1.0**（<https://github.com/mashirok015-eng/MashiroPet/releases/tag/v1.1.0>，
+  2026-12-02 发布，10 个资产）。当时语音包未变化，**v1.1.0 没有附 `voicepkg.zip`**，所以"资产必须齐全"要按当版实际内容判断。
 - 本地 `main` 比 `origin/main` 领先，**不要默认 push**；先 `git log --oneline origin/main..main` 看内容，问用户是否推。
 - 本地预览包 `1.2.0-ui-preview5` 只是评测包，**没有 tag、没有 Release**。
+- ⚠️ `docs/GITHUB-RELEASE-GUIDE.md` 是 v1.0.0 时代写的（建仓/首次发布教程），其中 `v1.0.0` 和
+  一键脚本默认参数**已过时**；只作首次建仓参考，现状以本节为准。它仍被 `release_preflight.py`
+  的文档口径检查引用，改它要保留 `tag 递增`/`同版本不替换`/`旧版保留`/`docs/ROLLBACK.md`/`release_preflight.py` 这些词。
 
 ### 6.2 只推代码（不发布）
 
@@ -184,42 +188,62 @@ git push origin main
 
 ### 6.3 发新版本（v1.2.0 或更高）
 
-1. 改版本/`VERSION`/`CHANGELOG`/`RELEASE-NOTES`，本地提交并跑全量；
+正确顺序：**提交 → 构建/stage → 更新校验和与说明 → 打 tag → 预检 exit 0 → 推 main+tag → 上传 → 核对**。
+（顺序反了预检必 FAIL，见第 5 步。）
+
+1. 定版本号：**不要手写 `VERSION`**——它是 `packaging/stage_portable.ps1` 写进便携包根目录的
+   marker（该脚本写 `VERSION` 那一步），由 `-Version` 参数决定。要改的是 `CHANGELOG.md`、
+   `dist/release/RELEASE-NOTES.md`，必要时 README/文档。
 2. 构建 PyInstaller：
    ```powershell
    .\.venv\Scripts\pyinstaller.exe --noconfirm --clean `
      --distpath dist\portable --workpath _data\pyi-release\build packaging\MashiroPet.spec
    ```
    （若 PyInstaller 报 AST/缓存错误：清 `__pycache__` 和 `%LOCALAPPDATA%\pyinstaller` 再跑；这是本项目踩过的坑。）
-3. 打包：
+3. 打包（`-Version` 同时决定 zip 名和包内 `VERSION`）：
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\stage_portable.ps1 -Version "1.2.0"
    ```
-4. 更新/检查 `dist\release\SHA256SUMS.txt`、`RELEASE-NOTES.md`；
-5. **发布前预检必须 exit 0**：
-   ```powershell
-   .\.venv\Scripts\python.exe -X utf8 tools\release_preflight.py
-   ```
-   它会校验 SHA256、tag/HEAD、zip 是否含版权模型/音频/密钥、manifest/license，并写
-   `dist\release\release_receipt.json`。
-6. 打 tag（已发布 tag 只读，不移动）：
+4. 更新 `dist\release\SHA256SUMS.txt` 与 `RELEASE-NOTES.md`。注意 `dist\release` 现在同时躺着
+   `MashiroPet-1.1.0-win64-portable.zip`、`MashiroPet-1.2.0-ui-preview5-win64-portable.zip` 和
+   `release_receipt.json`；**SHA256SUMS 只列本次要发布的文件，别把旧包/预览包混进去**。
+5. **先打 tag，再跑预检**（预检会校验 `git tag <tag>` 指向 HEAD；先跑后打必 FAIL）：
    ```powershell
    git tag v1.2.0
+   .\.venv\Scripts\python.exe -X utf8 tools\release_preflight.py --tag v1.2.0
+   ```
+   版本号也可用 `--version 1.2.0` 显式给（默认从便携 zip 文件名推断）。
+   当前 `dist\release` 是 v1.1.0 的产物、HEAD 已领先它很多提交，**不重新 tag 直接跑会因 `git_tag` FAIL**——
+   这是预期行为，不要用 `--skip-git` 掩盖；`--skip-git` 只用于纯打包自检。
+   预检必须 **exit 0**，并确认 `release_receipt.json` 里 `"ok": true`。它会校验 SHA256、tag/HEAD、
+   zip 是否含版权模型/音频/密钥、manifest/license、发布文档口径。
+6. 推代码和 tag（**用户明确说要推才推**）：
+   ```powershell
+   git push origin main
    git push origin v1.2.0
    ```
-7. GitHub Release（网页或 `_data\upload_release.ps1`）上传：
-   - `MashiroPet-<ver>-win64-portable.zip`
-   - 模型包 `.modelpkg.zip` / `.modelpkg.zst` + manifest（如适用）
-   - 语音包 `.voicepkg.zip` + manifest（如适用）
-   - `INSTALL-GUIDE.md`、`RELEASE-NOTES.md`、`SHA256SUMS.txt`、LICENSE、NOTICE
-8. 发布后核对：Release 页资产齐全、`SHA256SUMS.txt` 与实际一致、更新器能查到 latest。
+7. 上传 Release（**推荐网页**，原因见 6.4）：便携 zip、模型包 `.modelpkg.zip`/`.zst` + manifest、
+   语音包 + manifest（**仅本版语音有变化时才传**；v1.1.0 的先例是不传）、`INSTALL-GUIDE.md`、
+   `RELEASE-NOTES.md`、`SHA256SUMS.txt`、LICENSE、NOTICE。
+8. 发布后核对：Release 页资产与本版实际一致、`SHA256SUMS.txt` 对得上、更新器能查到 latest。
+
+**为什么默认不用 `_data\upload_release.ps1`**（读源码核实，2026-12-07）：
+- 默认 `-Tag v1.0.0`、Release 名写死 "v1.0.0"；不显式传 `-Tag` 会发错版本；
+- 预检**硬编码**要求 `mashiro-models-1.0.0.modelpkg.zip`、`mashiro-voice-1.0.0.voicepkg.zip`、`SHA256SUMS.txt` 存在；
+- **会把 `dist\release` 下所有文件都当资产上传**（含 1.1.0 旧 zip、preview5 zip、`release_receipt.json`）；
+- 默认还会 `git push -u origin main`、push tag，并改写 origin URL——等于自动 push，没有二次确认。
+→ 真要用：先 `-DryRun` 看计划，显式传 `-Tag v1.2.0`，把旧包/预览包移出 `dist\release`；否则走网页上传。
 
 ### 6.4 认证/安全
 
-- `gh` **未安装**；网页上传或 `_data\upload_release.ps1` + Fine-grained PAT（Contents R/W）。
-- **不要**把 token 写进对话、文件、截图、命令历史；用完立即 revoke。
-- 用户此前用过的 token 必须已撤销；新会话**不要复用旧 token**。
-- 不要移动/覆盖已发布 tag；同版本不替换资产；发现问题升版本。
+- `gh` **未安装**（已核实）。本机当前**没有存任何 token**（`git config` 无 `http.extraheader`，环境无 `GITHUB_TOKEN`）。
+- **优先网页上传，全程不需要 token**——最省事、最不容易泄露。
+- 必须用脚本时：
+  - 用环境变量而不是命令行参数：脚本默认读 `$env:GITHUB_TOKEN`；`-Token "..."` 会留在 PowerShell 历史和进程列表里；
+  - 细粒度 PAT，只勾目标仓库 **Contents: Read and write**；只有 `-CreateRepo` 才需要 Administration；
+  - 用完立即 `Remove-Item Env:GITHUB_TOKEN`，并在 GitHub **revoke**；**不要复用任何旧 token**，
+    也不要把它写进对话/文件/截图/命令历史。
+- 不要移动/覆盖已发布 tag；同版本不替换资产（会破坏已分发的 SHA256SUMS）；发现问题升版本，旧 Release 保留。
 - 模型/音频/贴图是版权素材，**不要进 git**；公开 Release 是否上传素材由用户决定。
 
 ---
