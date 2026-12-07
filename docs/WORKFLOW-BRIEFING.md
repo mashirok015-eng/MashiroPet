@@ -200,7 +200,10 @@ docs/task-cards.md 你的卡 → 目标文件。
 
 ## 6. 本轮发现的真问题（按优先级）
 
-1. **预览包会崩**：`dist/eval/MashiroPet-1.2.0-ui-preview5/config.json:39 = live_event_242_ur`（已知 0xC0000005），仓库是 `casual`。**已复核**。发 v1.2.0 前必须改。
+1. **便携包不带 config，eval 目录会带上次的换装**：`dist/eval/<版本>/config.json` 是运行时生成的，
+   会记住手动换过的服装（preview5 记的是 `live_event_242_ur`、preview6 是 `vocal_limited_ssr`）。
+   包本身只有 `config.example.json`（默认 `casual`）。**已复核**：zip 内无 `config.json`。
+   发版冒烟要用全新解压目录，否则测的是游玩现场不是包。
 2. **S5 有 4 个测试从未执行**：`if __name__` 之后定义，`63/63` 里 senses/proactive 实际是 21/36 而非 23/38。**已复核**（23→21、38→36）。
 3. **S4**：`supersede` 有 DB 与 librarian 两层实现但生产路径零调用（**已复核**：全仓只有 `librarian.py:847/872/1153` 与 `db.py:1436`），抽取仍走「outdated 删除 + add_memory」；另外流式增量在 `turn.py:375` 只处理 `startswith`，清理规则改写已发前缀时会**永久丢增量**（报告，未实测）。
 4. **S3b 首音不达标**：默认 hybrid 后真机 4.6–5.9 s，G4 要求 < 1.2 s；交接的「2.7–3.3 s」是单句口径（报告，引 `progress-S3b.md:1268-1273`）。

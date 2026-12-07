@@ -210,14 +210,15 @@ git push origin main
 5. **更新九维现状（用户明确要求，每次版本更新必做）**：在 `docs/九维评测-现状与改进计划.md`
    §11 追加 `### 11.x v<版本>（日期）`，逐维写：分数、现状、本版变化、证据、未复评项。
    规则见该文件 §11 顶部的「维护规则」；同时在 `docs/CHANGELOG.md` 补本版条目。
-6. **解压一份到 `dist/eval/`（用户明确要求）**：把刚构建的便携包解压成
-   `dist\eval\MashiroPet-<版本>`（与 `MashiroPet-1.2.0-ui-preview5` 同级），跑一次冒烟：
+6. **解压一份到 `dist/eval/`（用户明确要求）**：把刚构建的便携包解压成**新目录**
+   `dist\eval\MashiroPet-<版本>`，跑一次冒烟：
    ```powershell
    .\dist\eval\MashiroPet-<版本>\MashiroPet.exe --ui --spawn-pet --seconds 10
    ```
    看该包 `_data\logs\run-*.log` 有 `[ui] 启动完成`，且 `[pet] 子进程已退出 code=` 不是 0xC0000005。
-   **发布前必须核对包内 `config.json` 的 `models.active_costume` 不是已知崩溃的
-   `live_event_242_ur`**（预览 5 就踩过这个坑）。
+   **注意**：便携 zip 里**没有 `config.json`**（只有 `config.example.json`，默认 `models.active_costume=casual`）。
+   `dist/eval/<版本>/config.json` 是**首次运行时生成的运行时状态**，会记住上次手动换的服装；
+   所以冒烟必须解压到**全新目录**，不要复用已有 eval 目录——否则测的是别人的游玩现场，不是包本身。
 7. **先打 tag，再跑预检**（预检会校验 `git tag <tag>` 指向 HEAD；先跑后打必 FAIL）：
    ```powershell
    git tag v1.2.0

@@ -1,19 +1,19 @@
 {
   "schema": "mashiropet.asset-inventory/v1",
   "generator": "MashiroPet/tools/asset_inventory.py",
-  "generated_at": "2026-12-02T06:09:03Z",
+  "generated_at": "2026-12-07T16:17:02Z",
   "source": {
     "character": "mashiro",
     "models_dir": "resources/models_patched",
     "costume_glob": "mashiro/*/{model.json,*.model3.json}"
   },
   "counts": {
-    "costumes": 71,
-    "files": 3400,
-    "bytes": 114498073,
-    "texture_slots": 142,
-    "physics": 71,
-    "moc": 71,
+    "costumes": 74,
+    "files": 3593,
+    "bytes": 122502705,
+    "texture_slots": 148,
+    "physics": 74,
+    "moc": 74,
     "missing_files": 0
   },
   "ok": true,
@@ -786,6 +786,41 @@
       "files": 49,
       "bytes": 1694047,
       "aggregate_sha256": "357a96b180a78f8a36499bc8980e9ccc408f0e1a3ec6eb92433d40894db347ec",
+      "missing_files": []
+    },
+    {
+      "slug": "event_266_story_01",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 752417,
+        "sha256": "e455201230950fde60d546d88801645b4def70a0d4faa56ec713a7fc5d9b5b27"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 64760,
+          "sha256": "bf2b223b82459c94dced460ae51ceda95650b55cc62771e4e63d9244903be796"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 136749,
+          "sha256": "51253d34731d205343266f35899342a6fb5012b4aeff8da315910cd7759b1380"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 4863,
+        "sha256": "ee00902a994cd8965fe9d8b482c0b4ab7a58268a6bc76ec679399b3f46cc9ccf"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 11,
+      "files": 91,
+      "bytes": 4011457,
+      "aggregate_sha256": "1bc4effa7232c3d1c3cc538f646d7d030a40c14ebb382a656f998170082bd951",
       "missing_files": []
     },
     {
@@ -2011,6 +2046,76 @@
       "files": 50,
       "bytes": 2060403,
       "aggregate_sha256": "93ba16c2d193091e62591bc801ea9d98a5806f76b0505178b7a61ef9182b0f72",
+      "missing_files": []
+    },
+    {
+      "slug": "live_event_340_ur",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 952571,
+        "sha256": "a63ea879feaf9820f07c63344270dde31041c74747fe456f0105d1cb3cabf932"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 220295,
+          "sha256": "9f2b24cde734b22780b0e22276f51cd3ad323f0d04031cd62d72f3ae5c5cdfc5"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 244187,
+          "sha256": "377da7263539d9975f50d167f04c432fc46b5a1365522a5c53cb045b57319929"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 11772,
+        "sha256": "a89afbe123150c3a225472682c445db5080d4f8886e1dc8fe962ebac65d8fc94"
+      },
+      "motion_count": 35,
+      "motion_groups": 35,
+      "expression_count": 12,
+      "files": 52,
+      "bytes": 2113862,
+      "aggregate_sha256": "f6483c7f938e33000d8df400370289ce1f8d3f89dc81113cf5a9f9e37e2fc707",
+      "missing_files": []
+    },
+    {
+      "slug": "live_event_345_sr",
+      "entry": "model.json",
+      "format": "cubism2",
+      "moc_format": "moc",
+      "moc": {
+        "path": "data/model.moc",
+        "size": 1082953,
+        "sha256": "db7c83bf9ab52c4ea77dfdb7b3bdb3ce0743a94426388f1904d8f2a98f16b1e4"
+      },
+      "textures": [
+        {
+          "path": "data/textures/texture_00.png",
+          "size": 56992,
+          "sha256": "dda8f53b890958938daf9e160a70745f61e1cd4ed31cf094aa8c7d38a7349556"
+        },
+        {
+          "path": "data/textures/texture_01.png",
+          "size": 178163,
+          "sha256": "50398f3bb12c625bbc92b339e1153d1ed6f6d54c0e63fba20d6afc04f9c93dc9"
+        }
+      ],
+      "physics": {
+        "path": "data/physics.json",
+        "size": 9774,
+        "sha256": "3c3d75ba69ba8037022f189a5a9b18fa5bf9db9ee82cd9445ca97e5aaaddd774"
+      },
+      "motion_count": 33,
+      "motion_groups": 33,
+      "expression_count": 12,
+      "files": 50,
+      "bytes": 1879313,
+      "aggregate_sha256": "68612612cc9794bf498a9d366c8e778f6c5802148d936a651b0a3edc89b054a1",
       "missing_files": []
     },
     {

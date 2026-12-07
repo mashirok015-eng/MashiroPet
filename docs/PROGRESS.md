@@ -40,6 +40,56 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 - 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
 
 ---
+## 2026-12-08 · 74 套模型接入收尾 + preview6 冒烟（含一则误判更正）
+
+**commit**：本轮 `fix(assets): 74 套基线更新 + 更正包内默认服装误判`
+
+### 输入包核对（`dist/MashiroPet-74-models-20261208.zip`，142 MB）
+
+- 内容：`mashiro-models-1.1.0.{modelpkg.zip,zst,manifest.json}` + `models/` + `outfit.json` + README + SHA256SUMS。
+- `model verify`：**OK · 74 套 / 3593 文件 / 116.8 MiB**；74 套目录逐个结构审计（model.json 可解析、
+  `model.moc` 魔数 `moc`、引用动作文件齐全）**0 异常**。
+- 新增 3 套：`event_266_story_01`、`live_event_340_ur`、`live_event_345_sr`；3 套 idle 已按
+  `tools/rewrite_idle_mtn.py` 重写（五曲线 ±2.2/±1.6/±1.0/±0.16/±0.1，210 帧）。
+
+### 接手另一会话的越界产物
+
+- 已提交：`82022f8`（74 套 + 下载器指南）、`bb839cb`（记录）；已打 preview6、删 preview5。
+- 我做的收尾：把 71 基线更新到 74。
+  - `tests/test_costume_labels.py`：71→74、12→15 套新增标签、新增 3 个 slug。
+  - `tests/test_asset_inventory.py`：71→74、texture_slots 142→148。
+  - 重建 `resources/models_patched/.mashiropet/mashiro.json`（3593 文件 / 122,502,705 B / 74 套）
+    与 `docs/asset-inventory.json`（`tools/asset_inventory.py --check` 通过）。
+
+### 更正一则误判（重要）
+
+此前我写「预览包默认服装是 `live_event_242_ur`」——**错了**。便携 zip 里根本没有 `config.json`
+（只有 `config.example.json`，`active_costume=casual`）；`dist/eval/<版本>/config.json` 是**首次运行后
+生成的运行时状态**，记录的是用户上次手换的服装。已更正 HANDOFF §6.3、`docs/WORKFLOW-BRIEFING.md` §6、
+九维 §11.5 D9，并把发版步骤改成「解压到**全新目录**再冒烟」。
+
+### 验证
+
+- 全量：**63/63**（`_data/round8-regression-74.md`；`test_act_s2` 一次时序 flake，单跑 ALL PASS）。
+- preview6 裸包冒烟（全新解压、无模型）：pet 报 `model_load_failed` → 预期（便携包不带模型），UI 正常。
+- 接入 74 套后再冒烟：`pet.ready`（casual 35 动作）、`[ui] 启动完成`、`pet` 退出 `code=0`。
+
+### 本版新发现（未解决）
+
+- 实时渲染每次都会写出一条 **`0xE24C4A02`** 的 faulthandler dump（约 220 KB，栈在
+  `pet/render/live2d_lua_adapter_base.py:796 Draw` → `live2d_widget_base.py:536`）；`casual` 与
+  `casual_winter-2023` 都复现，**与服装无关**；进程仍以 0 退出。需单独立项定位。
+
+### 下一步
+
+- 定位 `0xE24C4A02`（S2 渲染线）；P1 UI；正式 v1.2.0 包 + release 预检。
+
+### 来源
+
+- `dist/MashiroPet-74-models-20261208.zip`、`tools/pack.py model verify`、`tools/asset_inventory.py`
+- `_data/smoke-preview6/MashiroPet-portable/_data/logs/{run,pet-crash}-20261208-*.log`
+
+---
 ## 2026-12-07 · 修控制台动作错播（smile02 被 ingameV2 抢）+ 换装后词表不刷新
 
 **commit**：本轮 `fix(pet/ui): 显式动作名优先 + 换装后刷新控制台词表`
