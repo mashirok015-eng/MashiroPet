@@ -72,6 +72,7 @@ if str(APP_ROOT) not in sys.path:
 
 from shared.paths import app_root as _app_root                 # noqa: E402
 
+from host import action_log                                   # noqa: E402
 from shared import bus as busmod                              # noqa: E402
 from shared import contracts                                  # noqa: E402
 from shared.config import ConfigManager                       # noqa: E402
@@ -195,6 +196,27 @@ def _pick_restore_expression(names: Any, wanted: str = PREVIEW_RESTORE_EXPRESSIO
     return ""
 
 
+def _costume_from_model_path(model_path: Any, character: str = "") -> str:
+    """从 ``pet.ready.payload.model_path`` 推「服装目录名」（纯函数；推不出返回空串）。
+
+    两种形态：
+    * 目录形式 ``<models_dir>/<character>/<costume>/model.json`` → ``<costume>``；
+    * 归档形式 ``<character>.zst::<costume>/model.json`` → ``<costume>``。
+    只用于**用户操作日志**（定位「动作名对不上服装」），不参与业务判断。
+    """
+    text = str(model_path or "").strip()
+    if not text:
+        return ""
+    if "::" in text:
+        member = text.split("::", 1)[1].strip("/\\")
+        parts = [part for part in member.replace("\\", "/").split("/") if part]
+        return parts[0] if len(parts) >= 2 else ""
+    parts = [part for part in text.replace("\\", "/").split("/") if part]
+    if len(parts) >= 2 and parts[-1].lower().endswith(".json"):
+        return parts[-2] if parts[-2] != str(character or "") else ""
+    return ""
+
+
 def _persona_snippet_from(system_prompt: str) -> str:
     """从完整 system prompt 里抽一段**主动生成用**的人设摘要（纯函数，便于测试）。
 
@@ -261,6 +283,12 @@ class Integration:
         self.models_dir = models_dir or str(cfg.get("models.models_dir", "") or "")
         self.port = int(port if port is not None else cfg.get("bus.port", 38480))
         self.token = str(token or cfg.get("bus.token", busmod.DEFAULT_TOKEN))
+
+        # 用户操作日志（host/action_log.py）埋点用的两个短字段——不参与业务：
+        # ``_known_costume`` = 最近一次 pet.ready 确认的服装（推不出时退回启动配置）；
+        # ``_pending_costume`` = 设置窗刚请求、等 pet.ready 确认的服装（用来区分来源）。
+        self._known_costume = str(self.costume or "")
+        self._pending_costume = ""
 
         # 运行模式
         self.spawn_pet = bool(spawn_pet)
@@ -1230,6 +1258,7 @@ class Integration:
                     log.exception("[brain] set_pet_ready 失败（忽略，词表退回兜底）")
             first = not self._pet_ready.is_set()
             self._pet_ready.set()
+            self._journal_pet_ready(p, first=first)
             # 契约 §2.7：收到 pet.ready 要重放视图参数（重连后 pet 不记得）。
             # 注意先置 _pet_ready 再发，否则 _send_pet 会把它们当「pet 还没就绪」丢掉。
             with contextlib.suppress(Exception):
@@ -1269,6 +1298,38 @@ class Integration:
                      payload.get("fps"), payload.get("draw_ms"))
         else:
             log.info("<-- %s %s", mtype, payload)
+
+    def _journal_pet_ready(self, payload: dict[str, Any], *, first: bool) -> None:
+        """用户操作日志：``pet.ready`` → ``{motions, expressions, groups, costume}``。
+
+        这条对定位「动作名对不上服装」最有用：词表规模 + 实际服装名同刻一条。
+        另外：若换装是 pet 右键菜单发起的（不经 host 的 ``switch_costume``），这里补一条
+        ``costume.switch``（``source="menu"``）；设置窗发起的已由 :meth:`switch_costume`
+        记过，``_pending_costume`` 命中时不重复记。绝不参与业务、绝不抛（record 自身不抛）。
+        """
+        try:
+            payload = dict(payload or {})
+            costume = (_costume_from_model_path(payload.get("model_path"), self.character)
+                       or str(self.costume or ""))
+            action_log.record(
+                "pet.ready",
+                motions=len(payload.get("motion_names") or []),
+                expressions=len(payload.get("expression_names") or []),
+                groups=len(payload.get("motion_groups") or {}),
+                costume=str(costume or ""),
+            )
+            previous = str(getattr(self, "_known_costume", "") or "")
+            pending = str(getattr(self, "_pending_costume", "") or "")
+            self._known_costume = str(costume or "")
+            self._pending_costume = ""
+            if not first and previous and costume and costume != previous and costume != pending:
+                action_log.record("costume.switch", **{"from": previous, "to": costume,
+                                                       "source": "menu"})
+                action_log.record("costume.switch_result", to=costume, ok=True, source="menu")
+                log.info("[settings] 检测到 pet.ready 换了服装（%r → %r；非设置窗发起）→ "
+                         "用户操作日志记 source=menu", previous, costume)
+        except Exception:                                          # noqa: BLE001 —— 埋点绝不拖垮主流程
+            log.debug("[action-log] pet.ready 埋点失败（忽略）", exc_info=True)
 
     def _handle_pet_error(self, payload: dict[str, Any]) -> None:
         """处理 ``pet.error``（D-006d）：**只有 pet 侧的「用户主动退出」才让 host 跟着退**。
@@ -1418,6 +1479,8 @@ class Integration:
             log.warning("[console] 忽略非法预览请求：kind=%r tag=%r（合法 kind=motion/expression）",
                         kind, tag)
             return {"ok": False, "error": "bad_args"}
+        # 用户操作日志：记「用户点了哪个动作/表情」（动作名是元数据，不是聊天正文）。
+        action_log.record("console.preview", kind=kind, tag=tag)
         if not self._pet_ready.is_set():
             log.info("[console] 宠物未就绪 → 预览不发送（kind=%s tag=%r）", kind, tag)
             return {"ok": False, "error": "pet_not_ready"}
@@ -1445,6 +1508,9 @@ class Integration:
         """
         had_timer = self._cancel_preview_timer()
         had_active = bool(self._preview_kind or self._preview_tag or had_timer)
+        # 用户操作日志：记关闭时正在预览的 kind/tag（没有就记空串）。
+        action_log.record("console.stop", kind=str(self._preview_kind or ""),
+                          tag=str(self._preview_tag or ""))
         token = self._preview_token
         self._preview_kind = ""
         self._preview_tag = ""
@@ -1457,18 +1523,27 @@ class Integration:
         """Qt 线程只读：pet 是否已就绪（设置保存时决定是否能立即换装）。"""
         return bool(self._pet_ready.is_set())
 
-    async def switch_costume(self, costume: str) -> dict[str, Any]:
+    async def switch_costume(self, costume: str, source: str = "settings") -> dict[str, Any]:
         """设置窗保存后**立即**让 pet 走右键菜单同一条换装流程。
 
         发 ``pet.model.set`` 的 costume 分支（path 为空）；pet/main 收到后调用
         ``_switch_costume``（隐藏画面 → 重载 → 重裁窗 → 稳定性回滚），不是单纯 reload。
         宠物未就绪只返回 ``pet_not_ready``，让调用方提示重启；不抛异常。
+
+        ``source`` 只用于用户操作日志（``"settings"`` / 将来的 ``"menu"`` 等调用点），
+        这里记两条：``costume.switch``（意图 from/to/source）与
+        ``costume.switch_result``（ok/fail）。**不记任何用户数据**。
         """
         name = str(costume or "").strip()
         if not name:
             return {"ok": False, "error": "bad_args"}
+        previous = str(getattr(self, "_known_costume", "") or self.costume or "")
+        action_log.record("costume.switch", **{"from": previous, "to": name,
+                                               "source": str(source or "")})
         if not self._pet_ready.is_set():
             log.info("[settings] 宠物未就绪 → 服装切换不发送（costume=%r）", name)
+            action_log.record("costume.switch_result", to=name, ok=False,
+                              error="pet_not_ready", source=str(source or ""))
             return {"ok": False, "error": "pet_not_ready", "costume": name}
         env = contracts.make(
             Msg.PET_MODEL_SET,
@@ -1478,6 +1553,13 @@ class Integration:
             costume=name,
         )
         sent = await self._send_pet(env)
+        if sent:
+            self._pending_costume = name
+            action_log.record("costume.switch_result", to=name, ok=True,
+                              source=str(source or ""))
+        else:
+            action_log.record("costume.switch_result", to=name, ok=False,
+                              error="not_sent", source=str(source or ""))
         log.info("[settings] 已请求 pet 运行期换装：costume=%r sent=%d", name, sent)
         return {"ok": bool(sent), "costume": name, "sent": sent}
 
@@ -1778,6 +1860,8 @@ class Integration:
         except Exception:                                      # noqa: BLE001
             log.warning("[chat] 新聊天创建会话失败（继续通知 UI 清屏）", exc_info=True)
         self._reset_session_catchup(conv_id)                   # 新会话 → 补抽额度重置
+        # 用户操作日志：新会话（只记 conv_id，不记任何消息内容）。
+        action_log.record("chat.new", conv_id=conv_id)
         self._notify_new_chat(conv_id)
         return {"conv_id": conv_id}
 
@@ -1899,6 +1983,10 @@ class Integration:
     async def _submit(self, text: str, source: str = "text") -> None:
         if not text:
             return
+        # 用户操作日志：只记「发了一条消息」的元数据（channel + 字数），**不记正文**。
+        action_log.record("chat.send",
+                          channel="voice" if str(source) in ("voice", "hotkey") else "text",
+                          chars=len(str(text)))
         # M4/D-049：用户交互时间（主动规则据此 3 分钟内静默；说话中也不主动）
         self._last_interaction_mono = time.monotonic()
         if self._turn_task is not None and not self._turn_task.done():

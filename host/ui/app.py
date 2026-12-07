@@ -42,6 +42,7 @@ from shared.config import ConfigManager                               # noqa: E4
 from shared.contracts import Msg                                      # noqa: E402
 from shared.loopbridge import AsyncLoopThread, Mailbox                # noqa: E402
 from host.integrate import Integration                               # noqa: E402
+from host import action_log                                          # noqa: E402
 from host.ui.chat import ChatWindow                                  # noqa: E402
 from host.ui.theme import apply_theme                                # noqa: E402
 from host.ui.tray import TrayController                              # noqa: E402
@@ -715,7 +716,8 @@ class UiBridge:
             online = bool(getattr(self.integration, "pet_online", lambda: False)())
             if online:
                 self._submit_coro(
-                    self.integration.switch_costume(costume), "settings_costume")
+                    self.integration.switch_costume(costume, source="settings"),
+                    "settings_costume")
                 runtime_keys.append("models.active_costume")
                 needs_restart = [key for key in needs_restart
                                  if key != "models.active_costume"]
@@ -723,6 +725,17 @@ class UiBridge:
         log.info("[settings.saved] event=settings.saved count=%d keys=%s "
                  "needs_restart=%s path=%s",
                  count, sorted(updates), needs_restart, evidence.get("path", ""))
+        # 用户操作日志：成功保存只记**键名**（不记值）；secret 类键只留
+        # 「键名 + <redacted>」，绝不把 api_key 之类的值写进 user-actions jsonl。
+        action_log.record(
+            "settings.save",
+            keys=sorted(str(key) for key in updates),
+            count=count,
+            needs_restart=[str(key) for key in needs_restart],
+            runtime=[str(key) for key in runtime_keys],
+            secrets={str(key): action_log.REDACTED for key in updates
+                     if action_log.is_secret_key(key)},
+        )
         lines = [f"设置已保存（{count} 项）"]
         if runtime_keys:
             lines.append("正在切换服装…（约 1–2 秒，换装期间会短暂隐藏画面）")

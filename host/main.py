@@ -29,8 +29,10 @@ import asyncio
 import ctypes
 import logging
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -48,6 +50,7 @@ if str(APP_ROOT) not in sys.path:
 from shared import bus as busmod                              # noqa: E402
 from shared.config import ConfigManager                       # noqa: E402
 from shared.single_instance import SingleInstance, single_instance_enabled  # noqa: E402
+from host import action_log                                   # noqa: E402
 from host.logging_setup import setup_logging                  # noqa: E402
 
 log = logging.getLogger("host")
@@ -182,6 +185,32 @@ def main(argv: list[str] | None = None) -> int:
             guard.release()
 
 
+def _app_version() -> str:
+    """应用版本号（``shared/version.py``；读不到返回空串，绝不因为版本号拦启动）。"""
+    try:
+        from shared.version import __version__
+
+        return str(__version__)
+    except Exception:                                        # noqa: BLE001
+        return ""
+
+
+#: argv 里「长得像长选项」的 token（``--port`` / ``--no-tts``）。
+#: 只收 ASCII 名字：聊天正文（``"-你好"`` / ``"--随便说说"``）不会命中。
+_FLAG_RE = re.compile(r"^--[A-Za-z][A-Za-z0-9-]*$")
+
+
+def _journal_flags(argv: list[str] | None = None) -> list[str]:
+    """argv 里**非敏感**的部分：只保留 ``--flag`` 名字，**值一律不落盘**。
+
+    ``--once`` 的值是用户输入的一句话（聊天正文）、``--token`` 是密钥，
+    两者都不能进用户操作日志；``--port`` / ``--db`` 之类的本机路径值也一并省掉。
+    只认 ASCII 长选项，避免把「以 - 开头的聊天正文」误当开关。
+    """
+    values = list(sys.argv[1:] if argv is None else argv)
+    return [str(item) for item in values if _FLAG_RE.match(str(item))]
+
+
 def _main_after_guard(args: argparse.Namespace) -> int:
     # S6e / task-1：日志由 host 进程内 FileHandler 直写 UTF-8 到
     # ``_data/logs/run-YYYYMMDD-HHMMSS.log``（run.cmd 不再做 PowerShell 重定向：
@@ -191,20 +220,38 @@ def _main_after_guard(args: argparse.Namespace) -> int:
     log.info("[host] 日志文件：%s", log_path if log_path else "（目录不可写，仅控制台）")
     if args.ui:
         _maybe_start_first_run_setup(ConfigManager())
-    if args.ui:
-        try:
-            return _run_ui(args)
-        except KeyboardInterrupt:
-            return 130
+
+    # 用户操作日志（host/action_log.py）：只记 pid/版本/模式/开关名，**不记参数值**
+    # （``--once`` 的正文、``--token`` 的密钥、本机路径都不进日志）。
+    mode = "ui" if args.ui else "headless"
+    version = _app_version()
+    started = time.monotonic()
+    action_log.record("app.start", pid=os.getpid(), version=version, mode=mode,
+                      argc=max(0, len(sys.argv) - 1), flags=_journal_flags())
+    code = 0
     try:
-        app = _make_app(args)
-    except Exception:                                          # noqa: BLE001
-        log.exception("装配层初始化失败")
-        return 1
-    try:
-        return int(asyncio.run(app.run()))                     # type: ignore[attr-defined]
-    except KeyboardInterrupt:
-        return 130
+        if args.ui:
+            try:
+                code = _run_ui(args)
+            except KeyboardInterrupt:
+                code = 130
+        else:
+            try:
+                app = _make_app(args)
+            except Exception:                                # noqa: BLE001
+                log.exception("装配层初始化失败")
+                code = 1
+            else:
+                try:
+                    code = int(asyncio.run(app.run()))       # type: ignore[attr-defined]
+                except KeyboardInterrupt:
+                    code = 130
+    finally:
+        # 退出也要留痕（用户反馈「它自己关了」时能对出退出码/运行时长）。
+        action_log.record("app.exit", pid=os.getpid(), version=version, mode=mode,
+                          exit_code=int(code),
+                          duration_s=round(time.monotonic() - started, 1))
+    return int(code)
 
 
 if __name__ == "__main__":

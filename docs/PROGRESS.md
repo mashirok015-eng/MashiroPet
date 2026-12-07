@@ -40,6 +40,39 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 - 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
 
 ---
+## 2026-12-08 · 新增用户操作日志（user action journal）
+
+**commit**：本轮 `feat(log): 用户操作日志（换装/设置/控制台/发消息，只记元数据）`
+
+### 为什么
+
+用户反馈「我点了这个就坏了」时，运行日志太细、操作审计（`_data/ops`）只记 agent 的动作，
+缺一条**用户自己做了什么**的时间线。新增独立日志，反馈时与 `run-*.log` 一起提供即可对上。
+
+### 实现
+
+- 新增 `host/action_log.py`：`_data/user-actions/user-actions-YYYYMMDD.jsonl`，追加写 + 行级 flush、
+  `RLock` 串行化、**任何失败只记 debug 绝不抛**、按文件名日期保留 **30 天**、敏感键值 → `<redacted>`、
+  字符串 >200 字截断兜底；`iter_events()` 供排查。
+- 埋点（只记元数据）：`app.start/exit`、`pet.ready{动作/表情/组数/服装}`、`costume.switch(_result)`、
+  `settings.save{键名}`、`console.preview/stop{kind,tag}`、`chat.send{channel,chars}`、`chat.new`。
+  **不记聊天正文、不记 key/token、不记窗口标题、不记路径值**。
+- 新增 `docs/USER-ACTION-LOG.md`（字段/事件表/反馈时怎么给/隐私/保留期）。
+- 新增 `tests/test_action_log.py`（5 项：格式与分天、30 天清理、写失败不抛、敏感键脱敏、按时间读回）。
+
+### 验证
+
+- 全量 **64 项 63 PASS**（`_data/round11-regression-actionlog.md`）：
+  `test_voice_accept_s3b` 一次性 `exit=3221225477`（0xC0000005）崩溃，**单跑 36/36 通过**，记为原生崩溃 flake。
+- 冒烟生成的 jsonl 实测 13 行：`app.start/exit`、`pet.ready`、`costume.switch(menu/settings)`、
+  `console.preview/stop`、`chat.send{voice,chars:11}`、`chat.new`；`settings.save` 只含键名，
+  `brain.api_key` 值实测为 `<redacted>`，全文无 key。
+
+### 下一步
+
+- 真机 `--ui` 点一次「设置保存（改服装）」确认落盘顺序；把 `_data/user-actions/` 纳入反馈打包。
+
+---
 ## 2026-12-08 · 定位 0xE24C4A02（LuaJIT SEH 噪声）+ 崩溃日志干净退出裁剪
 
 **commit**：本轮 `fix(pet): 崩溃日志区分真崩溃与 LuaJIT SEH 噪声`

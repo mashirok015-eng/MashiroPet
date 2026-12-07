@@ -122,6 +122,9 @@ UI 相关的专项文档：`docs/design-ui-console.md` §2/§4/§6、`docs/accep
 - 运行日志清理：`host/logging_setup.py::prune_logs`，默认 **14 天 / 256MB**；
   环境变量 `MASHIRO_LOG_KEEP_DAYS` / `MASHIRO_LOG_MAX_MB` 可覆盖；当前日志永不删。
 - 操作审计：`_data/ops/ops-YYYYMMDD.jsonl`，默认 **90 天**。
+- 用户操作日志：`_data/user-actions/user-actions-YYYYMMDD.jsonl`（换装/设置保存/控制台预览/发消息等
+  **元数据**，不含正文/密钥，保留 30 天）。用户反馈问题时让他把当天这份 + `run-*.log` 一起给你，
+  见 `docs/USER-ACTION-LOG.md`。
 
 ---
 
