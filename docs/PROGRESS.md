@@ -1,3 +1,49 @@
+## 2026-12-07 晚 · 设置服装即时换装（预览 `1.2.0-ui-preview4`，未发布）
+
+**commit**：待提交（基于 `84147fc`）
+
+### 根因
+
+日志 `run-20261207-213244.log`：设置保存 `models.active_costume` 后只出现
+`[settings.saved] ... keys=['models.active_costume']`，**没有任何 pet.ready/换装记录**。
+说明设置只写 config，未通知 pet；右键菜单走的是 `pet/main._switch_costume`
+（隐藏画面 → 重载 → 重裁窗 → 稳定性回滚），设置没走这条路径 → 不立即切换；
+如果只 reload 渲染器不重裁窗，就会出现一角/贴图错误。
+
+### 修复
+
+- `host/integrate.py`：新增 `switch_costume()`（发 `pet.model.set` 的 costume 分支）
+  和 `pet_online()`；设置保存时若 pet 在线立即投递，不再标记“需重启”。
+- `pet/bridge.py`：`pet.model.set` 带 `costume` 且无 `path` 时，回调 main 注册的完整换装流程；
+  未注册回调时发非 fatal `costume_switch_failed`。
+- `pet/main.py`：注册 `_switch_costume` 回调（与右键菜单完全同一条路径）。
+- `host/ui/settings.py`：`models.active_costume` 改为 `needs_restart=False`，保存提示
+  「正在切换服装…（约 1–2 秒）」。
+- `host/ui/app.py`：保存成功后过滤 needs_restart，投递立即换装；宠物离线才保留“重启生效”。
+
+### 验证
+
+- 新增 `tests/test_costume_live_switch.py`（3 项）：costume 分支只回调 main、不直接 load；
+  无回调发非 fatal 错误；有 path 时仍走原 model.set。
+- `test_settings_costume_combo` 30 / `test_settings_s6` 80 / `test_settings_persist` 34 /
+  `test_ui_accept_s6` 72 / `test_ui_s6` 86 / `test_act_s2` / `test_pet_bridge_s2` 全 PASS。
+- 全量回归：`_data/live-regression.md`（本次重跑结果见该文件）。
+- 预览包：`dist/eval/MashiroPet-1.2.0-ui-preview4`（71 套，VERSION=1.2.0-ui-preview4）。
+
+### 下一步
+
+- 用真实桌宠验证设置下拉切 3 套服装（含 `live_event_242_ur`）：
+  确认立即换装、贴图正确、无崩溃；若仍崩溃，记录 slug + `pet-crash-*.log`。
+- P1 UI：消息卡片、实时状态、dark、诊断。
+
+### 来源
+
+- `host/ui/app.py::on_settings_saved`、`host/integrate.py::switch_costume`、
+  `pet/bridge.py::_handle_model_set`、`pet/main.py::_build_window` 回调注册
+- 日志：`dist/eval/MashiroPet-1.2.0-ui-preview3/_data/logs/run-20261207-213244.log`
+- 测试：`tests/test_costume_live_switch.py`、`tests/test_settings_costume_combo.py`
+
+---
 ## 2026-12-07 晚 · 日志保留 + 操作审计（预览 `1.2.0-ui-preview3`，未发布）
 
 **commit**：`c27b130`（基于 `5074f4e`）

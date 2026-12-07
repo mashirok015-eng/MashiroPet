@@ -219,8 +219,8 @@ def test_change_selection_goes_into_changed_payload() -> None:
                 check("costume_payload_values_has_slug",
                       payload.get("values", {}).get("models.active_costume") == "combo_beta",
                       f"values={payload.get('values', {}).get('models.active_costume')!r}")
-                check("costume_needs_restart_marked",
-                      payload.get("needs_restart") == ["models.active_costume"],
+                check("costume_applies_without_restart_mark",
+                      payload.get("needs_restart") == [],
                       f"needs_restart={payload.get('needs_restart')!r}")
             finally:
                 _close(dlg)

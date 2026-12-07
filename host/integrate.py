@@ -1453,6 +1453,34 @@ class Integration:
             return {"ok": True, "restored": False, "reason": "no_active_preview"}
         return await self._restore_preview_idle("控制台关闭", token=token)
 
+    def pet_online(self) -> bool:
+        """Qt 线程只读：pet 是否已就绪（设置保存时决定是否能立即换装）。"""
+        return bool(self._pet_ready.is_set())
+
+    async def switch_costume(self, costume: str) -> dict[str, Any]:
+        """设置窗保存后**立即**让 pet 走右键菜单同一条换装流程。
+
+        发 ``pet.model.set`` 的 costume 分支（path 为空）；pet/main 收到后调用
+        ``_switch_costume``（隐藏画面 → 重载 → 重裁窗 → 稳定性回滚），不是单纯 reload。
+        宠物未就绪只返回 ``pet_not_ready``，让调用方提示重启；不抛异常。
+        """
+        name = str(costume or "").strip()
+        if not name:
+            return {"ok": False, "error": "bad_args"}
+        if not self._pet_ready.is_set():
+            log.info("[settings] 宠物未就绪 → 服装切换不发送（costume=%r）", name)
+            return {"ok": False, "error": "pet_not_ready", "costume": name}
+        env = contracts.make(
+            Msg.PET_MODEL_SET,
+            character=str(self.character or ""),
+            path="",
+            format="moc",
+            costume=name,
+        )
+        sent = await self._send_pet(env)
+        log.info("[settings] 已请求 pet 运行期换装：costume=%r sent=%d", name, sent)
+        return {"ok": bool(sent), "costume": name, "sent": sent}
+
     async def _demo_messages(self, peer: str) -> None:
         """``--demo``：pet 上线后自动发一条气泡 + 动作（M0 冒烟测试断言依赖它）。"""
         character = str(self.character)

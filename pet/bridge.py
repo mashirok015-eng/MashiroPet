@@ -161,6 +161,8 @@ class PetBridge:
         self.executor = self._build_executor(manifest)
         #: 换装用：最近一次模型清单/fit 扫描时用过的 models_dir（main 传入；空=未提供时换装不可用）
         self.models_dir = ""
+        #: 设置窗运行期换装：main 注册完整 _switch_costume 流程（隐藏画面/重裁/稳定性回滚）
+        self._costume_switch_callback: Callable[[str], None] | None = None
 
         self._main_thread_id = threading.get_ident()
         self._stop = threading.Event()
@@ -324,6 +326,14 @@ class PetBridge:
             schedule=self._act_schedule,
             clock=self._clock,
         )
+
+    def set_costume_switch_callback(self, callback: Callable[[str], None] | None) -> None:
+        """main 注册完整换装流程（含隐藏画面/重裁窗/稳定性回滚）。
+
+        设置窗保存只写 config，不能只 reload 渲染器；必须回调 main 的
+        ``_switch_costume``，否则换装后不重裁窗，会出现一角贴图/花屏。
+        """
+        self._costume_switch_callback = callback
 
     def switch_costume(
         self,
@@ -565,6 +575,23 @@ class PetBridge:
 
     def _handle_model_set(self, payload: dict[str, Any]) -> None:
         path = str(payload.get("path") or "")
+        costume = str(payload.get("costume") or "").strip()
+        if costume and not path:
+            # 设置窗「换服装」：复用右键菜单完整流程（cover → switch → refit → 稳定性回滚）。
+            callback = self._costume_switch_callback
+            if callback is None:
+                message = "运行期换装回调未注册（设置窗换装不可用）"
+                log.error("[settings] %s", message)
+                self._send(contracts.pet_error(
+                    "costume_switch_failed", message, fatal=False))
+                return
+            try:
+                callback(costume)
+            except Exception as exc:                       # noqa: BLE001
+                log.exception("[settings] 设置窗换装回调异常：%s", costume)
+                self._send(contracts.pet_error(
+                    "costume_switch_failed", f"{type(exc).__name__}: {exc}", fatal=False))
+            return
         if not path:
             self._send(contracts.pet_error(
                 "model_load_failed", "pet.model.set 缺 path 字段", fatal=True))

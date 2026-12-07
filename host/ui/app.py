@@ -693,14 +693,27 @@ class UiBridge:
             return False
         needs_restart = [key for key in (payload.get("needs_restart") or [])
                          if key in updates]
+        runtime_keys: list[str] = []
+        if "models.active_costume" in updates:
+            costume = str(updates["models.active_costume"])
+            online = bool(getattr(self.integration, "pet_online", lambda: False)())
+            if online:
+                self._submit_coro(
+                    self.integration.switch_costume(costume), "settings_costume")
+                runtime_keys.append("models.active_costume")
+                needs_restart = [key for key in needs_restart
+                                 if key != "models.active_costume"]
         count = int(evidence.get("count", len(updates)))
         log.info("[settings.saved] event=settings.saved count=%d keys=%s "
                  "needs_restart=%s path=%s",
                  count, sorted(updates), needs_restart, evidence.get("path", ""))
         lines = [f"设置已保存（{count} 项）"]
+        if runtime_keys:
+            lines.append("正在切换服装…（约 1–2 秒，换装期间会短暂隐藏画面）")
         if needs_restart:
             lines.append("需重启后生效：" + "、".join(needs_restart))
-        others = [key for key in updates if key not in needs_restart]
+        others = [key for key in updates
+                  if key not in needs_restart and key not in runtime_keys]
         if others:
             lines.append("其余已写入 config.json，未做运行时应用：" + "、".join(others))
         try:

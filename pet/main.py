@@ -337,6 +337,9 @@ def _build_window(bridge: PetBridge, args: argparse.Namespace):
         idle_motion=_idle_motion(bridge.manifest),
     )
     window.move_to_saved(int(cfg.get("pet.window_x", -1)), int(cfg.get("pet.window_y", -1)))
+    # 设置窗保存换装：走与右键菜单完全相同的 _switch_costume（cover/refit/稳定性回滚）。
+    bridge.set_costume_switch_callback(
+        lambda name: _switch_costume(window, bridge, str(name), args))
     if getattr(args, "hidden", False):
         mode = _show_hidden(window)
         log.info("hidden-mode: %s —— 有 Qt/有真渲染，但窗口不可见（--hidden；与 --no-gui 不同）",

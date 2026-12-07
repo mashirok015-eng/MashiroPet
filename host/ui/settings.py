@@ -224,7 +224,9 @@ PAGES: tuple[Page, ...] = (
             Field("models.active_character", "角色", "str", section="模型", placeholder="mashiro",
                   help="对应 resources/characters/<角色>/{A_*.md,soul.md}。"),
             Field("models.active_costume", "服装", "costume",
+                  needs_restart=False,
                   help="下拉列出 <模型根目录>/<角色>/ 下带 model.json 的服装目录（目录名即 slug）；"
+                       "保存后立即让 pet 走右键菜单同一条换装流程（含重裁窗），未启动则下次启动生效。"
                        "显示名取 resources/outfit.json，缺失回落 slug。当前值不在本机列表时"
                        "保留原值并标注，不会静默改成别的服装。"),
             Field("models.model_path", "模型路径（可空）", "str", placeholder="空 = 按角色/服装自动拼",

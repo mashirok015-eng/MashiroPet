@@ -245,8 +245,9 @@ def test_schema_covers_defaults() -> None:
     check("schema_default_types_match_kinds", type_mismatch == [], f"mismatch={type_mismatch}")
     restart_only = [field.key for page in PAGES if page.implemented for field in page.fields
                     if not field.needs_restart]
-    check("only_voice_mute_has_runtime_path_today", restart_only == ["voice.mute"],
-          f"needs_restart=False 的字段={restart_only}（现有唯一运行时 apply 路径=静音）")
+    check("runtime_path_fields_are_costume_and_voice_mute",
+          restart_only == ["models.active_costume", "voice.mute"],
+          f"needs_restart=False 的字段={restart_only}（运行时 apply：服装即时换装 / 静音）")
     api_key = next(field for page in PAGES if page.implemented for field in page.fields
                    if field.key == "brain.api_key")
     check("api_key_is_secret_field", api_key.kind == "secret",
