@@ -1,6 +1,6 @@
 ## 2026-12-07 晚 · 设置服装即时换装（预览 `1.2.0-ui-preview4`，未发布）
 
-**commit**：待提交（基于 `84147fc`）
+**commit**：`5181938`（基于 `84147fc`）
 
 ### 根因
 
@@ -27,7 +27,7 @@
   无回调发非 fatal 错误；有 path 时仍走原 model.set。
 - `test_settings_costume_combo` 30 / `test_settings_s6` 80 / `test_settings_persist` 34 /
   `test_ui_accept_s6` 72 / `test_ui_s6` 86 / `test_act_s2` / `test_pet_bridge_s2` 全 PASS。
-- 全量回归：`_data/live-regression.md`（本次重跑结果见该文件）。
+- 全量回归 **63/63 PASS**：`_data/live2-regression.md`。
 - 预览包：`dist/eval/MashiroPet-1.2.0-ui-preview4`（71 套，VERSION=1.2.0-ui-preview4）。
 
 ### 下一步
