@@ -9,7 +9,8 @@
 ## 0. 一句话现状
 
 MashiroPet 已是可日常运行的 PySide6 host + Qt/Live2D pet 双进程应用；**v1.1.0 已发 GitHub Release**。
-当前仓库在 `main` 上，比 `origin/main` **领先 16 个本地 commit**（尚未 push），最新一轮是 UI P0/P1 +
+当前仓库在 `main` 上，写此文件时比 `origin/main` **领先 16 个本地 commit**（之后可能还有交接 commit，
+以 `git rev-list --count origin/main..main` 为准；尚未 push），最新一轮是 UI P0/P1 +
 设置换装 + 日志基础设施。最新本地预览包是 **`dist/eval/MashiroPet-1.2.0-ui-preview5`**（71 套服装），
 **不是** GitHub 发布版；GitHub 最新 Release 仍是 `v1.1.0`。
 
