@@ -573,10 +573,6 @@ def main(argv: List[str]) -> int:
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
-
-
 # --------------------------------------------------------------------------- #
 # 5. 情景感知（S5；2026-11-24 用户要求）：时段 + 当前在做什么（只给主动 LLM）
 # --------------------------------------------------------------------------- #
@@ -616,3 +612,7 @@ def test_scene_block_time_state_and_privacy() -> None:
     })
     text2 = svc.scene_block(now=stamp)
     assert "已空闲 10 分钟" in text2, text2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

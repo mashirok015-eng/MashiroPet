@@ -24,7 +24,9 @@ import argparse
 import asyncio
 import json
 import logging
+import shutil
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -160,6 +162,16 @@ def fmt_ts(mono: float) -> str:
         f".{int((mono % 1) * 1000):03d}"
 
 
+def _fmt_elapsed(value: object) -> str:
+    """耗时字段的显示（None = 该后端没有这一步，例如 stub 不加载权重）。"""
+    if value is None:
+        return "N/A"
+    try:
+        return f"{float(value):.2f}s"
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def stage_summary(stats: dict) -> dict[str, float]:
     lat = stats.get("latency", {})
     return {
@@ -274,8 +286,8 @@ class Session:
         self.started_at = time.monotonic()
         stats = self.service.stats
         print(f"[selfcheck] 启动完成 {self.start_elapsed_s:.2f}s | capture={stats['capture'].get('source')} "
-              f"| ASR={stats['asr'].get('backend')} load={stats['asr'].get('load_s')}s "
-              f"warmup={stats['asr'].get('warmup_s')}s")
+              f"| ASR={stats['asr'].get('backend')} load={_fmt_elapsed(stats['asr'].get('load_s'))} "
+              f"warmup={_fmt_elapsed(stats['asr'].get('warmup_s'))}")
         problems = await self.service.selfcheck()
         print(f"[selfcheck] selfcheck() = {problems if problems else '[] （正常）'}")
         return self
@@ -341,13 +353,24 @@ def cmd_devices(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- #
 async def _cmd_mic_async(args: argparse.Namespace) -> int:
     inject = args.inject
-    cfg = ListenConfig(
-        device=args.device,
-        inject=inject,
-        inject_loop=args.loop,
-        partials_enabled=not args.no_partials,
-        use_stub_asr=args.stub,
-    )
+    # --backend 是 D-051 的后端选择；字段名必须是 ListenConfig.asr_backend_kind
+    # （绝不能写成 asr_backend —— 那是「注入后端对象」的单测口子）
+    requested_backend = getattr(args, "backend", None)
+    if requested_backend and args.stub and requested_backend != "stub":
+        print(f"[mic] FAIL：--stub 与 --backend {requested_backend} 互斥"
+              f"（--stub 等价于 --backend stub；别让两种写法给出矛盾的结论）")
+        return 2
+    cfg_kwargs: dict[str, object] = {
+        "device": args.device,
+        "inject": inject,
+        "inject_loop": args.loop,
+        "partials_enabled": not args.no_partials,
+        "use_stub_asr": args.stub,
+    }
+    if requested_backend is not None:
+        cfg_kwargs["asr_backend_kind"] = requested_backend
+    cfg = ListenConfig(**cfg_kwargs)
+    print(f"[mic] ASR 后端：{requested_backend or '未传 --backend（保持代码默认 faster-whisper）'}")
     if args.no_partials:
         print("[mic] 已关闭中间转写（partials）——只测最终转写链路")
     if inject:
@@ -389,6 +412,15 @@ async def _cmd_mic_async(args: argparse.Namespace) -> int:
     else:
         print("  （无）")
     stage = _print_stage_tables(stats)
+    # 验收证据：实际被加载的后端 + 加载耗时（可能因 asr.backend_fallback 与请求不同）
+    asr_stats = stats.get("asr") or {}
+    actual_backend = asr_stats.get("backend") or stats.get("name")
+    print("\n[ASR 后端]")
+    print(f"  请求 : {requested_backend or '未传 --backend（保持代码默认 faster-whisper）'}")
+    print(f"  实际 : {actual_backend}（service.name={stats.get('name')}）")
+    print(f"  加载 : load={_fmt_elapsed(asr_stats.get('load_s'))} "
+          f"warmup={_fmt_elapsed(asr_stats.get('warmup_s'))} "
+          f"整段启动={_fmt_elapsed(stats.get('start_s'))}")
     print(f"\n[计数] {stats['counts']}")
     cap = stats.get("capture", {})
     print(f"[采集] source={cap.get('source')} 采到={cap.get('blocks_captured')} 块 "
@@ -754,7 +786,17 @@ async def _cmd_report_async(args: argparse.Namespace) -> int:
 
     print("\n[report] 4) 模拟「权重未就绪」（文件在但不像完整权重）")
     fake_dir = SELFTEST_DIR / "fake_weights"
-    fake_dir.mkdir(parents=True, exist_ok=True)
+    temp_root: Path | None = None
+    try:
+        fake_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # 受限令牌/沙箱下 venv python 可能写不了 resources/asr（本机实测 WinError 5）；
+        # 假权重是拿完就丢的，改写到临时目录，别让整份报告崩在「造素材」这一步。
+        temp_root = Path(tempfile.mkdtemp(prefix="selfcheck-s3a-"))
+        fake_dir = temp_root / "fake_weights"
+        fake_dir.mkdir(parents=True, exist_ok=True)
+        print(f"  （{SELFTEST_DIR} 不可写：{type(exc).__name__}: {exc}；"
+              f"假权重改写到临时目录 {temp_root}）")
     (fake_dir / "model.bin").write_bytes(b"\x00" * 128)
     (fake_dir / "config.json").write_text("{}", encoding="utf-8")
     (fake_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
@@ -768,6 +810,8 @@ async def _cmd_report_async(args: argparse.Namespace) -> int:
     print(f"  → {problems}")
     checks.append(("权重未就绪态能被 selfcheck 报出",
                    any("未就绪" in p for p in problems), str(problems)))
+    if temp_root is not None:
+        shutil.rmtree(temp_root, ignore_errors=True)
 
     print("\n[report] 5) 启动失败必须抛异常（不许静默降级成「听不到」）")
     try:
@@ -819,6 +863,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("mic", help="常听链路：唤醒/VAD/ASR/三段耗时")
     sp.add_argument("--seconds", type=float, default=10.0)
+    sp.add_argument("--backend", choices=service_mod.ASR_BACKEND_KINDS, default=None,
+                    help="ASR 后端（默认不传 = 保持代码默认 faster-whisper，行为不变；"
+                         "stub 仅用于链路自证，日志会打 [stub]）")
     common(sp)
     sp.set_defaults(func=_cmd_mic_async, needs_async=True)
 

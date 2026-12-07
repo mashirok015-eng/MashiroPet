@@ -1243,6 +1243,56 @@ def test_streaming_turn_end_to_end() -> None:
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_streaming_deltas_concat_equals_final_on_filler_split() -> None:
+    """S4 流式丢字回归：清理规则会改写**已发出**的前缀时，尾巴必须扣住等下一片再定。
+
+    分片 ``["那", "个……", "我在。"]``：
+      1. 旧实现第 1 片直接发「那」；
+      2. 第 2 片原文是「那个……」，``_LEADING_FILLER_RE`` 把整段删掉 → preview 变成 ""，
+         ``preview.startswith(emitted)`` 为 False，此后所有增量被静默丢弃；
+      3. 收尾 ``final_text="我在。"`` 也不以「那」开头 → 尾量同样不补；
+      4. 聊天窗停在「那」（缺 2 字），终稿/气泡正确 —— 正是用户看到的「流式显示坏了」。
+
+    修复后 ``stream_safe_clean`` 扣住可能被后一片改写的尾巴（半截填充词「那/内」、
+    结尾孤立的「、」等），流式拼接必须**逐字等于终稿**「我在。」。
+    """
+    from host.brain.facade import Brain
+    from host.brain.llm_client import LLMClient, LLMConfig
+    from host.brain.selfcheck_s4 import FakeLLM
+
+    tmp = scratch("stream-filler")
+    try:
+        with FakeLLM(["那", "个……", "我在。"], chunk_delay=0.002) as fake:
+            cfg = cfg_at(tmp)
+            cfg.set("brain.base_url", fake.url, save=False)
+            cfg.set("brain.api_key", "sk-fake", save=False)
+            cfg.set("brain.model", "fake-model", save=False)
+            brain = Brain(cfg, db=MemoryDB(tmp / "stream.db"),
+                          llm=LLMClient(LLMConfig.from_config(cfg)),
+                          extractor=None, display_name="仓田真白")
+            brain.set_pet_ready(ready_payload())
+
+            async def scenario() -> Dict[str, Any]:
+                parts: List[str] = []
+                done: Dict[str, Any] = {}
+                async for delta in brain.handle_turn(UserTurn(text="在吗")):
+                    if delta.kind == "text":
+                        parts.append(delta.text)
+                    elif delta.kind == "done":
+                        done = delta.data
+                return {"streamed": "".join(parts), "done": done}
+
+            result = asyncio.run(scenario())
+            assert result["done"]["outcome"] == "ok", result
+            assert result["done"]["text"] == "我在。", result
+            assert result["streamed"] == "我在。", result["streamed"]
+            assert result["streamed"] == result["done"]["text"]
+            brain.db.close()
+            brain.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_turn_extraction_source_is_trigger_user_message() -> None:
     """P1-7a：记忆 ``source_message_id`` = **触发用户消息 id**（trigger_id），不是回复 id。"""
     from host.brain.facade import Brain

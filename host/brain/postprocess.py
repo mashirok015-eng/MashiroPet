@@ -233,21 +233,85 @@ def clean_reply(text: str, *, names: Iterable[str] = ()) -> str:
     return out.strip()
 
 
+#: 流式阶段「下一片可能改写它」的尾巴 —— 聊天窗只追加，发出去就删不掉，所以先扣住。
+#: 这些尾巴本身可能还不是最终形态：
+#: * 半截填充词 ``那``/``内`` —— 下一片补成 ``那个``/``内个`` 后，会被
+#:   ``_LEADING_FILLER_RE`` / ``_FILLER_ELLIPSIS_RE`` 整段删掉；
+#: * 结尾孤立的 ``、``（只有前面是 ``那``/``内``/``那个``/``内个`` 时才连它们一起扣住）——
+#:   下一片可能补成 ``X、X`` 结巴：``_collapse_stutter`` 会把已发的「X、」回改成「X」；
+#:   普通 ``X、`` 留下的 X 与已发一致，只有填充词会再被句首/句末规则删光。
+#: * 其它结尾孤立标点 —— 让下一片先和它重新组合，避免标点/填充词规则回改前缀。
+_STREAM_HOLD_PUNCT_RE = re.compile(r"[，,。．.；;！？!?]$")
+_STREAM_HOLD_STUTTER_RE = re.compile(r"(?:那个|内个|那|内)?、$")
+_STREAM_HOLD_FILLER_RE = re.compile(r"[那内]$")
+
+
+def _unclosed_open_index(text: str, open_ch: str, close_ch: str) -> int:
+    """最外层未闭合起始符的位置（没有则 -1）。同一字符成对（``*``）按奇偶判断。"""
+    if open_ch == close_ch:
+        return text.rfind(open_ch) if text.count(open_ch) % 2 else -1
+    stack: List[int] = []
+    for index, char in enumerate(text):
+        if char == open_ch:
+            stack.append(index)
+        elif char == close_ch and stack:
+            stack.pop()
+    return stack[0] if stack else -1
+
+
+def _stream_hold_index(text: str, names: Iterable[str] = ()) -> int:
+    """返回流式阶段「可以安全发出」的截断位置（不含）—— 尾巴先扣住等下一片。
+
+    只扣会被后一片改写的最小尾巴，**不整段缓冲**：普通正文照旧逐片发出，
+    被扣住的尾巴在下一片到达（或回合收尾补发）时再定。
+
+    扣一段之后露出来的新尾巴要再判一次（``"那、那"``：先扣末尾的「那」，
+    剩下的「那、」本身也还是会被结巴规则回改的形态），所以循环到稳定为止。
+    """
+    hold = len(text)
+    for _ in range(8):
+        before = hold
+        head = text[:hold]
+        for open_ch, close_ch in (("（", "）"), ("(", ")"), ("【", "】"),
+                                  ("*", "*"), ("[", "]")):
+            index = _unclosed_open_index(head, open_ch, close_ch)
+            if index >= 0:
+                hold = min(hold, index)
+        tail = text[:hold].rstrip()
+        if tail:
+            for pattern in (_STREAM_HOLD_STUTTER_RE, _STREAM_HOLD_PUNCT_RE,
+                            _STREAM_HOLD_FILLER_RE):
+                match = pattern.search(tail)
+                if match:
+                    hold = min(hold, match.start())
+            # 句首自报幕（``真白：``）还没到冒号时，名字前半截也扣住 ——
+            # 下一片补上冒号后 ``_strip_speaker_prefix`` 会把这几个字整段删掉。
+            for name in names:
+                name = str(name or "").strip()
+                if name and name.startswith(tail):
+                    hold = min(hold, 0)
+                    break
+        if hold == before:
+            break
+    return hold
+
+
 def stream_safe_clean(text: str, *, names: Iterable[str] = ()) -> str:
-    """流式「可以安全发出去」的清理结果：**扣住没闭合的括号/星号尾巴**。
+    """流式「可以安全发出去」的清理结果：扣住**没闭合的括号/星号**和**可能被改写的尾巴**。
 
     为什么需要：``clean_reply`` 会删掉 ``（小声）``，但如果流式时括号还没闭合，
     这段文本就不该先发出去 —— 聊天窗是追加渲染的，发出去就再也删不掉了。
-    所以流式阶段规则是「已闭合的括号清掉，没闭合的先扣着」。
+    同理，``clean_reply`` 里还有几条会**回改已发前缀**的规则（句首/句末填充词、
+    结巴收敛、自报幕前缀）：分片恰好切在这些规则的中间时（``"那"`` + ``"个……"``），
+    旧实现会把「那」先发出去，下一片又把「那个……」整段删掉 → 前缀不再单调，
+    ``turn.py`` 的 ``startswith`` 检查此后恒为 False（终稿正确、流式永久停发）。
+    所以流式阶段规则是：「已闭合的括号清掉，没闭合/可能被改写的尾巴先扣着」。
     """
+    name_list = [str(name) for name in names if str(name or "").strip()]
     out = strip_action_tags(str(text or ""))
-    hold = len(out)
-    for open_ch, close_ch in (("（", "）"), ("(", ")"), ("【", "】"), ("*", "*"), ("[", "]")):
-        index = out.rfind(open_ch)
-        if index >= 0 and out.find(close_ch, index + 1) < 0:
-            hold = min(hold, index)
+    hold = _stream_hold_index(out, name_list)
     out = out[:hold]
-    return clean_reply(out, names=names)
+    return clean_reply(out, names=name_list)
 
 
 def clean_stream_text(text: str, *, names: Iterable[str] = ()) -> str:

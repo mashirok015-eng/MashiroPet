@@ -830,11 +830,12 @@ def test_stream_final_text_reconciliation() -> None:
                 deltas.append(delta)
                 emitted = preview
     final_text = postprocess.clean_reply(raw, names=names)
-    check("root_cause_stream_prefix_diverges_from_final",
-          emitted == "那、" and final_text == "你，晚上好。"
-          and not final_text.startswith(emitted) and deltas == ["那、"],
+    check("stream_prefix_is_monotone_prefix_of_final",
+          final_text == "你，晚上好。" and final_text.startswith(emitted)
+          and "".join(deltas) == emitted,
           f"deltas={deltas} emitted={emitted!r} final={final_text!r}"
-          "（旧逻辑：聊天窗停在 emitted，final.startswith(emitted)=False → 缺 9 字）")
+          "（2026-12-07 起 stream_safe_clean 会扣留可能被改写的尾巴："
+          "已发内容只增不改，流式前缀必须是终稿前缀）")
 
     # ② 修复后：同样 deltas + end_stream(final) → 聊天窗逐字等于最终文本、无残片
     win = ChatWindow("仓田真白")

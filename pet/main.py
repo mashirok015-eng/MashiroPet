@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 from dataclasses import replace
@@ -36,6 +37,7 @@ if str(APP_ROOT) not in sys.path:
 
 from shared import bus as busmod                      # noqa: E402
 from shared import contracts                          # noqa: E402
+from shared import paths as pathsmod                  # noqa: E402
 from shared.config import ConfigManager                # noqa: E402
 
 from pet.bridge import PetBridge                       # noqa: E402
@@ -1152,8 +1154,60 @@ def _force_utf8_stdio() -> None:
             pass
 
 
-def _enable_crash_log() -> None:
-    """原生崩溃（段错误/abort/GPU 驱动）也留证据：faulthandler 写 _data/logs/pet-crash-*.log。"""
+#: 崩溃日志句柄由 faulthandler 持有；文件在正常退出时也保留（下次崩溃能对上现场）。
+_CRASH_LOG_HANDLE = None
+_CRASH_LOG_PATH: Path | None = None
+
+
+def _crash_log_write(*lines: str) -> bool:
+    """向当前崩溃日志追加若干行并 **立刻 flush**。没有句柄 / 写失败都只记 debug，不抛。"""
+    handle = _CRASH_LOG_HANDLE
+    if handle is None or not lines:
+        return False
+    try:
+        handle.write("\n".join(str(line) for line in lines) + "\n")
+        handle.flush()
+        return True
+    except Exception:                                          # noqa: BLE001
+        logging.getLogger("pet").debug("崩溃日志追加失败（忽略）", exc_info=True)
+        return False
+
+
+def _expected_renderer_name(args: argparse.Namespace) -> str:
+    """不建渲染器也能判定的类型；与 `_build_renderer` 的入口分支保持一致。"""
+    return "StubRenderer" if (args.renderer == "stub" or args.no_gui) else "Live2DRenderer"
+
+
+def _model_path_hint(args: argparse.Namespace) -> str:
+    """崩溃头里先报候选模型路径（只查目录，不做完整 manifest 解析，避免拖慢启动）。"""
+    try:
+        candidates = pathsmod.model_candidates(args.character, args.costume, args.models_dir)
+        return candidates[0] if candidates else "<not found>"
+    except Exception as exc:                                   # noqa: BLE001
+        return f"<resolve failed: {type(exc).__name__}: {exc}>"
+
+
+def _crash_identity_lines(args: argparse.Namespace) -> list[str]:
+    """身份头：时间戳 / argv / 角色服装缩放 / 模型路径 / 渲染器类型（不含 faulthandler 状态）。"""
+    return [
+        # 第一行保持「一个字段一行」中最关键的身份字段，崩溃后 eye-ball 即可定位。
+        f"ts={time.strftime('%Y-%m-%dT%H:%M:%S%z')} pid={os.getpid()} "
+        f"character={args.character} active_costume={args.costume} "
+        f"scale={args.scale} renderer={_expected_renderer_name(args)}",
+        f"model_path={_model_path_hint(args)}",
+        f"argv={sys.argv!r}",
+        f"models_dir={args.models_dir} renderer_requested={args.renderer} "
+        f"no_gui={bool(args.no_gui)} quality={args.quality} fps={args.fps}",
+    ]
+
+
+def _enable_crash_log(args: argparse.Namespace | None = None) -> None:
+    """原生崩溃（段错误/abort/GPU 驱动）也留证据：faulthandler 写 _data/logs/pet-crash-*.log。
+
+    顺序要求：**先建文件写身份头并 flush，再注册 faulthandler** —— 头部不会因为
+    faulthandler 注册失败而丢失；注册结果再追加到同一文件并 flush。
+    """
+    global _CRASH_LOG_HANDLE, _CRASH_LOG_PATH
     try:
         import faulthandler
 
@@ -1161,15 +1215,41 @@ def _enable_crash_log() -> None:
         log_dir.mkdir(parents=True, exist_ok=True)
         path = log_dir / f"pet-crash-{time.strftime('%Y%m%d-%H%M%S')}.log"
         handle = open(path, "a", encoding="utf-8")            # noqa: SIM115
-        faulthandler.enable(file=handle, all_threads=True)
-        globals()["_CRASH_LOG_HANDLE"] = handle
+        _CRASH_LOG_HANDLE = handle
+        _CRASH_LOG_PATH = path
+
+        identity = _crash_identity_lines(args) if args is not None else [
+            f"ts={time.strftime('%Y-%m-%dT%H:%M:%S%z')} pid={os.getpid()}",
+        ]
+        handle.write("\n".join(identity) + "\n")
+        handle.flush()                                         # 身份头先落盘
+
+        try:
+            faulthandler.enable(file=handle, all_threads=True)
+            enabled = bool(faulthandler.is_enabled())
+            _crash_log_write(f"faulthandler={'enabled' if enabled else 'disabled'}")
+        except Exception as exc:                               # noqa: BLE001
+            _crash_log_write(f"faulthandler=disabled ({type(exc).__name__}: {exc})")
+            logging.getLogger("pet").debug("faulthandler 启用失败（忽略）", exc_info=True)
     except Exception:                                          # noqa: BLE001
         logging.getLogger("pet").debug("faulthandler 启用失败（忽略）", exc_info=True)
 
 
+def _crash_log_bridge_identity(bridge, manifest_failure: str = "") -> None:
+    """桥建好后补记「实际」渲染器与模型清单路径（身份头里的是启动时推断值）。"""
+    manifest = getattr(bridge, "manifest", None)
+    actual_renderer = type(getattr(bridge, "renderer", None)).__name__
+    _crash_log_write(
+        f"renderer_actual={actual_renderer}",
+        f"manifest_model_path={getattr(manifest, 'model_path', '-') if manifest is not None else '-'}",
+        f"manifest_model_format={getattr(manifest, 'model_format', '-') if manifest is not None else '-'}",
+        f"manifest_error={manifest_failure or '-'}",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    _enable_crash_log()
+    _enable_crash_log(args)
     _force_utf8_stdio()
     logging.basicConfig(
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),
@@ -1177,6 +1257,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     bridge, manifest_failure = build_bridge(args)
+    _crash_log_bridge_identity(bridge, manifest_failure)
     if args.no_gui or not _wgui_available():
         if not args.no_gui:
             log.warning("PySide6 不可用，退回 headless 模式")

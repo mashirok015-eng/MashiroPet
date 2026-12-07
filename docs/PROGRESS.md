@@ -1,3 +1,45 @@
+## 2026-12-07 · 四条并行施工（S2 / S3a / S4 / S5）
+
+**commit**：本轮 `fix: 四条并行——崩溃身份头/ASR 后端开关/流式丢字/救活 S5 用例`
+
+### 派活方式
+
+4 个 agent 在**同一工作树**并行，文件集互不相交，各自钉死禁改清单、只许跑自己的测试；
+收工后由 lead 串行复核逐条测试 + 全量回归，再统一提交。没有开 worktree（`resources/models` 是 junction，worktree 会坏）。
+
+### 改了什么
+
+| 工作流 | 文件 | 改动 |
+|---|---|---|
+| S2 | `pet/main.py` | 崩溃日志**先写身份头再注册 faulthandler**：ts/pid/argv/character/costume/scale/model_path/renderer；桥建好后追加 `renderer_actual`/`manifest_*`。此前 `pet-crash-*.log` 全 0 字节 |
+| S3a | `host/voice/selfcheck_s3a.py` | `--backend {faster-whisper,sensevoice,stub}`，汇总打印「请求/实际/加载耗时」；`--stub` 与非 stub backend 互斥；report 的假权重目录不可写时回退临时目录 |
+| S4 | `host/brain/postprocess.py`，`tests/test_brain_s4.py` | `stream_safe_clean` 扣留可能被回改的尾巴（半截填充词/孤立标点/自报幕/未闭合括号），修「前缀被改写→流式永久停发」；+1 条 FakeLLM 分片回归 |
+| S5 | `tests/test_senses_s5.py`、`tests/test_proactive_s5.py` | 把 4 个定义在 `if __name__` 之后的用例移到 guard 前；一处夹具 `state=coding→gaming`（规则只认 gaming） |
+| S6 联动 | `tests/test_ui_s6.py` | 原断言 `root_cause_stream_prefix_diverges_from_final` 把 S4 修的旧 bug 当预期，改为 `stream_prefix_is_monotone_prefix_of_final` |
+
+### 验证（全部原样跑过）
+
+- 单测：`test_pet_bridge_s2` ALL PASS；`test_voice_asr_s3a` **36/36**；`test_brain_s4` **56/56**（+1）；
+  `test_senses_s5` **23/23**（+2）；`test_proactive_s5` **38/38**（+2）；`test_ui_s6` **86/86**；`test_ui_accept_s6` **72/72**。
+- 全量：**63/63 PASS**，153.6s，`_data/round4-regression.md`。
+- 崩溃头实测：`_data/logs/pet-crash-20261207-223948.log` 首行
+  `ts=... pid=... character=mashiro active_costume=casual ... renderer=StubRenderer`。
+
+### 注意 / 遗留
+
+- S3a 为绕过受限会话的写权限，预置了 `resources/asr/_cache/kws_keywords_*.txt`（`.gitignore` 已忽略，运行时缓存，正常用户会话会自动生成）。
+- S2 未做「换装成功后更新崩溃头」，属可选后续。
+- S4 残留：不在 `names` 里的自报幕标签（如 `少年：`）分片时仍可能被切开；已在报告记录，未改。
+
+### 下一步
+
+三选一：换装实机复验 / P1 UI 继续 / v1.2.0 发布（发版前要先改预览包默认服装）。
+
+### 来源
+
+- 4 份 agent 五段报告、lead 复核命令输出、`_data/round4-regression.md`。
+
+---
 ## 2026-12-07 · 九工作流接管简报（8 智能体只读熟悉 + S1 复核）
 
 **commit**：本轮 `docs: 新增九工作流接管简报`

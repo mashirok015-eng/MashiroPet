@@ -1232,10 +1232,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
-
-
 # --------------------------------------------------------------------------- #
 # 情景感知（S5；2026-11-24 用户要求）：主动生成 prompt 带时段+当前在做什么，
 # 但**只用于这一次生成**：不进普通对话、不写 DB/记忆库。
@@ -1285,7 +1281,7 @@ def test_proactive_scene_passed_to_llm_and_not_persisted() -> None:
             return "时段：晚上（21:27）\n现在：正在写代码（连续活跃 54 分钟）"
 
     inst.senses = FakeSenses()
-    cue = scheduler.tick({"state": "coding", "active_min": 54.0, "idle_s": 0.0},
+    cue = scheduler.tick({"state": "gaming", "active_min": 54.0, "idle_s": 0.0},
                          interaction_age_s=9999, now=cal.now)
     assert cue is not None
 
@@ -1306,3 +1302,7 @@ def test_proactive_scene_passed_to_llm_and_not_persisted() -> None:
     joined = "\n".join(str(r.get("content") or "") for r in rows)
     assert "早点休息吧" in joined, joined
     assert "时段：" not in joined and "正在写代码" not in joined, joined
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
