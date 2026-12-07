@@ -428,6 +428,43 @@ def test_character_switch_rescans_costume_combo() -> None:
         _cleanup_tmp(tmp)
 
 
+def test_external_costume_change_syncs_when_clean() -> None:
+    """设置窗打开后，宠物右键换装写盘 → 设置窗自动同步（无草稿时）。"""
+    from host.ui.settings import SettingsDialog
+    tmp = _make_tmp_dir()
+    try:
+        models = _make_models(tmp, "testchar", ["casual", "winter"])
+        outfit = _write_outfit(tmp, {"casual": "常服", "winter": "冬季"})
+        cfg = _make_cfg(tmp, {
+            "models": {"active_character": "testchar",
+                       "active_costume": "casual",
+                       "models_dir": str(models)},
+        })
+        with _OutfitPath(outfit):
+            dlg = SettingsDialog(cfg)
+            try:
+                dlg.show()
+                _ensure_app().processEvents()
+                check("external_sync_initial",
+                      dlg._costume_combo.currentData() == "casual",
+                      f"current={dlg._costume_combo.currentData()!r}")
+                ext = ConfigManager(cfg.path)
+                ext.set("models.active_costume", "winter")
+                ext.save()
+                dlg._sync_from_disk()
+                _ensure_app().processEvents()
+                check("external_sync_after_switch",
+                      dlg._costume_combo.currentData() == "winter",
+                      f"current={dlg._costume_combo.currentData()!r}")
+                check("external_sync_status",
+                      "已同步" in (dlg._status.text() if dlg._status else ""),
+                      f"status={dlg._status.text() if dlg._status else ''!r}")
+            finally:
+                _close(dlg)
+    finally:
+        _cleanup_tmp(tmp)
+
+
 def main() -> int:
     print("设置窗服装下拉自证（offscreen Qt；临时 config + 临时模型目录，不碰真实资源）")
     print("=" * 78)
@@ -439,6 +476,7 @@ def main() -> int:
         test_unknown_current_value_is_preserved_not_replaced()
         test_duplicate_labels_still_switchable()
         test_character_switch_rescans_costume_combo()
+        test_external_costume_change_syncs_when_clean()
     finally:
         for leftover in list(_CREATED_TMP):
             shutil.rmtree(leftover, ignore_errors=True)
@@ -449,7 +487,7 @@ def main() -> int:
     if passed == total:
         print(f"settings costume combo tests: ALL PASS（{total} 项）")
         return 0
-    failed = [name for ok, _name, _detail in _RESULTS if not ok]
+    failed = [_name for ok, _name, _detail in _RESULTS if not ok]
     print(f"settings costume combo tests: FAIL {total - passed}/{total}：{failed}")
     return 1
 

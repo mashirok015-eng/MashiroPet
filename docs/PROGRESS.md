@@ -1,3 +1,39 @@
+## 2026-12-07 晚 · UI 修复（预览 `1.2.0-ui-preview3`，未发布）
+
+**commit**：待提交（基于 `7b0c26a`）
+
+### 修复
+
+1. **服装下拉弹层黑屏**：`host/ui/tokens.py` 补 `QComboBox` / `QComboBox QAbstractItemView` 规则
+   （输入底/正文/边框/选中色 + item 高度）；弹层从系统深色恢复为浅色可读。
+2. **设置与右键换装不同步**：`SettingsDialog` 增加 1.5s 磁盘同步（仅无未保存草稿时）：
+   宠物右键写 `config.json` 后，设置窗自动回填 `models.active_costume` 并提示
+   「已同步宠物菜单中的最新配置」；有草稿时只警告、不覆盖。
+3. **模型消失**：日志确认 pet 在切到 `live_event_242_ur` 后 `0xC0000005` 连续崩溃，
+   watchdog 重启 3 次后停止；现在第二次崩溃时自动把 `models.active_costume` 回退 `casual`
+   并重启，避免模型直接消失（后台日志记录回退原因）。
+
+### 验证
+
+- 定向：token 52、settings costume 30、settings persist 34、console 50、UI acceptance 72、integrate quit 6，全 PASS。
+- 新增 `external_sync_initial/after_switch/status` 测试覆盖设置盘同步。
+- 截图：`_data/ui-shots/2026-12-07-final/04-settings-costume-popup.png`（弹层浅色）。
+- 日志证据：`dist/eval/MashiroPet-1.2.0-ui-preview2/_data/logs/run-20261207-210423.log`
+  （21:05:46 切到新服装后 pet.ready 35 motions；21:06:06/18/26 连续 `code=3221225477`）。
+
+### 下一步
+
+- 真实链路验证：从设置下拉切换 71 套服装，确认脚本同步、无崩溃/回退提示；
+- 若仍复现某套服装崩溃：记录 slug + `pet-crash-*.log`，考虑单套黑名单/模型复检；
+- P1：聊天消息卡片、实时状态、dark 跟随、诊断/Toast。
+
+### 来源
+
+- `host/ui/tokens.py`、`host/ui/settings.py::_sync_from_disk`、`host/integrate.py::_pet_watchdog`
+- 日志：上述 `run-20261207-210423.log`；截图目录 `_data/ui-shots/2026-12-07-final/`
+- 参考：`D:\saki\MashiroPet-UI-Console-Kit\starter\theme_forge.py`、`assets/07-palettes.png`
+
+---
 # 开发进展与后续方向（PROGRESS）
 
 > **固定约定（每轮必写）**：每完成一轮改动，在本文件顶部追加一条，至少包含：

@@ -1136,6 +1136,23 @@ class Integration:
             if self._pet_restarts > 3:
                 log.error("[pet] 连续异常退出，停止自动重启；请把 _data/logs/pet-*.err.log 发给开发者")
                 return
+            if self._pet_restarts == 2:
+                # 第二次崩溃通常是刚换的服装/模型把 pet 渲染层打崩（0xC0000005 / LuaJIT）。
+                # 回退到常服，避免“模型直接消失”；用户可从设置/右键重新选。
+                try:
+                    fresh = ConfigManager()
+                    active = str(fresh.get("models.active_costume", "") or "")
+                    models_dir = Path(str(fresh.get("models.models_dir", self.models_dir) or ""))
+                    if not models_dir.is_absolute():
+                        models_dir = _app_root() / models_dir
+                    casual = models_dir / self.character / "casual" / "model.json"
+                    if active and active != "casual" and casual.is_file():
+                        fresh.set("models.active_costume", "casual")
+                        fresh.save()
+                        self.costume = "casual"
+                        log.error("[pet] 连续崩溃，已回退服装 %r → casual（避免模型消失）", active)
+                except Exception:                              # noqa: BLE001
+                    log.warning("[pet] 崩溃回退常服失败（继续按原配置重启）", exc_info=True)
             await asyncio.sleep(2.0)
             if self._stop.is_set():
                 return

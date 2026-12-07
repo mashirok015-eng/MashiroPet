@@ -46,6 +46,8 @@ LIGHT: dict[str, str] = {
     "foreground": "#3D332B",          # 正文
     "muted-foreground": "#766D65",    # 说明 / 时间 / 占位
     "border": "#E5DDD7",              # 1px 边
+    "border-strong": "#D3CAC3",       # hover / 强边
+    "input": "#FFFFFF",               # 输入/下拉底
     "selection": "#F4E5EB",           # hover / 选中底
     # 品牌
     "primary": "#AE4E7F",             # 主按钮 / 选中
@@ -73,6 +75,8 @@ DARK: dict[str, str] = {
     "foreground": "#EDE6E1",
     "muted-foreground": "#A49D97",
     "border": "#362F29",
+    "border-strong": "#49413A",
+    "input": "#1B1612",
     "selection": "#38292F",
     # 品牌
     "primary": "#D281A7",
@@ -305,6 +309,35 @@ QListWidget::item:selected {{
     background-color: {secondary};
     color: {primary};
     font-weight: 600;
+}}
+
+QComboBox {{
+    background-color: {input};
+    color: {foreground};
+    border: 1px solid {border};
+    border-radius: {radius-sm};
+    padding: 4px {space-sm};
+    min-height: 28px;
+}}
+QComboBox:hover {{ border-color: {border-strong}; }}
+QComboBox:focus {{ border-color: {ring}; }}
+QComboBox:disabled {{ color: {muted-foreground}; background-color: {card-muted}; }}
+QComboBox::drop-down {{
+    border: none;
+    width: 22px;
+}}
+QComboBox QAbstractItemView {{
+    background-color: {card};
+    color: {foreground};
+    border: 1px solid {border};
+    padding: {space-xs};
+    outline: none;
+    selection-background-color: {secondary};
+    selection-color: {primary};
+}}
+QComboBox QAbstractItemView::item {{
+    min-height: 26px;
+    padding: 4px {space-sm};
 }}
 
 /* ===== 菜单（托盘/右键）：避免全局正文色落在系统深色菜单上不可读 ===== */

@@ -47,7 +47,7 @@ _APP_ROOT = Path(__file__).resolve().parents[2]
 if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
-from PySide6.QtCore import Qt, Signal                                    # noqa: E402
+from PySide6.QtCore import Qt, QTimer, Signal                       # noqa: E402
 from PySide6.QtWidgets import (                                          # noqa: E402
     QCheckBox,
     QComboBox,
@@ -748,6 +748,12 @@ class SettingsDialog(QDialog):
         self._wire_costume_rescan()
         self._dirty_baseline = self.field_values()
         self._refresh_dirty()
+        # 宠物右键换装/换模型会由 pet 进程直接写 config；设置窗若一直开着，
+        # 需要在不脏时同步磁盘最新值，避免“设置显示常服、实际已是新服装”的冲突。
+        self._external_timer = QTimer(self)
+        self._external_timer.setInterval(1500)
+        self._external_timer.timeout.connect(self._sync_from_disk)
+        self._external_timer.start()
         log.info(
             "[settings] 设置窗已构造（只读打开）：cfg=%s 实现页=%s（共 %d 页）"
             "字段=%d；保存由 UiBridge 事务写盘，本窗自身不写 config.json",
@@ -1121,6 +1127,46 @@ class SettingsDialog(QDialog):
         else:
             self.set_status(CLEAN_TEXT)
 
+    def _sync_from_disk(self) -> None:
+        """设置窗可见且无未保存改动时，同步 pet 菜单写入磁盘的最新配置。
+
+        场景：设置窗打开后，用户右键桌宠换装 → pet 进程写 config.json。
+        旧实现仍显示打开时的快照，用户会误以为设置值才是当前服装。
+        这里只读 ConfigManager（不写），不覆盖用户正在编辑的草稿。
+        """
+        if not self.isVisible() or not self._cfg_path:
+            return
+        try:
+            fresh = ConfigManager(str(self._cfg_path))
+            current = {key: fresh.get(key, DEFAULTS.get(key)) for key in self._fields}
+        except Exception:                                        # noqa: BLE001
+            log.debug("[settings] 外部配置同步读取失败（忽略）", exc_info=True)
+            return
+        external = {key: value for key, value in current.items()
+                    if value != self._initial.get(key)}
+        if not external:
+            return
+        if self._has_unsaved_changes():
+            self.set_status(
+                "检测到宠物菜单已更改；当前有未保存草稿，不会自动覆盖，"
+                "请先取消/保存后重开设置。",
+                tone="warning",
+            )
+            return
+        try:
+            for key, value in external.items():
+                self.set_field_value(key, value)
+        except Exception:                                        # noqa: BLE001
+            log.warning("[settings] 外部配置回填失败（忽略）", exc_info=True)
+            return
+        self._initial.update(external)
+        if "models.active_costume" in external or "models.active_character" in external:
+            self._reload_costume_options()
+        self._dirty_baseline = self.field_values()
+        self._refresh_dirty()
+        self.set_status("已同步宠物菜单中的最新配置", tone="success")
+        log.info("[settings] 已同步外部配置变更：%s", sorted(external))
+
     # -- 草稿：收集 → 校验 → payload --------------------------------------
     def collect_values(self) -> tuple[dict[str, Any], list[str]]:
         """读所有控件 → 规范化（密钥清洗）→ 校验。返回 (values, errors)；errors 非空 = 不提交。"""
@@ -1293,6 +1339,7 @@ class SettingsDialog(QDialog):
         super().reject()
 
     def closeEvent(self, event: Any) -> None:                    # noqa: N802
+        self._external_timer.stop()
         if not self._confirm_discard("关闭"):
             self.set_status(f"{DIRTY_TEXT}（已取消关闭，修改仍在）", tone="warning")
             event.ignore()
