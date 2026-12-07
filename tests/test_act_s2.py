@@ -137,6 +137,11 @@ def test_name_resolution() -> None:
     check_true("thinking 别名命中 nf 组",
                find_motion("thinking", motions) in {"nf01", "nf_left01"})
 
+    # 回归：显式点名不许被「同前缀变体」抢走（242 期：smile02 vs smile02_ingameV2 曾 50/50 随机）
+    variant_motions = ["smile02", "smile02_ingameV2", "smile03"]
+    check_true("exact_name_beats_prefix_variant",
+               all(find_motion("smile02", variant_motions) == "smile02" for _ in range(20)))
+
     exprs = ["default", "smile01", "kime01", "exp_cry01"]
     check("表情精确", find_expression("smile01", exprs), "smile01")
     check("表情去 exp_ 装饰", find_expression("cry01", exprs), "exp_cry01")

@@ -162,6 +162,13 @@ def find_motion(tag: str, motion_names, character: str = "") -> str | None:
         return None
     candidates: tuple[str, ...] = THINKING_ALIASES if tag_low == "thinking" else (tag_low,)
 
+    # 0) 精确名优先：用户/控制台显式点了 smile02，就只能是 smile02。
+    #    否则下面的前缀匹配会把 smile02_ingameV2 也算命中，再 random.choice 二选一
+    #    → 同一套服装的「正常 smile02」有一半概率被播成特殊变体（242 期实测 20/40）。
+    for name in names:
+        if str(name).lower() == tag_low:
+            return name
+
     char_low = str(character or "").lower()
     matches: list[str] = []
     for cand in candidates:

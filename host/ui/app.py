@@ -193,6 +193,22 @@ class UiIntegration(Integration):
             log.exception("[ui] 处理 pet.hit 失败（忽略）")
 
     # -- Integration 钩子（都在 asyncio 线程上被调用）----------------------
+    def _remember_pet_assets(self, payload: dict[str, Any]) -> None:
+        """``pet.ready`` / 换装后重发 ready → 词表更新时让 UI 侧同步（控制台窗开着也刷新）。
+
+        基类在 asyncio 线程写 ``_pet_assets``；Qt 控件只能在主线程碰，所以这里只投一条
+        inbox 事件，由 :meth:`_dispatch` 在主线程重新注入 ``set_assets``。
+
+        为什么必须做：旧实现只在「打开控制台」时注入词表。换装后控制台仍显示上一套的
+        动作名，用户点 ``smile02`` 实际发的是旧模型的标签，pet 侧按当前模型模糊解析，
+        就可能播成 ``smile02_ingameV2`` 之类的变体（242 期实测）。
+        """
+        super()._remember_pet_assets(payload)
+        try:
+            self.inbox.put({"k": "pet_assets"})
+        except Exception:                                          # noqa: BLE001
+            log.debug("[ui] 投递 pet_assets 刷新事件失败（忽略）", exc_info=True)
+
     def _on_pet_menu(self, action: str) -> None:
         """``pet.menu``（契约 v3 / D-060）→ 投递 UI 事件（Qt 线程只收 inbox）。
 
@@ -1193,6 +1209,16 @@ class UiBridge:
                     log.debug("[ui] 新聊天后刷新记忆库窗失败（忽略）", exc_info=True)
         elif kind == "ui_ready":
             pass                                    # 由 _pump 的 ready 检测统一播报
+        elif kind == "pet_assets":
+            # pet.ready / 换装后重发 ready：控制台窗开着就重注入词表。
+            # 否则用户会拿上一套服装的动作名去点当前模型（实测会把 smile02 点成 ingameV2）。
+            dlg = self._console_dialog
+            if dlg is not None:
+                try:
+                    dlg.set_assets(self._console_assets())
+                    log.info("[ui] 模型词表已更新 → 控制台动作/表情已刷新")
+                except Exception:                                  # noqa: BLE001
+                    log.debug("[ui] 刷新控制台词表失败（忽略）", exc_info=True)
         elif kind == "open_chat":
             reason = str(event.get("reason") or "")
             log.info("[ui] 收到「打开聊天窗」事件（%s）→ 转成用户动作路径", reason or "-")

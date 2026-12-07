@@ -916,6 +916,10 @@ class SettingsDialog(QDialog):
                                           self._initial.get("models.models_dir"))
                 editor, getter, setter = _build_editor(field, costume_choices=choices)
                 self._costume_combo = editor                    # type: ignore[assignment]
+                # 让「下拉到底扫到几套」可复核：用户报「少了几套」时，先看这条日志与 tooltip
+                log.info("[settings] 服装下拉初始化：character=%r models_dir=%r 选项=%d",
+                         self._initial.get("models.active_character"),
+                         self._initial.get("models.models_dir"), len(choices))
             else:
                 editor, getter, setter = _build_editor(field)
             binder = _Binder(field, editor, getter, setter)
@@ -1168,7 +1172,8 @@ class SettingsDialog(QDialog):
             log.warning("[settings] 外部配置回填失败（忽略）", exc_info=True)
             return
         self._initial.update(external)
-        if "models.active_costume" in external or "models.active_character" in external:
+        if ("models.active_costume" in external or "models.active_character" in external
+                or "models.models_dir" in external):
             self._reload_costume_options()
         self._dirty_baseline = self.field_values()
         self._refresh_dirty()

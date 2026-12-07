@@ -1,3 +1,48 @@
+## 2026-12-07 · 修控制台动作错播（smile02 被 ingameV2 抢）+ 换装后词表不刷新
+
+**commit**：本轮 `fix(pet/ui): 显式动作名优先 + 换装后刷新控制台词表`
+
+### 用户报告
+
+1. 设置里的服装切换没弄完，只有右键菜单是完整 71 套；
+2. 「242 期 点亮于圣夜的咏叹调」下，控制台选 smile02 播的不是 smile02——该服装的 smile02
+   是特殊动作，怀疑控制台动作名与服装包不对应。
+
+### 根因（第 2 条，已实测复现）
+
+- `pet/act.py::find_motion` 的**前缀匹配**把 `smile02_ingameV2` 也算成 `smile02` 的命中，
+  再 `random.choice` 二选一：40 次里 **20 次 smile02、20 次 smile02_ingameV2**。
+- 控制台词表只在**打开窗口**时注入；换装后不刷新 → 用户点的是上一套的动作名，
+  pet 按当前模型模糊解析，进一步放大错播。
+
+### 修复
+
+- `pet/act.py`：`find_motion` 新增**第 0 级「精确名优先」**——显式点名 `smile02` 就只返回 `smile02`，
+  不再进入前缀/随机分支。
+- `host/ui/app.py`：`UiIntegration._remember_pet_assets` 覆写，基类更新快照后向 inbox 投
+  `pet_assets`；`_dispatch` 在主线程重注入控制台词表（Qt 只在主线程碰）。
+- `host/ui/settings.py`：服装下拉初始化打 `[settings] 服装下拉初始化：… 选项=N` info 日志（便于复核「少了几套」）；
+  外部配置同步的重扫条件补 `models.models_dir`。
+
+### 验证
+
+- 复现脚本 `_data/probe-motion.py`：修复前 40 次 `smile02:20 / ingameV2:20`；修复后 **40/40 smile02**。
+- 单测：`test_act_s2` ALL PASS（+1 条 exact 优先）、`test_console_v110` **53 项**（+3 条词表刷新）、
+  `test_settings_costume_combo` 32 项。
+- 全量：**63/63 PASS**（`_data/round6-regression.md`，146.9s）。
+
+### 未复现 / 待用户
+
+- 「设置下拉少于 71 套」在源码路径上**未能复现**：`costume_options()` 与 `list_costume_entries()`
+  都是 71/71，`test_settings_costume_combo` 也全绿。需要用户提供设置页 tooltip 的
+  「数据来源：…（N 套带 model.json 的目录）」或 run 日志里的
+  `[settings] 服装下拉初始化：… 选项=N`，才能定位是其运行版本/配置路径问题还是别的。
+
+### 下一步
+
+- 预览包未重建；要实机验证需重新 stage（`dist/eval/MashiroPet-<版本>`）。
+
+---
 ## 2026-12-07 · 发版流程补两步（九维现状 + dist/eval 解压）
 
 **commit**：本轮 `docs: 发版流程补九维现状与 dist/eval 冒烟`

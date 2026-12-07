@@ -523,6 +523,36 @@ def _click_chat_console(chat) -> bool:
     return True
 
 
+def test_pet_assets_event_refreshes_console() -> None:
+    """换装/重连后 ``pet.ready`` 重发 → UI 侧必须投递 ``pet_assets`` 事件。
+
+    旧实现只在打开控制台时注入词表：换装后控制台仍显示上一套的动作名，
+    用户点 ``smile02`` 发的是旧模型的标签，pet 按当前模型模糊解析就可能播成
+    ``smile02_ingameV2``（242 期实测 20/40）。
+    """
+    from shared.loopbridge import Mailbox
+    from host.ui.app import UiIntegration
+
+    box = Mailbox()
+    inst = UiIntegration.__new__(UiIntegration)
+    inst.inbox = box
+    inst._pet_assets = {"motion_names": [], "expression_names": []}
+    inst._remember_pet_assets({
+        "motion_names": ["smile01", "smile02"],
+        "expression_names": ["smile01"],
+    })
+
+    events = [e for e in box.drain() if isinstance(e, dict)]
+    kinds = [str(e.get("k") or "") for e in events]
+    check("pet_assets_event_posted_on_ready", "pet_assets" in kinds, f"events={kinds}")
+    check("pet_assets_event_is_ping_only",
+          all(set(e) == {"k"} for e in events),
+          "只通知刷新，数据由主线程从 pet_assets() 重读（不在 asyncio 线程碰 Qt）")
+    check("pet_assets_snapshot_updated_before_ping",
+          inst.pet_assets()["motion_names"] == ["smile01", "smile02"],
+          f"motions={inst.pet_assets()['motion_names']}")
+
+
 def main() -> int:
     print("v1.1.0 控制台验收（offscreen）")
     print("=" * 66)
@@ -531,6 +561,7 @@ def main() -> int:
     test_console_selection_emits_preview()
     test_integration_preview_and_restore()
     test_pet_ready_assets_snapshot()
+    test_pet_assets_event_refreshes_console()
     test_ui_bridge_console_wiring()
     passed = sum(1 for ok, _n, _d in _RESULTS if ok)
     total = len(_RESULTS)
