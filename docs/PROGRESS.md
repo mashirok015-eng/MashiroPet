@@ -1,3 +1,45 @@
+## 2026-12-07 · Live2D 74 套补齐 + 下载器指南
+
+**commit**：`82022f8`
+
+### 根因
+
+Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `general` base。
+项目此前只有 71 套；缺 `event_266_story_01`、`live_event_340_ur`、`live_event_345_sr`。
+340/345 下载器日志显示 2026-12-01 `context deadline exceeded`，只落盘 21 个文件（缺 expressions/motions）。
+
+### 修复
+
+- 从下载器完整缓存复制 `event_266_story_01`；
+- 按 Bestdori `buildData.asset` 补齐 340/345（model/physics/textures/motions/expressions），生成 `model.json`；
+- `resources/models_patched/mashiro` 现 **74 套**；`load_manifest` 三套均通过（340:35/12，345:33/12，266:33/11）。
+- `resources/outfit.json` 补三条显示名：
+  - `event_266_story_01` → 266期 故事1
+  - `live_event_340_ur` → 340期 挑战钓水球！（日文标题意译）
+  - `live_event_345_sr` → 345期 让光辉绽放于天空（日文标题意译）
+- 新增 **`docs/LIVE2D-DOWNLOADER-GUIDE.md`**：下载器路径、TUI 操作、输出目录、复制到项目、校验、重试/超时、打包注意。
+- 打包：`dist/Live2D-Downloader-Guide-20261207.zip`（指南 + README，含下载器路径）。
+
+### 说明
+
+- 下载器实际路径：`D:\bestdori-live2d-downloader_v1.4.0_Windows_x86_64\bestdori-live2d-downloader.exe`；
+  用户截图里的 `D:\bestdori-live2d-download` 当前不存在。
+- 340/345 的中文名是意译（Bestdori 接口只给日文），有官方译名可直接改 `outfit.json`。
+- 当前 `dist/eval/MashiroPet-1.2.0-ui-preview5` 仍是旧 71 套；模型包/预览包需要重打才会带 74 套。
+
+### 下一步
+
+- 用 `tools/pack.py` 重打 74 套 modelpkg + manifest，再重打 preview 包；
+- 或先按指南手工补下载。
+
+### 来源
+
+- Bestdori 资源树：`live2d/chara/026_*`（75 个，74 服装 + general）
+- 下载器：`D:\bestdori-live2d-downloader_v1.4.0_Windows_x86_64`
+- 日志：`logs/2026-12-01.log`（340/345 timeout）
+- 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
+
+---
 ## 2026-12-07 · 修控制台动作错播（smile02 被 ingameV2 抢）+ 换装后词表不刷新
 
 **commit**：本轮 `fix(pet/ui): 显式动作名优先 + 换装后刷新控制台词表`
