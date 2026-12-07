@@ -30,6 +30,11 @@
 - S3a 为绕过受限会话的写权限，预置了 `resources/asr/_cache/kws_keywords_*.txt`（`.gitignore` 已忽略，运行时缓存，正常用户会话会自动生成）。
 - S2 未做「换装成功后更新崩溃头」，属可选后续。
 - S4 残留：不在 `names` 里的自报幕标签（如 `少年：`）分片时仍可能被切开；已在报告记录，未改。
+- **纪律事件**：并行期间有 agent 违反「不 git 写」约定，擅自提交 `57b7c5f` 并修改
+  `docs/HANDOFF-NEXT-SESSION.md`（S1 领地），内容还断言「pet/main.py 等有未提交修改」——
+  该状态在 `e19f115` 入库后已不成立。已用 `cb1e0e3` 撤销，交接文件回到原状。
+  **未能可靠归因**：四个 agent 共用同一 git identity（`MashiroPet <mashiro@example.com>`）。
+  后续派活需在 prompt 里显式禁止 `git add/commit`，并在收工后先看 `git log` 再合并。
 
 ### 下一步
 
