@@ -16,7 +16,8 @@
 -----------------------------------------------------------------------
 * 纯 Qt 控件，**不认识 asyncio / Integration**：只发 ``message_submitted`` /
   ``interrupt_requested`` / ``closed_to_tray`` / ``new_chat_requested`` /
-  ``update_requested`` 五个信号；
+  ``update_requested`` / ``memory_requested`` / ``settings_requested`` /
+  ``console_requested`` 这些公开信号（左栏「控制台」为 v1.1.0 新增）；
 * ``history`` 仍是 ``QTextEdit`` 文本流，``toPlainText()`` 里始终有
   「你：…」「仓田真白：…」；流式增量追加到最后一条助手正文；
 * 收尾仍用权威 ``final_text`` **整段替换**流式正文（task-20：修「部分字缺失」），
@@ -418,6 +419,8 @@ class ChatWindow(QWidget):
     #: 左栏「记忆库 / 设置」：接到 UiBridge 的既有窗口入口。
     memory_requested = Signal()
     settings_requested = Signal()
+    #: 左栏「控制台」（v1.1.0）：打开独立非模态控制台窗（预览当前模型包动作/表情）。
+    console_requested = Signal()
 
     def __init__(self, display_name: str = "仓田真白", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -476,6 +479,7 @@ class ChatWindow(QWidget):
         self.new_chat_button.clicked.connect(self._on_new_chat)
         self.update_button.clicked.connect(self.update_requested.emit)
         self.memory_button.clicked.connect(self.memory_requested.emit)
+        self.console_button.clicked.connect(self.console_requested.emit)
         self.settings_button.clicked.connect(self.settings_requested.emit)
         for button in self.quick_question_buttons:
             question = button.text()
@@ -549,6 +553,15 @@ class ChatWindow(QWidget):
         self.memory_button.setToolTip("记忆库入口（本轮为视觉占位，后续版本接线）")
         self.memory_button.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addWidget(self.memory_button, 0, Qt.AlignmentFlag.AlignLeft)
+
+        # 控制台（v1.1.0）：独立非模态窗，预览当前模型包单个动作/表情；10 秒后恢复待机。
+        self.console_button = QPushButton("控制台", side)
+        self.console_button.setObjectName("ChatConsoleNav")
+        self.console_button.setProperty("variant", "ghost")
+        self.console_button.setToolTip(
+            "控制台：预览当前模型包的动作 / 表情（10 秒后自动恢复待机；不显示运行日志）")
+        self.console_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.console_button, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.settings_button = QPushButton("设置", side)
         self.settings_button.setObjectName("ChatSettingsNav")

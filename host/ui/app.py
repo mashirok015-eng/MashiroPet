@@ -591,6 +591,8 @@ class UiBridge:
         self._settings_dialog: Any = None
         #: 记忆库窗（记忆库 v0 / task-7）：非模态单例；关窗只隐藏，下次显示并刷新。
         self._memory_dialog: Any = None
+        #: 控制台窗（v1.1.0）：非模态单例；关窗只隐藏，下次重新注入当前 assets 再显示。
+        self._console_dialog: Any = None
         #: 记忆库查询的请求序号（防旧结果覆盖新结果；Qt 线程只递增）
         self._memory_req_seq = 0
         self._memory_last_snapshot_req = ""
@@ -631,6 +633,8 @@ class UiBridge:
         self.chat.update_requested.connect(self.on_check_update)
         self.chat.memory_requested.connect(self.open_memory)
         self.chat.settings_requested.connect(self.open_settings)
+        # 控制台（v1.1.0）：独立非模态窗；预览/恢复都经 asyncio 线程的 Integration。
+        self.chat.console_requested.connect(self.open_console)
         # 记忆库 v0 辅助入口（task-7）：托盘「记忆库…」（聊天窗按钮见 progress-S6m 待办：
         # 本轮已试做但因 test_ui_s6 的 UiBridge.run offscreen 用例既有偶发不稳定而回滚，单独复验后再加）。
         self.tray.open_chat_requested.connect(self.on_open_chat)
@@ -704,6 +708,86 @@ class UiBridge:
         except Exception:                         # noqa: BLE001
             log.debug("设置保存成功提示写入聊天窗失败", exc_info=True)
         return True
+
+    # ------------------------------------------------------------------ #
+    # 控制台（v1.1.0）：非模态单例；预览/恢复全部投递到 asyncio 线程
+    # ------------------------------------------------------------------ #
+    def _console_assets(self) -> dict[str, list[str]]:
+        """当前模型包的动作/表情词表（``Integration.pet_assets()`` 的 Qt 线程只读副本）。"""
+        integration = self.integration
+        getter = getattr(integration, "pet_assets", None)
+        if callable(getter):
+            try:
+                data = getter()
+                if isinstance(data, dict):
+                    def _names(key: str) -> list[str]:
+                        raw = data.get(key)
+                        if not isinstance(raw, (list, tuple)):
+                            return []
+                        return [str(name) for name in raw if str(name)]
+
+                    return {
+                        "motion_names": _names("motion_names"),
+                        "expression_names": _names("expression_names"),
+                    }
+            except Exception:                                  # noqa: BLE001
+                log.debug("[ui] 读取控制台 assets 失败（注入空列表）", exc_info=True)
+        return {"motion_names": [], "expression_names": []}
+
+    def open_console(self) -> None:
+        """聊天窗左栏「控制台」→ 非模态打开控制台窗（单例，显示前重新注入 assets）。
+
+        * 已打开：刷新词表并**带到最前**，不重复创建；
+        * 已关闭（隐藏）：复用同一窗口，重新注入当前模型包词表再显示；
+        * 首次：``open_console_window(assets, activate=True)`` + 接线；
+        * 窗口本身**不显示运行日志**，只有一行用户级状态。
+        """
+        assets = self._console_assets()
+        dlg = self._console_dialog
+        if dlg is not None:
+            try:
+                dlg.set_assets(assets)
+                if dlg.isVisible():
+                    self._bring_to_front(dlg, "控制台（已打开）")
+                    log.info("[ui] 控制台窗已打开 → 刷新词表并带到最前（不重复创建）")
+                else:
+                    self._bring_to_front(dlg, "控制台（重新打开）")
+                    log.info("[ui] 控制台窗重新打开 → 已注入当前模型包词表")
+                return
+            except Exception:                                  # noqa: BLE001
+                log.debug("[ui] 复用控制台窗失败（将新建）", exc_info=True)
+        from host.ui.console import open_console_window
+
+        try:
+            dlg = open_console_window(assets, parent=self.chat, activate=True)
+        except Exception:                                      # noqa: BLE001
+            log.exception("[ui] 打开控制台窗失败（不影响聊天/语音）")
+            return
+        dlg.preview_requested.connect(self.on_console_preview)
+        dlg.closed_to_host.connect(self.on_console_hidden)
+        self._console_dialog = dlg
+        self._bring_to_front(dlg, "控制台（首次打开）")
+        log.info("[ui] 用户动作 → 打开控制台窗（动作 %d / 表情 %d；非模态；不显示运行日志）",
+                 len(assets.get("motion_names") or []),
+                 len(assets.get("expression_names") or []))
+
+    def on_console_preview(self, kind: str, tag: str) -> None:
+        """控制台选中动作/表情 → ``Integration.preview``（asyncio 线程，10s 后恢复待机）。"""
+        log.info("[ui] 控制台选择预览：kind=%s tag=%r → asyncio pet.preview", kind, tag)
+        if (self.integration is None or self.loop_thread is None
+                or not getattr(self.loop_thread, "running", False)):
+            log.warning("[ui] 控制台预览：asyncio 线程未运行 → 忽略（不阻塞 Qt 线程）")
+            return
+        self._submit_coro(self.integration.preview(str(kind), str(tag)), "console_preview")
+
+    def on_console_hidden(self) -> None:
+        """关闭控制台 → 取消 10s 计时并**立即恢复待机**（经 asyncio 线程）。"""
+        log.info("[ui] 控制台窗关闭 → 立即恢复待机（取消 10s 计时；UI 不显示错误栈）")
+        if (self.integration is None or self.loop_thread is None
+                or not getattr(self.loop_thread, "running", False)):
+            log.debug("[ui] 控制台关闭：asyncio 线程未运行 → 无需恢复")
+            return
+        self._submit_coro(self.integration.stop_preview(), "console_stop_preview")
 
     # ------------------------------------------------------------------ #
     # 记忆库（记忆库 v0 / task-7）：非模态只读窗；DB 查询全部经 asyncio 线程

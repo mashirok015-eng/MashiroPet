@@ -35,6 +35,7 @@ payload 结构（version=1；接线侧按此消费）::
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from collections.abc import Callable, Mapping
@@ -71,6 +72,7 @@ from PySide6.QtWidgets import (                                          # noqa:
 
 from host.ui.tokens import SPACING                                       # noqa: E402
 from shared.config import DEFAULTS, ConfigManager                        # noqa: E402
+from shared.paths import resolve as resolve_path                         # noqa: E402
 
 log = logging.getLogger("host.ui.settings")
 
@@ -78,12 +80,17 @@ __all__ = [
     "FIELD_KINDS",
     "PAGES",
     "PENDING_DECISIONS",
+    "COSTUME_MISSING_SUFFIX",
+    "OUTFIT_LABELS_PATH",
     "Page",
     "Field",
     "SettingsDialog",
     "open_settings",
     "dotted_get",
     "clean_secret",
+    "costume_options",
+    "load_costume_labels",
+    "scan_costume_slugs",
     "key_sanity",
     "validate_hotkey",
     "validate_values",
@@ -151,7 +158,14 @@ PENDING_DECISIONS: tuple[dict[str, str], ...] = (
 # --------------------------------------------------------------------------- #
 # 字段 schema
 # --------------------------------------------------------------------------- #
-FIELD_KINDS = ("str", "secret", "int", "float", "bool", "choice", "multiline")
+FIELD_KINDS = ("str", "secret", "int", "float", "bool", "choice", "costume", "multiline")
+
+#: 服装显示名来源（相对 app 根；缺失/坏文件/没有该角色都回落 slug）
+OUTFIT_LABELS_PATH = "resources/outfit.json"
+
+#: 配置值不在「本机扫描到的服装列表」里时，下拉里保留项的显示后缀。
+#: 语义：**保留原值**（不是静默改成第一套），保存时也仍写原 slug。
+COSTUME_MISSING_SUFFIX = "（本机未找到，保留原值）"
 
 #: 与 host/voice/service_listen.py::ASR_BACKEND_KINDS 保持一致（有意拷贝：UI 不 import 语音大模块）
 ASR_BACKENDS = ("sensevoice", "faster-whisper", "stub")
@@ -209,8 +223,10 @@ PAGES: tuple[Page, ...] = (
                   help="prompt 里她怎么称呼你。必填（她需要知道在跟谁说话）。"),
             Field("models.active_character", "角色", "str", section="模型", placeholder="mashiro",
                   help="对应 resources/characters/<角色>/{A_*.md,soul.md}。"),
-            Field("models.active_costume", "服装", "str", placeholder="casual_winter-2023",
-                  help="Cubism 2.1 模型目录名。"),
+            Field("models.active_costume", "服装", "costume",
+                  help="下拉列出 <模型根目录>/<角色>/ 下带 model.json 的服装目录（目录名即 slug）；"
+                       "显示名取 resources/outfit.json，缺失回落 slug。当前值不在本机列表时"
+                       "保留原值并标注，不会静默改成别的服装。"),
             Field("models.model_path", "模型路径（可空）", "str", placeholder="空 = 按角色/服装自动拼",
                   help="也可填 .zst::包内路径。"),
             Field("models.models_dir", "模型根目录", "str",
@@ -363,7 +379,7 @@ def validate_hotkey(value: Any) -> list[str]:
 def _validate_field(field: Field, value: Any) -> list[str]:
     """单字段校验（类型/必填/URL/热键）。**只校验，不改值**。"""
     errors: list[str] = []
-    if field.kind in ("str", "secret", "multiline"):
+    if field.kind in ("str", "secret", "multiline", "costume"):
         text = str(value or "")
         if field.required and not text.strip():
             errors.append(f"{field.key} 不能为空")
@@ -405,6 +421,82 @@ def validate_values(values: Mapping[str, Any]) -> list[str]:
     if why:
         errors.append(f"brain.api_key：{why}")
     return errors
+
+
+# --------------------------------------------------------------------------- #
+# 服装下拉的数据源（只读、容错；扫描失败不阻塞设置窗打开）
+# --------------------------------------------------------------------------- #
+def load_costume_labels(character: Any, outfit_path: str | None = None) -> dict[str, str]:
+    """读 ``outfit.json`` 里某个角色的 ``slug → 中文名``（按角色分组）。
+
+    只读、容错：文件缺失 / JSON 坏 / 没有该角色 / 字段类型不对 → 返回 ``{}``
+    （下拉回落显示 slug，不抛异常）。参数 ``outfit_path=None`` 时用模块常量
+    :data:`OUTFIT_LABELS_PATH`（测试可 monkeypatch 模块常量指向临时文件）。
+    """
+    raw_path = Path(outfit_path if outfit_path is not None else OUTFIT_LABELS_PATH)
+    try:
+        path = raw_path if raw_path.is_absolute() else resolve_path(raw_path)
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        log.warning("[settings] 服装标签文件不存在：%s（下拉回落显示 slug）", raw_path)
+        return {}
+    except Exception:                                        # noqa: BLE001
+        log.warning("[settings] 读取服装标签文件失败：%s（下拉回落显示 slug）", raw_path,
+                    exc_info=True)
+        return {}
+    characters = raw.get("characters") if isinstance(raw, dict) else None
+    node = characters.get(str(character)) if isinstance(characters, dict) else None
+    costumes = node.get("costumes") if isinstance(node, dict) else None
+    if not isinstance(costumes, dict):
+        return {}
+    return {
+        str(slug): str(label)
+        for slug, label in costumes.items()
+        if isinstance(slug, str) and isinstance(label, str)
+    }
+
+
+def scan_costume_slugs(character: Any, models_dir: Any = None) -> list[str]:
+    """列出 ``<models_dir>/<character>/`` 下**带 model.json 的服装目录名**（slug），按名字排序。
+
+    * 目录名即换装身份；显示名由 :func:`load_costume_labels` 提供，缺失回落 slug；
+    * 跟随 symlink / Windows junction（本仓库大量服装是指向 ``dig/models`` 的联接）；
+    * 目录不存在 / 不可读 / 扫描出错 → 返回空列表（**不抛**：设置窗要能降级打开）。
+    """
+    character = str(character or "").strip()
+    if not character:
+        return []
+    base_value = str(models_dir or "").strip() or str(
+        dotted_get(DEFAULTS, "models.models_dir", "") or "")
+    try:
+        base = resolve_path(base_value)
+        character_dir = base / character
+        if not character_dir.is_dir():
+            return []
+        entries = sorted(character_dir.iterdir(), key=lambda p: p.name.lower())
+    except Exception:                                        # noqa: BLE001
+        log.warning("[settings] 扫描服装目录失败：models_dir=%r character=%r（下拉为空）",
+                    models_dir, character, exc_info=True)
+        return []
+    slugs: list[str] = []
+    for entry in entries:
+        try:
+            if entry.is_dir() and (entry / "model.json").is_file():
+                slugs.append(entry.name)
+        except OSError:
+            continue
+    return slugs
+
+
+def costume_options(character: Any, models_dir: Any,
+                    outfit_path: str | None = None) -> list[tuple[str, str]]:
+    """服装下拉选项：``[(slug, 显示名), ...]``；显示名缺失/为空/与 slug 相同都回落 slug。"""
+    labels = load_costume_labels(character, outfit_path)
+    options: list[tuple[str, str]] = []
+    for slug in scan_costume_slugs(character, models_dir):
+        label = labels.get(slug, "").strip()
+        options.append((slug, label if label and label != slug else slug))
+    return options
 
 
 # --------------------------------------------------------------------------- #
@@ -457,7 +549,68 @@ class _Binder:
                         exc_info=True)
 
 
-def _build_editor(field: Field) -> tuple[QWidget, Callable[[], Any], Callable[[Any], None]]:
+def _costume_value(combo: QComboBox) -> str:
+    """下拉当前值 = item 的 ``UserRole`` 数据（slug）；无选中项 = 空串。"""
+    data = combo.currentData()
+    return "" if data is None else str(data)
+
+
+def _costume_unknown_label(slug: str) -> str:
+    return f"{slug}{COSTUME_MISSING_SUFFIX}"
+
+
+def _add_costume_item(combo: QComboBox, slug: str, label: str, *, missing: bool = False) -> int:
+    """加一项：显示 ``label``，数据存 ``slug``；tooltip 同时给出 slug，便于核对配置。"""
+    combo.addItem(label, slug)
+    index = combo.count() - 1
+    if missing:
+        tip = (f"配置值 {slug!r} 不在本机扫描到的服装目录里（目录不存在/已改名/模型未下载）。"
+               "保留原值，保存时仍写这个 slug；选别的项才会改。")
+    else:
+        tip = f"{label}（slug={slug}）"
+    combo.setItemData(index, tip, Qt.ItemDataRole.ToolTipRole)
+    return index
+
+
+def _populate_costume_combo(combo: QComboBox, options: list[tuple[str, str]],
+                            current: Any) -> None:
+    """重建下拉：列 ``options``，并尽量选中 ``current``；不在列表则**保留原值**为额外一项。
+
+    ``blockSignals`` 包住重建过程：切角色/改模型根目录触发的重扫不应被当成用户编辑。
+    """
+    combo.blockSignals(True)
+    try:
+        combo.clear()
+        for slug, label in options:
+            _add_costume_item(combo, slug, label)
+        target = str(current or "").strip()
+        if not target:
+            combo.setCurrentIndex(-1)          # 不自动选第一套（避免静默改配置）
+            return
+        index = combo.findData(target)
+        if index < 0:
+            index = _add_costume_item(combo, target, _costume_unknown_label(target),
+                                      missing=True)
+        combo.setCurrentIndex(index)
+    finally:
+        combo.blockSignals(False)
+
+
+def _select_costume(combo: QComboBox, value: Any) -> None:
+    """把下拉选中到 ``value``；列表里没有就动态补一项保留（兼容手改过的配置值）。"""
+    target = "" if value is None else str(value).strip()
+    if not target:
+        combo.setCurrentIndex(-1)
+        return
+    index = combo.findData(target)
+    if index < 0:
+        index = _add_costume_item(combo, target, _costume_unknown_label(target), missing=True)
+    combo.setCurrentIndex(index)
+
+
+def _build_editor(field: Field, *,
+                  costume_choices: Optional[list[tuple[str, str]]] = None,
+                  ) -> tuple[QWidget, Callable[[], Any], Callable[[Any], None]]:
     """按 kind 造控件，返回 (widget, getter, setter)。"""
     if field.kind == "bool":
         box = QCheckBox(f"{field.label}（需重启）" if field.needs_restart else field.label)
@@ -495,6 +648,17 @@ def _build_editor(field: Field) -> tuple[QWidget, Callable[[], Any], Callable[[A
                 combo.setCurrentIndex(index)
 
         return combo, (lambda: str(combo.currentText())), _set_choice
+
+    if field.kind == "costume":
+        # 选项来自 <models_dir>/<active_character>/ 的扫描结果（由 _build_page 现扫现传）；
+        # 显示中文名、用户数据存 slug —— 下拉显示名与配置值解耦。
+        combo = QComboBox()
+        combo.setObjectName("SettingsCostumeCombo")
+        combo.setPlaceholderText("（未设置；点开选择服装）")
+        _populate_costume_combo(combo, list(costume_choices or []), "")
+        return (combo,
+                (lambda: _costume_value(combo)),
+                (lambda value: _select_costume(combo, value)))
 
     if field.kind == "secret":
         row = _SecretRow(field)
@@ -573,12 +737,15 @@ class SettingsDialog(QDialog):
         self._probe_button: Optional[QPushButton] = None
         self._probe_result: Optional[QLabel] = None
         self._status: Optional[QLabel] = None
+        #: 服装下拉（唯一一个 kind=costume 字段）；切角色/改模型根目录时就地重扫
+        self._costume_combo: Optional[QComboBox] = None
 
         for key in self._fields:
             self._initial[key] = self._read_cfg(key)
 
         self._build_ui()
         self._wire_dirty_tracking()
+        self._wire_costume_rescan()
         self._dirty_baseline = self.field_values()
         self._refresh_dirty()
         log.info(
@@ -729,7 +896,14 @@ class SettingsDialog(QDialog):
                 section = QLabel(current_section)
                 section.setProperty("role", "h3")
                 form.addRow(section)
-            editor, getter, setter = _build_editor(field)
+            if field.kind == "costume":
+                # 服装下拉的选项来自「当前配置的模型根目录 + 角色」的现扫结果
+                choices = costume_options(self._initial.get("models.active_character"),
+                                          self._initial.get("models.models_dir"))
+                editor, getter, setter = _build_editor(field, costume_choices=choices)
+                self._costume_combo = editor                    # type: ignore[assignment]
+            else:
+                editor, getter, setter = _build_editor(field)
             binder = _Binder(field, editor, getter, setter)
             self._binders[field.key] = binder
             self._page_fields.setdefault(page.key, []).append(field.key)
@@ -751,6 +925,8 @@ class SettingsDialog(QDialog):
                     hint.setWordWrap(True)
                     form.addRow("", hint)
             binder.set_value(self._initial[field.key])
+            if field.kind == "costume":
+                self._refresh_costume_tooltip()
         scroll.setWidget(host)
         outer.addWidget(scroll, 1)
 
@@ -856,6 +1032,9 @@ class SettingsDialog(QDialog):
                     widget.valueChanged.connect(self._on_edited)
                 elif kind == "choice":
                     widget.currentTextChanged.connect(self._on_edited)
+                elif kind == "costume":
+                    # 用 index 而不是 text：outfit.json 允许同角色两套同名标签（如 aya「联动」）
+                    widget.currentIndexChanged.connect(self._on_edited)
                 elif kind == "multiline":
                     widget.textChanged.connect(self._on_edited)
                 else:
@@ -865,6 +1044,64 @@ class SettingsDialog(QDialog):
 
     def _on_edited(self, *_args: Any) -> None:
         self._refresh_dirty()
+
+    # -- 服装下拉：数据来源 / 切角色后重扫 ---------------------------------
+    def _costume_tooltip(self, character: Any, models_dir: Any, count: int) -> str:
+        base = str(models_dir or "").strip() or str(
+            dotted_get(DEFAULTS, "models.models_dir", "") or "")
+        char = str(character or "").strip() or "（未设置角色）"
+        source = f"{base}/{char}/"
+        if count <= 0:
+            return (f"未在 {source} 找到带 model.json 的服装目录（目录不存在 / 为空 / 扫描失败）"
+                    "→ 下拉为空；当前值会保留，不阻塞打开与保存。")
+        return (f"数据来源：{source}（{count} 套带 model.json 的目录）。显示名来自 "
+                f"{OUTFIT_LABELS_PATH}，缺失回落 slug；当前值不在列表时保留原值并标注。")
+
+    def _refresh_costume_tooltip(self) -> None:
+        combo = self._costume_combo
+        if combo is None:
+            return
+        character = self._current_field_or_initial("models.active_character")
+        models_dir = self._current_field_or_initial("models.models_dir")
+        # 只数「本机扫描到的」选项（末尾可能有一个保留当前值的额外项）
+        options = costume_options(character, models_dir)
+        combo.setToolTip(self._costume_tooltip(character, models_dir, len(options)))
+
+    def _current_field_or_initial(self, key: str) -> Any:
+        binder = self._binders.get(key)
+        if binder is not None:
+            try:
+                return binder.value()
+            except Exception:                                # noqa: BLE001
+                pass
+        return self._initial.get(key)
+
+    def _reload_costume_options(self, *_args: Any) -> None:
+        """切角色 / 改模型根目录后重扫服装下拉：保留当前值（不在新列表则标注保留）。"""
+        combo = self._costume_combo
+        if combo is None:
+            return
+        current = _costume_value(combo)
+        character = self._current_field_or_initial("models.active_character")
+        models_dir = self._current_field_or_initial("models.models_dir")
+        options = costume_options(character, models_dir)
+        _populate_costume_combo(combo, options, current)
+        combo.setToolTip(self._costume_tooltip(character, models_dir, len(options)))
+        log.debug("[settings] 重扫服装下拉：character=%r models_dir=%r 选项=%d 保留当前=%r",
+                  character, models_dir, len(options), current)
+
+    def _wire_costume_rescan(self) -> None:
+        """角色 / 模型根目录一改就重扫服装列表（重扫本身不改服装值）。"""
+        for key in ("models.active_character", "models.models_dir"):
+            binder = self._binders.get(key)
+            widget = getattr(binder, "widget", None)
+            signal = getattr(widget, "textChanged", None)
+            if signal is None:
+                continue
+            try:
+                signal.connect(self._reload_costume_options)
+            except Exception:                                # noqa: BLE001
+                log.warning("[settings] 服装下拉重扫接线失败：key=%s", key, exc_info=True)
 
     def _has_unsaved_changes(self) -> bool:
         """控件当前值是否与「编辑基线」不同（基线 = 打开时/上次保存成功的控件值）。"""
@@ -971,6 +1208,9 @@ class SettingsDialog(QDialog):
             return
         for key in self._page_fields.get(page_key, []):
             self._binders[key].set_value(dotted_get(DEFAULTS, key))
+        if page_key == "character" and self._costume_combo is not None:
+            # 角色/模型根目录可能刚被重置 → 选项已随 textChanged 重扫；同步 tooltip
+            self._refresh_costume_tooltip()
         self._refresh_dirty()
         tail = DIRTY_TEXT if self._dirty else CLEAN_TEXT
         self.set_status(f"已恢复「{page.title}」默认值（{tail}；点「保存」才写盘）",

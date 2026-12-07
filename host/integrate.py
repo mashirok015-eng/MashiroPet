@@ -90,13 +90,21 @@ from shared.events import (                                   # noqa: E402
 
 log = logging.getLogger("host.integrate")
 
-__all__ = ["Integration"]
+__all__ = ["Integration", "PREVIEW_RESTORE_EXPRESSION", "PREVIEW_RESTORE_MOTION",
+           "PREVIEW_RESTORE_SECONDS"]
 
 #: 命令行里退出聊天 / 结束会话的词（与 ``host/brain/cli.py`` 一致）
 EXIT_WORDS = {"exit", "quit", "/exit", "/quit", "再见"}
 
 #: 口型区间日志：每 N 帧一行（30 Hz 下约 0.5 s 一行）。自证要贴的 ``pet.lip`` 证据。
 LIP_LOG_EVERY = 15
+
+#: 控制台（v1.1.0）：选中动作/表情后固定多久恢复待机（秒）。
+#: 计时在 **host asyncio 线程**（``asyncio.sleep``），Qt 主线程零 await。
+PREVIEW_RESTORE_SECONDS = 10.0
+#: 控制台预览结束后的固定恢复目标（用户口径：idle01 动作 + smile01 表情）。
+PREVIEW_RESTORE_MOTION = "idle01"
+PREVIEW_RESTORE_EXPRESSION = "smile01"
 
 
 def _elapsed_ms(t0: float) -> int:
@@ -132,6 +140,59 @@ def _trim_to_line(text: str, limit: int) -> str:
     if cut >= max(80, limit // 2):
         head = head[: cut + 1]
     return head.strip()
+
+
+def _pick_restore_motion(names: Any, wanted: str = PREVIEW_RESTORE_MOTION) -> str:
+    """从当前模型包的动作名里选「恢复待机」要用的单个 ``.mtn`` 名称。
+
+    优先精确匹配 ``idle01``（忽略大小写）；缺了就退到任何 idle 系列动作
+    （``idle`` / ``mtn_idle01_c`` …）。都没有返回空串 —— 调用方只记日志、不报错。
+    """
+    wanted_low = str(wanted or "").strip().lower()
+    values = [str(name).strip() for name in (names or []) if str(name).strip()]
+    for name in values:
+        if name.lower() == wanted_low:
+            return name
+    prefix = "idle"
+    for name in values:
+        low = name.lower()
+        if low.startswith(prefix) or f"_{prefix}" in low or f"-{prefix}" in low:
+            return name
+    return ""
+
+
+def _pick_restore_expression(names: Any, wanted: str = PREVIEW_RESTORE_EXPRESSION) -> str:
+    """从当前模型包的表情名里选「恢复待机」要用的表情（``smile01`` / ``exp_smile01``）。
+
+    优先精确匹配；缺了按 pet 侧 ``find_expression`` 的同口径（去 ``.exp`` / ``exp_`` 装饰）
+    再匹配；仍没有就退到任意 ``smile*``。都没有返回空串（只记日志、不报错）。
+    """
+    wanted_text = str(wanted or "").strip()
+    wanted_low = wanted_text.lower()
+    values = [str(name).strip() for name in (names or []) if str(name).strip()]
+
+    def bare(value: str) -> str:
+        low = value.strip().lower()
+        if low.endswith(".exp"):
+            low = low[: -len(".exp")]
+        if low.startswith("exp_"):
+            low = low[len("exp_"):]
+        return low
+
+    wanted_bare = bare(wanted_text)
+    for name in values:
+        if name.lower() == wanted_low:
+            return name
+    for name in values:
+        if bare(name) == wanted_bare:
+            return name
+    for name in values:
+        if wanted_bare and bare(name).startswith(wanted_bare):
+            return name
+    for name in values:
+        if "smile" in bare(name):
+            return name
+    return ""
 
 
 def _persona_snippet_from(system_prompt: str) -> str:
@@ -238,6 +299,15 @@ class Integration:
         #: 运行期 pet 异常退出后的自动重启次数（防一次 GL 崩溃直接“宠物消失”）
         self._pet_restarts = 0
         self._pet_dropped = 0
+        #: 控制台（v1.1.0）：当次 ``pet.ready`` 的**当前模型包词表快照**。
+        #: Qt 线程只读副本（``pet_assets()``），不参与协议、不改既有 action/emotion 行为。
+        self._pet_assets: dict[str, list[str]] = {"motion_names": [], "expression_names": []}
+        #: 控制台预览：最近一次选中的 kind/tag + 10s 恢复任务（全部在 asyncio 线程）。
+        self._preview_kind = ""
+        self._preview_tag = ""
+        self._preview_task: Optional[asyncio.Task] = None
+        #: 预览代际 token：连续选择/关闭时作废旧计时（旧 task 醒来发现 token 不等就退出）。
+        self._preview_token = 0
 
         # 说：TTS 就绪状态 / 事件
         self._tts_enabled = False
@@ -1132,6 +1202,9 @@ class Integration:
                 len(p.get("motion_names") or []), len(p.get("expression_names") or []),
                 len(p.get("motion_groups") or {}), p.get("hit_areas"), env.trace or "-",
             )
+            # 控制台（v1.1.0）：缓存**当前模型包**的动作/表情名（单个 .mtn / 表情名）。
+            # 只做快照，不改变 brain 词表同步与既有 action/emotion 行为。
+            self._remember_pet_assets(p)
             if self.brain is not None:
                 try:
                     self.brain.set_pet_ready(p)
@@ -1207,6 +1280,161 @@ class Integration:
         合法 action 已由 :func:`shared.contracts.validate` 在 :meth:`_on_message` 里把过关。
         """
         log.info("[pet] 菜单命令 action=%r：当前宿主无窗口可开（非 --ui 模式忽略）", action)
+
+    # ------------------------------------------------------------------ #
+    # 控制台（v1.1.0）：当前模型包词表 + pet.preview 预览 + 10s 固定恢复
+    # ------------------------------------------------------------------ #
+    def _remember_pet_assets(self, payload: dict[str, Any]) -> None:
+        """缓存 ``pet.ready`` 的动作/表情名（去重、去空、保序；Qt 线程只读副本）。"""
+        def _names(key: str) -> list[str]:
+            raw = payload.get(key) or []
+            if not isinstance(raw, (list, tuple)):
+                raw = []
+            names: list[str] = []
+            for item in raw:
+                name = str(item or "").strip()
+                if name and name not in names:
+                    names.append(name)
+            return names
+
+        self._pet_assets = {
+            "motion_names": _names("motion_names"),
+            "expression_names": _names("expression_names"),
+        }
+        log.info("[console] 已缓存当前模型包词表：动作 %d 个 / 表情 %d 个（控制台只读快照）",
+                 len(self._pet_assets["motion_names"]),
+                 len(self._pet_assets["expression_names"]))
+
+    def pet_assets(self) -> dict[str, list[str]]:
+        """返回当前模型包词表副本（``{"motion_names": [...], "expression_names": [...]}``）。
+
+        供 Qt 线程在打开控制台时注入；返回新 list，调用方改不到内部快照。
+        """
+        return {
+            "motion_names": list(self._pet_assets.get("motion_names") or []),
+            "expression_names": list(self._pet_assets.get("expression_names") or []),
+        }
+
+    def _preview_restore_tags(self) -> tuple[str, str]:
+        """按当前模型包词表解析恢复目标；缺失时记**后台日志**并尽量回退。"""
+        assets = self._pet_assets or {}
+        motion = _pick_restore_motion(assets.get("motion_names") or [])
+        expression = _pick_restore_expression(assets.get("expression_names") or [])
+        if not motion:
+            log.info("[console] 当前模型包没有 idle 系列动作（期望 %r）→ 跳过动作恢复，"
+                     "不向 UI 报错", PREVIEW_RESTORE_MOTION)
+        if not expression:
+            log.info("[console] 当前模型包没有 smile 系列表情（期望 %r）→ 跳过表情恢复，"
+                     "不向 UI 报错", PREVIEW_RESTORE_EXPRESSION)
+        if motion and motion.lower() != PREVIEW_RESTORE_MOTION:
+            log.info("[console] 当前模型包缺 %r → 动作恢复回退到 %r",
+                     PREVIEW_RESTORE_MOTION, motion)
+        if expression and expression.lower() != PREVIEW_RESTORE_EXPRESSION:
+            log.info("[console] 当前模型包缺 %r → 表情恢复回退到 %r",
+                     PREVIEW_RESTORE_EXPRESSION, expression)
+        return motion, expression
+
+    async def _restore_preview_idle(self, reason: str,
+                                    token: int | None = None) -> dict[str, Any]:
+        """恢复待机：``pet.preview(motion=idle01)`` + ``pet.preview(expression=smile01)``。
+
+        复用既有 ``pet.preview`` 契约（``kind`` 只能是 motion/expression），不新造协议。
+        缺目标时按当前模型包词表回退；再缺就只记日志、跳过该项。
+        ``token`` 给定时每发一条前都比对代际：关闭恢复途中用户又选了新预览 → 本次旧恢复作废。
+        """
+        def _stale() -> bool:
+            return token is not None and token != self._preview_token
+
+        if _stale():
+            return {"ok": True, "restored": False, "reason": "stale"}
+        self._preview_kind = ""
+        self._preview_tag = ""
+        motion, expression = self._preview_restore_tags()
+        sent = 0
+        if motion and not _stale():
+            sent += await self._send_pet(contracts.make(
+                Msg.PET_PREVIEW, kind="motion", tag=motion))
+        if expression and not _stale():
+            sent += await self._send_pet(contracts.make(
+                Msg.PET_PREVIEW, kind="expression", tag=expression))
+        log.info("[console] 预览结束（%s）→ 恢复待机 motion=%r expression=%r（sent=%d）",
+                 reason, motion or "-", expression or "-", sent)
+        return {"ok": True, "restored": True, "motion": motion,
+                "expression": expression, "sent": sent, "reason": reason}
+
+    def _clear_preview_task(self, task: asyncio.Task) -> None:
+        if self._preview_task is task:
+            self._preview_task = None
+
+    def _cancel_preview_timer(self) -> bool:
+        """取消 10s 恢复计时；返回「之前是否有待执行的计时」。"""
+        task = self._preview_task
+        self._preview_task = None
+        self._preview_token += 1                       # 作废旧 task 醒来后的恢复
+        if task is not None and not task.done():
+            task.cancel()
+            return True
+        return False
+
+    async def _preview_restore_after(self, token: int, delay: float) -> None:
+        """10s 到点恢复；token 不匹配（连续选择/关闭）时静默退出。"""
+        try:
+            await asyncio.sleep(max(0.0, float(delay)))
+        except asyncio.CancelledError:
+            raise
+        if token != self._preview_token:
+            return
+        await self._restore_preview_idle("10 秒计时到", token=token)
+
+    async def preview(self, kind: str, tag: str) -> dict[str, Any]:
+        """控制台选择：通过 ``pet.preview`` 让 pet 播放单个动作/表情，10s 后固定恢复。
+
+        * ``kind`` 只能是 ``"motion"`` / ``"expression"``（契约 v3 枚举）；
+        * 连续选择**取消上一个计时**（``_cancel_preview_timer`` 作废旧 token），
+          只有最后一次选择会触发恢复；
+        * 计时用 ``asyncio.create_task`` 跑在 host asyncio 线程，Qt 主线程零 await；
+        * 宠物未就绪/发送失败只记日志并返回 ``ok=False``，绝不把异常抛回 Qt。
+        """
+        kind = str(kind or "").strip().lower()
+        tag = str(tag or "").strip()
+        if kind not in ("motion", "expression") or not tag:
+            log.warning("[console] 忽略非法预览请求：kind=%r tag=%r（合法 kind=motion/expression）",
+                        kind, tag)
+            return {"ok": False, "error": "bad_args"}
+        if not self._pet_ready.is_set():
+            log.info("[console] 宠物未就绪 → 预览不发送（kind=%s tag=%r）", kind, tag)
+            return {"ok": False, "error": "pet_not_ready"}
+        self._cancel_preview_timer()
+        env = contracts.make(Msg.PET_PREVIEW, kind=kind, tag=tag)
+        sent = await self._send_pet(env)
+        self._preview_kind = kind
+        self._preview_tag = tag
+        self._preview_token += 1
+        token = self._preview_token
+        delay = max(0.0, float(PREVIEW_RESTORE_SECONDS))
+        task = asyncio.create_task(
+            self._preview_restore_after(token, delay), name="console-preview-restore")
+        self._preview_task = task
+        task.add_done_callback(self._clear_preview_task)
+        log.info("[console] 预览 %s=%r（sent=%d）→ %.1fs 后固定恢复 %s/%s",
+                 kind, tag, sent, delay, PREVIEW_RESTORE_MOTION, PREVIEW_RESTORE_EXPRESSION)
+        return {"ok": bool(sent), "kind": kind, "tag": tag, "sent": sent,
+                "restore_in_s": delay}
+
+    async def stop_preview(self) -> dict[str, Any]:
+        """关闭控制台/退出：取消 10s 计时并**立即**恢复待机。
+
+        没有进行中的预览时什么都不做（避免把聊天动作/表情误恢复成 idle01/smile01）。
+        """
+        had_timer = self._cancel_preview_timer()
+        had_active = bool(self._preview_kind or self._preview_tag or had_timer)
+        token = self._preview_token
+        self._preview_kind = ""
+        self._preview_tag = ""
+        if not had_active:
+            log.debug("[console] 没有进行中的预览 → 关闭控制台无需恢复")
+            return {"ok": True, "restored": False, "reason": "no_active_preview"}
+        return await self._restore_preview_idle("控制台关闭", token=token)
 
     async def _demo_messages(self, peer: str) -> None:
         """``--demo``：pet 上线后自动发一条气泡 + 动作（M0 冒烟测试断言依赖它）。"""
@@ -2553,6 +2781,9 @@ class Integration:
         self._shutting_down = True
         log.info("[host] shutting down…")
         self._stop.set()
+
+        # 0) 控制台预览计时不跨退出（避免 pending task 警告；pet 随后会 shutdown）
+        self._cancel_preview_timer()
 
         # 0) task-24：取消空闲/在途「会话结束补抽」（补抽允许被退出打断，失败只日志）
         self._cancel_idle_catchup()

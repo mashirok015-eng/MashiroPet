@@ -166,6 +166,8 @@ MashiroPet 功能不缺，缺的是**单一视觉真相源、消息流结构、�
 | 聊天窗 980×700 / 左栏 / 空态 / 发送状态 | ✅ | `host/ui/chat.py`；`tests/test_chat_ui_v110.py` 43 项 |
 | 设置 980×700 + 真正落盘/回滚 | ✅ | `settings.py` + `app.py::on_settings_saved`；`tests/test_settings_persist_v110.py` 34 项 |
 | 记忆库 1100×720 / 双栏卡片 / 关系条 / 三态 | ✅ | `memory.py`；`tests/test_memory_ui_v110.py` 56 项 |
+| 设置服装下拉 | ✅ | `settings.py::costume_options`；71 套扫描 + 中文标签 + 未知值保留；27 项测试 |
+| 控制台动作/表情预览 | ✅ | `host/ui/console.py` + `Integration.preview/stop_preview`；单个 .mtn、10s 恢复 idle01+smile01；50 项测试 |
 | 气泡自适应/阴影/6 行/置顶跟随/隐私 | ✅ | `pet/bubble.py`、`bubble_contrast.py`、`pet/bridge.py`；19+8+测试 |
 | 全量回归 | ✅ | **59/59 PASS**（`_data/ui-full-regression3.md`） |
 | 截图 | ✅ | `_data/ui-real-chat.png`、`ui-real-settings.png`、`ui-real-memory.png`、`ui-chat-v110-empty.png` |

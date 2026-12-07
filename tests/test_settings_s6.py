@@ -238,7 +238,7 @@ def test_schema_covers_defaults() -> None:
         for field in page.fields:
             default = dotted_get(DEFAULTS, field.key)
             expected = {"int": int, "float": (int, float), "bool": bool,
-                        "str": str, "secret": str, "choice": str,
+                        "str": str, "secret": str, "choice": str, "costume": str,
                         "multiline": str}[field.kind]
             if not isinstance(default, expected):
                 type_mismatch.append((field.key, type(default).__name__, field.kind))
