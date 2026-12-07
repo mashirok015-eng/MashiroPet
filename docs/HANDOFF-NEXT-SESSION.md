@@ -188,8 +188,8 @@ git push origin main
 
 ### 6.3 发新版本（v1.2.0 或更高）
 
-正确顺序：**提交 → 构建/stage → 更新校验和与说明 → 打 tag → 预检 exit 0 → 推 main+tag → 上传 → 核对**。
-（顺序反了预检必 FAIL，见第 5 步。）
+正确顺序：**提交 → 构建/stage → 更新校验和与说明 → 更新九维现状 → 解压到 dist\eval\ 冒烟 →
+打 tag → 预检 exit 0 → 推 main+tag → 上传 → 核对**。（顺序反了预检必 FAIL，见第 7 步。）
 
 1. 定版本号：**不要手写 `VERSION`**——它是 `packaging/stage_portable.ps1` 写进便携包根目录的
    marker（该脚本写 `VERSION` 那一步），由 `-Version` 参数决定。要改的是 `CHANGELOG.md`、
@@ -207,7 +207,18 @@ git push origin main
 4. 更新 `dist\release\SHA256SUMS.txt` 与 `RELEASE-NOTES.md`。注意 `dist\release` 现在同时躺着
    `MashiroPet-1.1.0-win64-portable.zip`、`MashiroPet-1.2.0-ui-preview5-win64-portable.zip` 和
    `release_receipt.json`；**SHA256SUMS 只列本次要发布的文件，别把旧包/预览包混进去**。
-5. **先打 tag，再跑预检**（预检会校验 `git tag <tag>` 指向 HEAD；先跑后打必 FAIL）：
+5. **更新九维现状（用户明确要求，每次版本更新必做）**：在 `docs/九维评测-现状与改进计划.md`
+   §11 追加 `### 11.x v<版本>（日期）`，逐维写：分数、现状、本版变化、证据、未复评项。
+   规则见该文件 §11 顶部的「维护规则」；同时在 `docs/CHANGELOG.md` 补本版条目。
+6. **解压一份到 `dist/eval/`（用户明确要求）**：把刚构建的便携包解压成
+   `dist\eval\MashiroPet-<版本>`（与 `MashiroPet-1.2.0-ui-preview5` 同级），跑一次冒烟：
+   ```powershell
+   .\dist\eval\MashiroPet-<版本>\MashiroPet.exe --ui --spawn-pet --seconds 10
+   ```
+   看该包 `_data\logs\run-*.log` 有 `[ui] 启动完成`，且 `[pet] 子进程已退出 code=` 不是 0xC0000005。
+   **发布前必须核对包内 `config.json` 的 `models.active_costume` 不是已知崩溃的
+   `live_event_242_ur`**（预览 5 就踩过这个坑）。
+7. **先打 tag，再跑预检**（预检会校验 `git tag <tag>` 指向 HEAD；先跑后打必 FAIL）：
    ```powershell
    git tag v1.2.0
    .\.venv\Scripts\python.exe -X utf8 tools\release_preflight.py --tag v1.2.0
@@ -217,15 +228,15 @@ git push origin main
    这是预期行为，不要用 `--skip-git` 掩盖；`--skip-git` 只用于纯打包自检。
    预检必须 **exit 0**，并确认 `release_receipt.json` 里 `"ok": true`。它会校验 SHA256、tag/HEAD、
    zip 是否含版权模型/音频/密钥、manifest/license、发布文档口径。
-6. 推代码和 tag（**用户明确说要推才推**）：
+8. 推代码和 tag（**用户明确说要推才推**）：
    ```powershell
    git push origin main
    git push origin v1.2.0
    ```
-7. 上传 Release（**推荐网页**，原因见 6.4）：便携 zip、模型包 `.modelpkg.zip`/`.zst` + manifest、
+9. 上传 Release（**推荐网页**，原因见 6.4）：便携 zip、模型包 `.modelpkg.zip`/`.zst` + manifest、
    语音包 + manifest（**仅本版语音有变化时才传**；v1.1.0 的先例是不传）、`INSTALL-GUIDE.md`、
    `RELEASE-NOTES.md`、`SHA256SUMS.txt`、LICENSE、NOTICE。
-8. 发布后核对：Release 页资产与本版实际一致、`SHA256SUMS.txt` 对得上、更新器能查到 latest。
+10. 发布后核对：Release 页资产与本版实际一致、`SHA256SUMS.txt` 对得上、更新器能查到 latest。
 
 **为什么默认不用 `_data\upload_release.ps1`**（读源码核实，2026-12-07）：
 - 默认 `-Tag v1.0.0`、Release 名写死 "v1.0.0"；不显式传 `-Tag` 会发错版本；

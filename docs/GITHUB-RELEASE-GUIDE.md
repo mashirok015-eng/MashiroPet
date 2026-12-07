@@ -142,10 +142,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\_data\upload_release.ps1 `
 
 1. 改代码 → 本地提交并跑测试；
 2. 重新构建资源包/便携版（`python tools\pack.py ...` / PyInstaller 构建脚本），更新 `SHA256SUMS.txt`、`RELEASE-NOTES.md`；
-3. 打新标签（如 `v1.0.1`）→ 推送；
-4. 在 `dist\release` 跑 `python tools\release_preflight.py`，必须 exit 0 且 `release_receipt.json` 为 `"ok": true`；
-5. GitHub Releases → Draft a new release → 选新标签 → 上传新资产 → Publish；
-6. 旧 Release 保留，用户可回退。
+3. **更新九维现状**：在 `docs/九维评测-现状与改进计划.md` §11 追加本版条目（分数/变化/证据），并在 `docs/CHANGELOG.md` 补条目；
+4. **解压一份到 `dist\eval\MashiroPet-<版本>`**（与 `MashiroPet-1.2.0-ui-preview5` 同级）并冒烟，确认包内 `models.active_costume` 不是已知崩溃的 `live_event_242_ur`；
+5. 打新标签（如 `v1.0.1`，**tag 递增**）→ 推送；
+6. 在 `dist\release` 跑 `python tools\release_preflight.py`，必须 exit 0 且 `release_receipt.json` 为 `"ok": true`；
+7. GitHub Releases → Draft a new release → 选新标签 → 上传新资产 → Publish；
+8. **旧版保留**、**同版本不替换**，用户可回退（见 `docs/ROLLBACK.md`）。
 
 ## 2. 常见错误
 
