@@ -160,6 +160,8 @@ MashiroPet 功能不缺，缺的是**单一视觉真相源、消息流结构、�
 
 ## 6. 实施状态（2026-12-07，UI P0）
 
+> 每轮进展、下一步与来源出处统一记在 [`docs/PROGRESS.md`](PROGRESS.md)（本规格只维护“应该长什么样”）。
+
 | 项 | 状态 | 证据 |
 |---|---|---|
 | token / 全局 QSS / 主题 | ✅ | `host/ui/tokens.py`、`theme.py`；`tests/test_ui_tokens.py` 52 项 |
