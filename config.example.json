@@ -63,7 +63,11 @@
     "action_tag_max_per_turn": 1,
     "timeout_s": 120,
     "history_action_tags": true,
-    "action_fallback": false
+    "action_fallback": false,
+    "context_window_tokens": 32768,
+    "reserved_output_tokens": 1024,
+    "budget_safety_tokens": 512,
+    "prompt_total_budget": 0
   },
   "emotion": {
     "window_fx_enabled": false

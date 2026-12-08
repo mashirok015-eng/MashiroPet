@@ -25,6 +25,16 @@
 * ``host/brain/facade.py::emotion_envelope()``：把该 dict 组装成 ``pet.emotion``（带本轮 trace）。
 * ``tts_rate`` **不进** ``pet.emotion`` 的 payload（契约里没有这个字段），它给 S3b 的
   ``SpeakRequest.speed`` 用：``speed = emotion["tts_rate"]``。
+
+动态表情过滤（按当前模型实际可用表情）
+-------------------------------------
+表情候选表（:data:`EXPRESSION_OVERRIDE` / 原版表）是**静态**的，候选表里没有的名字永远
+选不到；而不同模型包的表情集不同（``casual_winter-2023`` 11 个，``live_event_345_sr``
+12 个，多 ``cry03``；个别模型没有 ``smile01``）。所以 :func:`refine_for_display` 增加
+**可选**参数 ``available_expressions``（当前模型 ``pet.ready.expression_names``）：
+给了就只输出模型真实存在的表情（同家族回退 → ``default`` → 空），
+不给（默认 ``None``）时行为与改动前**逐字一致**。纯函数：
+:func:`filter_available`（候选 ∩ 可用集）、:func:`resolve_expression`（单候选回退链）。
 """
 
 from __future__ import annotations
@@ -49,8 +59,10 @@ __all__ = [
     "NEGATIVE_EMOTIONS",
     "behavior_for",
     "emotion_tts_rate",
+    "filter_available",
     "refine_for_display",
     "reset_display_rotation",
+    "resolve_expression",
     "WINDOW_FX_ENUM",
     "infer_emotion",
     "infer_emotion_or_none",
@@ -245,6 +257,161 @@ def _expressions_for(emotion: str) -> List[str]:
     return list(base["expressions"])
 
 
+# --------------------------------------------------------------------------- #
+# 动态表情过滤（当前模型实际可用表情 → 候选的交集 / 家族回退 / default 兜底）
+#
+# 背景：:func:`_expressions_for` 返回的是**静态**候选（覆盖层 / 原版表），候选表里没有的
+# 表情永远选不到。但不同模型包的表情数不一样：``casual_winter-2023`` 有 11 个，
+# ``live_event_345_sr`` 有 12 个（多一个 ``cry03``）。所以 ``refine_for_display`` 支持
+# 可选的 ``available_expressions``（当前模型 ``pet.ready.expression_names``）：
+# 给了就保证 ``expression_tags`` **只含模型里真实存在的名字**；不给（``None``）= 旧行为。
+#
+# 解析顺序（:func:`resolve_expression`）：
+#   首选可用 → 首选；否则同家族（cry01 ↔ cry03 / smile01 ↔ smile02 / sad01 ↔ sad02 /
+#   serious01 ↔ serious02）；否则 ``default``；否则 ``""``。
+# --------------------------------------------------------------------------- #
+
+#: 表情「变体号」在名字末尾（``smile01`` / ``cry03``）；家族 = 去掉末尾数字后的前缀。
+_EXPRESSION_TAIL_NUMBER_RE = re.compile(r"^(.*?)(\d+)$")
+
+
+def _bare_expression(name: Any) -> str:
+    """表情名规范形（与 pet 端 ``find_expression`` 同口径）：小写、去 ``.exp`` / ``exp_`` 装饰。"""
+    text = str(name or "").strip().lower()
+    if text.endswith(".exp"):
+        text = text[: -len(".exp")]
+    if text.startswith("exp_"):
+        text = text[len("exp_"):]
+    return text
+
+
+def _expression_family(name: Any) -> str:
+    """表情家族：``cry01`` / ``cry03`` → ``cry``；没有数字的名字（``default``）整名就是家族。"""
+    bare = _bare_expression(name)
+    match = _EXPRESSION_TAIL_NUMBER_RE.match(bare)
+    return match.group(1) if match else bare
+
+
+#: 禁用表情的规范名（如 ``serious01``）：家族回退时也**不参与**，见 :func:`resolve_expression`。
+_BANNED_BARE_EXPRESSIONS = frozenset(_bare_expression(tag) for tag in EXPRESSION_BANNED)
+
+
+def _available_index(available: Optional[Sequence[str]]) -> Dict[str, str]:
+    """可用表情的「规范名 → 模型里的原名」（第一次出现优先，保序）。"""
+    index: Dict[str, str] = {}
+    for raw in available or ():
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        index.setdefault(_bare_expression(text), text)
+    return index
+
+
+def filter_available(candidates: Sequence[str], available: Optional[Sequence[str]]) -> List[str]:
+    """候选 ∩ 可用集：**保序、去重、大小写与 ``.exp`` 后缀不敏感**。
+
+    * 输出顺序 = 候选顺序（优先级不丢）；
+    * 重复（``smile01`` / ``Smile01.exp``）只留第一个；
+    * 返回的是 ``available`` 里的**原名**（模型里怎么写就怎么返回，pet 端可直接解析）；
+    * ``available`` 为空 → ``[]``（这里**不**回退 ``default``；回退是
+      :func:`resolve_expression` 的职责）。
+    """
+    index = _available_index(available)
+    picked: List[str] = []
+    seen: set[str] = set()
+    for raw in candidates or ():
+        bare = _bare_expression(raw)
+        if not bare or bare in seen:
+            continue
+        name = index.get(bare)
+        if name is None:
+            continue
+        seen.add(bare)
+        picked.append(name)
+    return picked
+
+
+def _family_candidate(name: Any, index: Dict[str, str]) -> str:
+    """家族回退：可用集里同家族的第一个（按规范名排序，结果确定）。
+
+    例：首选 ``cry01`` 不可用、可用集有 ``cry03`` → ``cry03``；
+    ``smile01`` 不可用、有 ``smile02`` / ``smile03`` → ``smile02``。
+    禁用表情（:data:`EXPRESSION_BANNED`）永不参与；家族里只有它也视为没有。
+    """
+    family = _expression_family(name)
+    if not family:
+        return ""
+    hits = sorted(
+        (bare, original)
+        for bare, original in index.items()
+        if bare not in _BANNED_BARE_EXPRESSIONS and _expression_family(bare) == family
+    )
+    return hits[0][1] if hits else ""
+
+
+def _resolve_with_index(
+    name: Any,
+    index: Dict[str, str],
+    *,
+    allow_default: bool = True,
+) -> str:
+    bare = _bare_expression(name)
+    if not bare:
+        return ""
+    if bare in _BANNED_BARE_EXPRESSIONS:
+        # 禁用表情：不直接选、也不借家族绕过去；要兜底只能走 default（负面兜底则视为没有）
+        return index.get("default", "") if allow_default else ""
+    direct = index.get(bare)
+    if direct is not None:
+        return direct
+    family = _family_candidate(bare, index)
+    if family:
+        return family
+    if allow_default:
+        return index.get("default", "")
+    return ""
+
+
+def resolve_expression(
+    name: str,
+    available: Optional[Sequence[str]],
+    allow_default: bool = True,
+) -> str:
+    """把**一个**表情候选解析成「当前模型真实可用」的名字（绝不返回不可用名）。
+
+    回退链：首选可用 → 首选；否则同家族（``cry01`` ↔ ``cry03`` / ``smile01`` ↔
+    ``smile02`` / ``sad01`` ↔ ``sad02`` / ``serious01`` ↔ ``serious02``）；
+    否则 ``default``（``allow_default=True`` 时）；否则 ``""``。
+
+    大小写、``.exp`` / ``exp_`` 装饰都忽略；禁用表情（:data:`EXPRESSION_BANNED`）
+    **不会**被这条链放回来。``available=None`` → 原样返回候选（旧行为）。
+    """
+    if available is None:
+        return str(name or "").strip()
+    return _resolve_with_index(name, _available_index(available), allow_default=allow_default)
+
+
+def _resolve_candidates(
+    candidates: Sequence[str],
+    index: Dict[str, str],
+    *,
+    allow_default: bool = True,
+) -> List[str]:
+    """按候选顺序逐个 :func:`_resolve_with_index` 并去重保序（用作表情轮换池）。"""
+    picked: List[str] = []
+    seen: set[str] = set()
+    for raw in candidates or ():
+        resolved = _resolve_with_index(raw, index, allow_default=allow_default)
+        if not resolved:
+            continue
+        bare = _bare_expression(resolved)
+        if bare in seen:
+            continue
+        seen.add(bare)
+        picked.append(resolved)
+    return picked
+
+
 #: 用户 2026-11-18 00:1x 锁定的**可用动作**（19 个，具体文件名；其余 14 个禁用）。
 #: 完整语义/搭配见 ``docs/design-motion-expression.md``（v2，用户已审）。
 MASHIRO_MOTIONS: tuple[str, ...] = (
@@ -359,26 +526,42 @@ def _pair_for_action(actions: Sequence[str]) -> List[str]:
     return []
 
 
-def _negative_expression_for(emotion: str) -> List[str]:
+def _negative_expression_for(
+    emotion: str,
+    available_expressions: Optional[Sequence[str]] = None,
+) -> List[str]:
     """负面/强情绪的表情兜底（用户 2026-12-01）：**永不返回空**给负面情绪。
 
     * 情绪不在 :data:`NEGATIVE_EMOTIONS` → ``[]``（保留旧规则：动作自带表情，不叠）；
     * 在 → 取 :func:`_expressions_for` 里第一个可用表情（跳过 ``default`` 与
       :data:`EXPRESSION_BANNED`），例如 ``angry``/``annoyed`` → ``angry01``、
-      ``sad`` → ``sad01``、``hurt`` → ``cry01``。
+      ``sad`` → ``sad01``、``hurt`` → ``cry01``；
+    * 给了 ``available_expressions``（S4 动态过滤）→ 逐个候选按
+      :func:`resolve_expression` 解析（直接 → 家族 → 无），**绝不返回模型里没有的名字**；
+      ``default`` 仍不参与负面兜底（用户要的是「有情绪的脸」，不是清空）。
     """
     key = str(emotion or "").strip().lower()
     if key not in NEGATIVE_EMOTIONS:
         return []
+    index = None if available_expressions is None else _available_index(available_expressions)
     for raw in _expressions_for(key):
         tag = str(raw or "").strip()
-        if not tag or tag == "default" or tag in EXPRESSION_BANNED:
+        bare = _bare_expression(tag)
+        if not bare or bare == "default" or bare in _BANNED_BARE_EXPRESSIONS:
             continue
-        return [tag]
+        if index is None:
+            return [tag]
+        resolved = _resolve_with_index(tag, index, allow_default=False)
+        if resolved:
+            return [resolved]
     return []
 
 
-def refine_for_display(behavior: Dict[str, Any], actions: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+def refine_for_display(
+    behavior: Dict[str, Any],
+    actions: Optional[Sequence[str]] = None,
+    available_expressions: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
     """v2 展示规则（D-043，用户 2026-11-18 00:17 确认）：动作随机轮换 + 表情搭配。
 
     输入 = :func:`infer_emotion` / ``infer_emotion_or_none`` 的结果（原版候选表），输出：
@@ -395,16 +578,27 @@ def refine_for_display(behavior: Dict[str, Any], actions: Optional[Sequence[str]
 
     这样动作之间会轮换（不会每轮都一样），且不会拿表情去盖动作自带的表演 ——
     只有「负面/强情绪 + 动作不在搭配表里」这一种情况会补表情，happy/calm 不会被每轮硬刷。
+
+    ``available_expressions``（可选，S4 动态表情过滤）：
+    当前模型 ``pet.ready.expression_names``。**默认 ``None`` = 完全旧行为**（不做任何过滤，
+    候选原样进 ``expression_tags``，pet 端自己解析）。给了就保证 ``expression_tags`` 里
+    **只有模型真实存在的表情**：每个候选按 :func:`resolve_expression` 解析（自身 → 同家族
+    ``cry01``↔``cry03`` / ``smile01``↔``smile02`` / ``sad01``↔``sad02`` / ``serious01``↔
+    ``serious02`` → ``default`` → 丢弃）；可用集为空时该字段为 ``[]``。
+    动作链路、轮换规则、契约字段都**不变**。
     """
     data = dict(behavior or {})
     emotion = str(data.get("emotion") or FALLBACK_EMOTION)
     acts = [str(a) for a in (actions if actions is not None else data.get("source_actions") or [])]
+    index = None if available_expressions is None else _available_index(available_expressions)
 
     if acts:                                     # LLM 显式动作：不再叠加情绪动作
         data["motion_tags"] = []
         expression = _pair_for_action(acts)
+        if index is not None and expression:
+            expression = _resolve_candidates(expression, index)
         if not expression:                       # 用户 2026-12-01：负面情绪不清空表情
-            expression = _negative_expression_for(emotion)
+            expression = _negative_expression_for(emotion, available_expressions)
         data["expression_tags"] = expression
         return data
 
@@ -413,12 +607,19 @@ def refine_for_display(behavior: Dict[str, Any], actions: Optional[Sequence[str]
     if motion:
         pairs = MOTION_EXPRESSION_PAIRS.get(motion)
         if pairs:
-            expression = [pairs[-1] if emotion == "hurt" else pairs[0]]
+            pair = [pairs[-1] if emotion == "hurt" else pairs[0]]
+            expression = _resolve_candidates(pair, index) if index is not None else pair
         else:
             # 无搭配 → 动作自带表情，留空；负面/强情绪例外（用户 2026-12-01）
-            expression = _negative_expression_for(emotion)
+            expression = _negative_expression_for(emotion, available_expressions)
     else:
-        expression = [_rotating("expression", emotion, _expressions_for(emotion))] if _expressions_for(emotion) else []
+        candidates = _expressions_for(emotion)
+        if index is not None:
+            candidates = _resolve_candidates(candidates, index)
+            if len(candidates) > 1:              # 有真实表情时不要拿 default 参与轮换
+                candidates = [tag for tag in candidates
+                              if _bare_expression(tag) != "default"] or candidates
+        expression = [_rotating("expression", emotion, candidates)] if candidates else []
     data["motion_tags"] = [motion] if motion else []
     data["expression_tags"] = expression
     return data

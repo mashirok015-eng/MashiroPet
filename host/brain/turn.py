@@ -50,7 +50,6 @@ from .types import (
     OUTCOME_SKIPPED,
     AssistantDelta,
     AssistantTurn,
-    PromptBuild,
     UserTurn,
 )
 from .user_identity import UserIdentity
@@ -67,6 +66,12 @@ DEFAULT_SILENCE_PATTERNS: Tuple[str, ...] = (
 
 #: 生成失败时的兜底文案（用她自己的沉默，不假装成功）
 DEFAULT_FALLBACK_TEXT = "…………"
+
+#: 估算校准（P0-3）：用 provider 的 ``usage.prompt_tokens / est_input_tokens`` 做 EMA。
+#: 只影响下一轮的**预算估算**（多留或少留历史），不改 prompt 文本，也不碰计费。
+CALIBRATION_ALPHA = 0.2
+CALIBRATION_MIN = 0.6
+CALIBRATION_MAX = 1.6
 
 
 class TurnRunner:
@@ -103,6 +108,8 @@ class TurnRunner:
         self._system_key: Tuple[Any, ...] = ()
         self._turn_index = 0
         self._tasks: set = set()
+        #: P0-3：provider usage 校准系数（EMA）。1.0 = 估算未校准。
+        self._usage_ratio = 1.0
 
         self._generation = 0
         self._cancel = threading.Event()
@@ -130,6 +137,41 @@ class TurnRunner:
     def window_budget(self) -> int:
         return int(self._cfg_get("brain.history_token_budget", context_blocks.DEFAULT_WINDOW_BUDGET)
                    or context_blocks.DEFAULT_WINDOW_BUDGET)
+
+    def _cfg_int(self, key: str, default: int) -> int:
+        """读整数配置；``0`` 是有效值（很多「0 = 关闭」的开关），不能走 ``or default``。"""
+        raw = self._cfg_get(key, default)
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return int(default)
+
+    @property
+    def prompt_total_budget(self) -> int:
+        """单轮输入总预算（上层封顶）；0 = 不设总预算（仍可能受窗口约束）。"""
+        return max(0, self._cfg_int("brain.prompt_total_budget",
+                                    context_blocks.DEFAULT_TOTAL_BUDGET))
+
+    @property
+    def context_window_tokens(self) -> int:
+        """模型上下文窗口；0 = 关闭窗口约束（退回旧行为）。"""
+        return max(0, self._cfg_int("brain.context_window_tokens",
+                                    context_blocks.DEFAULT_CONTEXT_WINDOW))
+
+    @property
+    def reserved_output_tokens(self) -> int:
+        return max(0, self._cfg_int("brain.reserved_output_tokens",
+                                    context_blocks.DEFAULT_RESERVED_OUTPUT))
+
+    @property
+    def budget_safety_tokens(self) -> int:
+        return max(0, self._cfg_int("brain.budget_safety_tokens",
+                                    context_blocks.DEFAULT_SAFETY_TOKENS))
+
+    @property
+    def usage_ratio(self) -> float:
+        """当前 usage 校准系数（1.0 = 未校准；供测试/trace 用）。"""
+        return float(self._usage_ratio or 1.0)
 
     @property
     def max_tokens(self) -> int:
@@ -169,6 +211,18 @@ class TurnRunner:
         if not self._vocab.tags:
             self.set_pet_ready(self._ready_payload)
         return self._vocab
+
+    def available_expressions(self) -> Optional[List[str]]:
+        """当前模型**实际可用**的表情名（``pet.ready.expression_names``）。
+
+        没有 ready（离线/自检）时返回 ``None`` —— 表情候选退回静态表，保持旧行为。
+        有了它，``refine_for_display`` 只会从本模型真实存在的表情里选（如 345 的 ``cry03``）。
+        """
+        names = (self._ready_payload or {}).get("expression_names")
+        if not isinstance(names, (list, tuple)) or not names:
+            return None
+        cleaned = [str(name).strip() for name in names if str(name or "").strip()]
+        return cleaned or None
 
     def persona(self) -> PersonaText:
         return self.persona_loader.load(self.display_name)
@@ -288,16 +342,48 @@ class TurnRunner:
             self._history_tag_resolver()
             if bool(self._cfg_get("brain.history_action_tags", True)) else None
         )
-        built: PromptBuild = context_blocks.assemble(
+        built: context_blocks.AssembledPrompt = context_blocks.assemble(
             system_text=system.text,
             system_sections=system.sections,
             dynamic=dynamic,
             history_rows=rows,
             window_budget=self.window_budget,
-            total_budget=int(self._cfg_get(
-                "brain.prompt_total_budget", context_blocks.DEFAULT_TOTAL_BUDGET) or 0),
+            total_budget=self.prompt_total_budget,
+            context_window_tokens=self.context_window_tokens,
+            reserved_output_tokens=self.reserved_output_tokens,
+            budget_safety_tokens=self.budget_safety_tokens,
+            estimate_scale=self.usage_ratio,
             history_tag_resolver=history_tag_resolver,
         )
+
+        # P0-3：预算计划进日志；blocked（system 指令本身超硬上限）本轮不调模型。
+        if built.minimal:
+            log.warning("上下文降级为 minimal：%s（est=%d hard=%s）",
+                        built.degrade_reason, built.est_input_tokens,
+                        (built.budget_plan or {}).get("hard_limit"))
+        if built.blocked:
+            plan = built.budget_plan or {}
+            error = (
+                "上下文超出硬上限，本轮未发送：%s（system 指令 %s tok > hard_limit %s tok，"
+                "人设 %s tok）。可缩短人设/系统指令，或调整 brain.prompt_total_budget / "
+                "brain.context_window_tokens / brain.reserved_output_tokens。"
+                % (built.degrade_reason or "persona_overflow",
+                   plan.get("system"), plan.get("hard_limit"), plan.get("core"))
+            )
+            log.warning("turn blocked（未调 LLM）：%s", error)
+            trace_id = self.db.insert_trace(
+                character=character, conv_id=conv_id, trigger_msg_id=trigger_id,
+                segments=built.trace_segments(), memory_refs=memory_refs,
+                prompt_tokens=0,
+                model=str(getattr(getattr(self.llm, "config", None), "model", "") or ""),
+                latency_ms=int((time.time() - started) * 1000),
+                outcome=OUTCOME_ERROR, error=error, trace=trace,
+            )
+            yield AssistantDelta(kind=DELTA_ERROR, text=error)
+            yield AssistantDelta(kind=DELTA_DONE, data=self._done_payload(
+                AssistantTurn(outcome=OUTCOME_ERROR, error=error, trace=trace,
+                              trace_id=trace_id)))
+            return
 
         # ---- 4 生成（流式）--------------------------------------------
         outcome, final_text, actions, usage, error, interrupted = OUTCOME_OK, "", [], {}, "", False
@@ -393,6 +479,10 @@ class TurnRunner:
         if tail:
             raw_parts.append(tail)
 
+        # P0-3：用真实 usage 校准下一轮预算估算（本轮已装配完，只影响下一轮）。
+        # 分母用**未乘系数**的 base_input_tokens，否则会自己除自己。
+        self._observe_usage(usage, getattr(built, "base_input_tokens", 0))
+
         raw_text = "".join(raw_parts)
         invalid_tags = list(tag_filter.rejected)
         for token in postprocess.find_invalid_brackets(raw_text):
@@ -439,7 +529,7 @@ class TurnRunner:
                 # 动作自带表情时不再叠表情；LLM 已给动作标签时用其固定搭配（如 bye→smile01）。
                 # 注意：**即使 motion_tags/expression_tags 都为空也要发**（pet.emotion 负责清表情 +
                 # 播 window_fx；每轮一个情绪事件的语义不变）。
-                behavior = refine_for_display(behavior, actions)
+                behavior = refine_for_display(behavior, actions, self.available_expressions())
                 emotion = behavior
                 log.info("情绪 %s（intensity=%d / 动作=%s / 表情搭配=%s / fx=%r）来源动作=%s",
                          emotion["emotion"], emotion["intensity"],
@@ -517,6 +607,25 @@ class TurnRunner:
     # ------------------------------------------------------------------ #
     # 内部：动作解析 / 记忆块 / 关系 / 抽取调度
     # ------------------------------------------------------------------ #
+    def _observe_usage(self, usage: Any, base_input_tokens: int) -> None:
+        """用 ``usage.prompt_tokens / 估算`` 更新校准系数（EMA，clamp [0.6, 1.6]）。
+
+        只影响**下一轮**的预算估算（``assemble(estimate_scale=...)``），不改 prompt 文本。
+        两个值任一 <= 0（流式没给 usage / 估算为 0）就保持原值（初始 1.0）。
+        """
+        try:
+            prompt_tokens = int((usage or {}).get("prompt_tokens") or 0)
+            estimated = int(base_input_tokens or 0)
+        except (TypeError, ValueError):
+            return
+        if prompt_tokens <= 0 or estimated <= 0:
+            return
+        observed = prompt_tokens / float(estimated)
+        ratio = (1.0 - CALIBRATION_ALPHA) * self._usage_ratio + CALIBRATION_ALPHA * observed
+        self._usage_ratio = max(CALIBRATION_MIN, min(CALIBRATION_MAX, ratio))
+        log.debug("预算校准：estimate=%d usage=%d observed=%.2f ratio=%.3f",
+                  estimated, prompt_tokens, observed, self._usage_ratio)
+
     def _spawn_stream_worker(self, worker: Any) -> Any:
         """把「阻塞读 SSE」丢进 asyncio 的执行器（D-003：阻塞活走 to_thread/executor）。
 
@@ -623,7 +732,7 @@ class TurnRunner:
             behavior = emotion_mod.infer_emotion_or_none(raw_text)
             if not behavior:
                 return []
-            refined = emotion_mod.refine_for_display(behavior, None)
+            refined = emotion_mod.refine_for_display(behavior, None, self.available_expressions())
 
             def _is_model_motion(name: str) -> bool:
                 low = str(name or "").lower()

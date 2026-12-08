@@ -102,11 +102,24 @@ DEFAULTS: dict[str, Any] = {
         # P0-2（2026-12-01）：历史窗口 token 预算（成块淘汰；6 条保底优先，冲突会记
         # degraded 原因）。0 = 不按 token 截断历史（只受 history_limit 条数限制）。
         "history_token_budget": 1200,
-        # P0-2：单轮输入**总预算**（system + 历史 + 动态块）。超限先裁动态块、再裁历史；
-        # 保底线与预算冲突时保底优先并记 degraded/reason。0 = 关闭总预算（向后兼容）。
+        # P0-2/P0-3：单轮输入**总预算**（system + 历史 + 动态块）。P0-3 起裁剪顺序为
+        # 更早历史 → 事实/记忆块 → 压缩最近轮次；保底与总预算冲突时以总预算为准并记
+        # degraded/reason。0 = 关闭本层封顶（窗口约束仍可生效，向后兼容）。
         # 默认值与 context_blocks.DEFAULT_TOTAL_BUDGET 一致；运行时由调用方传
         # assemble(total_budget=...)。
-        "prompt_total_budget": 8000,
+        # 2026-12-08 S4 预算升级：本键改为**上限封顶**——当窗口算出的预算更大时取本值，
+        # 更小时取窗口值（hard_limit = min(本值, context_window_tokens - 预留 - 余量)）。
+        # 用户 2026-12-08 拍板：模型窗口按 32k 计、预算以窗口为准，所以默认 0（不额外封顶）；
+        # 需要给某类 provider 留更小上限时再填正数。
+        "prompt_total_budget": 0,
+        # ---- 2026-12-08 S4 预算升级：模型窗口与输出预留 --------------------------
+        # 硬上限 = min(prompt_total_budget(>0 时), context_window_tokens
+        #              - reserved_output_tokens - budget_safety_tokens)。
+        # context_window_tokens = 0 → 关闭窗口约束，退回「只看 prompt_total_budget」旧行为。
+        # 常见对话模型 32k 窗口；输出预留与安全余量避免把「输入 + 回复」算爆窗口。
+        "context_window_tokens": 32768,
+        "reserved_output_tokens": 1024,
+        "budget_safety_tokens": 512,
         # 2026-11-20 真机修复：历史里 assistant 消息都不带 [tag] → 模型模仿历史，也不再输出标签
         # （已用真实历史副本实测：空历史会出标签，真实历史 100% 不出）。给历史回复补标签纠正格式。
         "history_action_tags": True,

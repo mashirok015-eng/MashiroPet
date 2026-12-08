@@ -1,4 +1,4 @@
-"""S4 大脑单元测试（不依赖 pytest；``python tests/test_brain_s4.py`` 可直接跑）。
+﻿"""S4 大脑单元测试（不依赖 pytest；``python tests/test_brain_s4.py`` 可直接跑）。
 
 命名按 ``task-cards.md`` §2.4：``tests/test_<领域>_<会话>.py``。
 这里只测 ``host/brain/**`` 与 ``host/memory/**`` 的内部逻辑；
@@ -796,7 +796,7 @@ def test_config_prompt_budget_defaults_backward_compatible() -> None:
     try:
         cfg = ConfigManager(path)
         assert cfg.get("brain.history_token_budget") == 1200
-        assert cfg.get("brain.prompt_total_budget") == 8000
+        assert cfg.get("brain.prompt_total_budget") == 0          # 2026-12-08 起默认不封顶（窗口决定）
         assert cfg.get("persona.max_chars") == 12000
         assert cfg.get("persona.user_info_max_chars") == 2000
         assert cfg.get("brain.history_limit") == 40                   # 老键不被覆盖
@@ -867,7 +867,12 @@ def test_prompt_total_budget_trims_dynamic_then_history() -> None:
 
 
 def test_prompt_total_budget_floor_conflict_logged() -> None:
-    """P0-2：保底 6 条放不进总预算 → 保底优先，但 degraded/reason + WARNING 必须写清。"""
+    """P0-3：保底 6 条放不进总预算 → **以总预算为准**（不再照发），degraded/reason + WARNING 写清。
+
+    旧行为（P0-2）是「保底优先、宁可超预算」，与用户 2026-12-08 拍板的
+    「不让请求带病发出」冲突；现在压到保底以下、总预算兜住，并保留 ``history_floor``
+    和 ``total_floor_conflict`` 两条原因（窗口层 + 总预算层各一条）。
+    """
     logger = logging.getLogger("brain.context")
     handler = _LogCapture()
     logger.addHandler(handler)
@@ -875,8 +880,8 @@ def test_prompt_total_budget_floor_conflict_logged() -> None:
     try:
         built = context_blocks.assemble(system_text="SYS", history_rows=rows,
                                         dynamic=[], total_budget=3000)
-        assert len(built.messages) - 1 == context_blocks.HISTORY_FLOOR   # 不许硬裁到 0
-        assert built.est_input_tokens > built.total_budget
+        assert built.est_input_tokens <= built.total_budget            # 总预算优先
+        assert len(built.messages) - 1 < context_blocks.HISTORY_FLOOR   # 保底被压到以下
         assert built.degraded and "total_floor_conflict" in built.degrade_reason
         assert any("total_floor_conflict" in m and "保底" in m for m in handler.messages), \
             handler.messages
