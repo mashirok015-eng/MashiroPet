@@ -224,7 +224,10 @@ def run_gui(bridge: PetBridge, args: argparse.Namespace, manifest_failure: str) 
     window = _build_window(bridge, args)
     if window is not None:
         _attach_sinks_to_window(bridge, window)
-        _schedule_fit(window, bridge)
+        # task-43：首轮裁窗结束后要处理「裁窗期间排队」的换装请求（以前只有换装引发的重裁窗
+        # 才会消费 `_PENDING_COSTUME`，启动后 8 秒内右键选的服装会被静默丢弃）。
+        _schedule_fit(window, bridge,
+                      on_finished=lambda _status: _drain_pending_costume(window, bridge, args))
 
     if args.seconds > 0:
         QTimer.singleShot(int(args.seconds * 1000), app.quit)
@@ -406,6 +409,46 @@ def _costume_bubble(bridge, text: str, ttl_ms: int) -> None:
         log.debug("换装提示气泡失败", exc_info=True)
 
 
+#: 换装遮罩的**硬超时**（毫秒）：到点还没恢复显示就强制恢复。
+#: 真机教训（2026-12-08）：换装第 2 步以后任何一处抛异常/卡住，`_end_costume_cover` 就没人调，
+#: 窗口永远停在 opacity=0（用户看到「模型消失」，还以为崩溃了）。这条兜底不依赖换装流程走完。
+COSTUME_COVER_WATCHDOG_MS = 20000
+
+
+def _arm_costume_cover_watchdog(window, cover, delay_ms: int = COSTUME_COVER_WATCHDOG_MS, *,
+                                schedule=None) -> None:
+    """给「暂时隐藏画面」挂一条硬超时兜底：到点仍处于遮罩状态 → 无条件恢复显示。
+
+    `cover` 是 `_begin_costume_cover` 返回的可变 dict，`_end_costume_cover` 幂等（covered 置 False），
+    所以正常流程先恢复时这里就是空操作。任何异常都不抛。
+    ``schedule(delay_ms, fn)`` 可注入（测试用同步调度，不依赖 Qt 事件循环）。
+    """
+    if not cover or not cover.get("covered"):
+        return
+    try:
+        if schedule is None:
+            from PySide6.QtCore import QTimer
+
+            def schedule(delay_ms: int, fn) -> None:   # noqa: F811
+                QTimer.singleShot(int(delay_ms), fn)
+
+        def _force_restore() -> None:
+            if not cover.get("covered"):
+                return
+            log.error("换装遮罩超过 %d ms 仍未恢复 → 强制恢复画面（换装流程可能卡住/抛异常）",
+                      int(delay_ms))
+            try:
+                _costume_bubble(getattr(window, "bridge", None),
+                                "换装超时，已恢复画面", 5000)
+            except Exception:                          # noqa: BLE001
+                pass
+            _end_costume_cover(window, cover)
+
+        schedule(max(1000, int(delay_ms)), _force_restore)
+    except Exception:                                  # noqa: BLE001
+        log.debug("换装遮罩超时兜底注册失败（忽略）", exc_info=True)
+
+
 def _switch_costume(window, bridge, costume: str, args: argparse.Namespace, *,
                     refit_schedule=None) -> None:
     """右键菜单选服装（task-37/38）：bridge 换模型/清单/执行器/常态表情/ready，再重裁窗。
@@ -434,6 +477,7 @@ def _switch_costume(window, bridge, costume: str, args: argparse.Namespace, *,
     scale_before = float(getattr(window, "scale", 1.0) or 1.0)
     scale_epoch_before = int(getattr(window, "scale_user_epoch", 0))
     cover = _begin_costume_cover(window)
+    _arm_costume_cover_watchdog(window, cover)
     try:
         _costume_bubble(bridge, f"正在换装：{name} …", 15000)
         ok, message = bridge.switch_costume(name, str(getattr(args, "models_dir", "") or ""))
@@ -447,15 +491,22 @@ def _switch_costume(window, bridge, costume: str, args: argparse.Namespace, *,
         _costume_bubble(bridge, f"换装失败，已保留当前服装", 5000)
         _end_costume_cover(window, cover)
         return
-    manifest = getattr(bridge, "manifest", None)
+    # task-43：换装成功后的收尾（动作表/重裁窗排队）也必须异常安全 —— 以前这里一抛异常，
+    # 遮罩就永远收不回来（opacity=0 → 用户看到「模型消失」）。失败只记录并恢复画面。
     try:
-        window.motion_names = _representative_motions(manifest)
-        window.idle_motion = _idle_motion(manifest)
+        manifest = getattr(bridge, "manifest", None)
+        try:
+            window.motion_names = _representative_motions(manifest)
+            window.idle_motion = _idle_motion(manifest)
+        except Exception:                              # noqa: BLE001
+            log.exception("换装后更新窗口动作表失败（裁窗并集可能不全）")
+        _refit_after_costume(window, bridge, schedule=refit_schedule, cover=cover,
+                             scale_before=scale_before, scale_epoch_before=scale_epoch_before,
+                             previous=previous)
     except Exception:                                  # noqa: BLE001
-        log.exception("换装后更新窗口动作表失败（裁窗并集可能不全）")
-    _refit_after_costume(window, bridge, schedule=refit_schedule, cover=cover,
-                         scale_before=scale_before, scale_epoch_before=scale_epoch_before,
-                         previous=previous)
+        log.exception("[pet.menu] 换装后收尾异常（立即恢复画面，不再等重裁窗）")
+        _costume_bubble(bridge, "换装完成（画面已恢复，裁窗跳过）", 4000)
+        _end_costume_cover(window, cover)
 
 
 def _restore_scale_after_costume(window, bridge, scale_before, scale_epoch_before=0) -> None:
@@ -597,6 +648,24 @@ def _finish_costume_refit(window, bridge, manifest, cover, scale_before,
                         refit_schedule=pending[2])
 
 
+def _drain_pending_costume(window, bridge, args, *, schedule=None) -> None:
+    """首轮裁窗结束后处理「裁窗期间排队」的换装请求（task-43）。
+
+    `_finish_costume_refit` 只在**换装引发的重裁窗**里消费 `_PENDING_COSTUME`；启动首轮裁窗
+    （`run_gui` 里的 `_schedule_fit(window, bridge)`）没有 on_finished → 用户在这 8 秒内从右键
+    菜单/设置窗选的服装会被静默丢弃（2026-12-08 实测：请求排进去后一直不执行，用户以为没反应）。
+    这里补一条收尾：首轮 fit 结束（成功/失败/放弃都算）→ 有排队就接着切。
+    """
+    global _PENDING_COSTUME
+    pending = _PENDING_COSTUME
+    if not pending:
+        return
+    name, pending_args, refit_schedule = pending
+    log.info("[pet.menu] 首轮裁窗结束 → 处理排队换装：%r", name)
+    _switch_costume(window, bridge, name, pending_args or args,
+                    refit_schedule=refit_schedule or schedule)
+
+
 def _refit_after_costume(window, bridge, *, schedule=None, cover=None,
                          scale_before=None, scale_epoch_before=0,
                          previous=None, wait_stable=None) -> None:
@@ -633,9 +702,15 @@ def _refit_after_costume(window, bridge, *, schedule=None, cover=None,
             QTimer.singleShot(int(delay_ms), fn)
 
     def _finished(status: str) -> None:
-        _finish_costume_refit(window, bridge, manifest, cover, scale_before,
-                              scale_epoch_before, status, previous=previous,
-                              wait_stable=wait_stable)
+        # task-43：收尾函数本身抛异常时也必须把遮罩收回来（否则窗口永远隐藏），
+        # 所以这里再包一层：记录异常 + 强制恢复显示（`_end_costume_cover` 幂等）。
+        try:
+            _finish_costume_refit(window, bridge, manifest, cover, scale_before,
+                                  scale_epoch_before, status, previous=previous,
+                                  wait_stable=wait_stable)
+        except Exception:                              # noqa: BLE001
+            log.exception("[pet.menu] 换装收尾异常（强制恢复画面）")
+            _end_costume_cover(window, cover)
 
     schedule(120, lambda: _schedule_fit(window, bridge, on_finished=_finished))
     log.info("换装后重新裁窗已排队（新模型 bbox 可能不同）")
@@ -1264,7 +1339,10 @@ def _enable_crash_log(args: argparse.Namespace | None = None) -> None:
             return
 
         try:
-            faulthandler.enable(file=handle, all_threads=True)
+            # 3.12 实测：all_threads=True 时，LuaJIT 高频 SEH（0xE24C4A02）+ 跨线程 dump 会偶发
+            # 在「dump 另一个线程的栈」时踩到访问违例（0xC0000005，崩溃日志最后一帧是 asyncio 线程
+            # 且行号=0）。渲染崩溃只关心**当前线程**（Qt/渲染全在主线程），所以只 dump 当前线程。
+            faulthandler.enable(file=handle, all_threads=False)
             enabled = bool(faulthandler.is_enabled())
             _crash_log_write(f"faulthandler={'enabled' if enabled else 'disabled'}")
         except Exception as exc:                               # noqa: BLE001

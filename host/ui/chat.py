@@ -83,6 +83,11 @@ except Exception:                                                  # noqa: BLE00
 #: OR 主判据方向不变（``_composing`` 或 ``isVisible()`` 任一成立就让 Enter 给输入法）。
 IME_STALE_SECS = 1.5
 
+#: 空态通知行的**文本上限**（字符）：提示累积过多时只保留最近一段（前面加 ``…``），
+#: 避免无限刷屏。历史区仍保留完整系统行（``append_system`` 走 history）。
+#: 真正“显示多少”还会按空态可用高度自适应（见 ``_fit_empty_notice``）。
+EMPTY_NOTICE_MAX_CHARS = 600
+
 #: 状态机（P0）：idle 可发送；sending 等首个 delta；streaming 正在收流。
 STATE_IDLE = "idle"
 STATE_SENDING = "sending"
@@ -429,6 +434,9 @@ class ChatWindow(QWidget):
         #: 是否已有真正的会话内容（用户/助手消息）。系统提示不算，否则启动时
         #: ``app.py`` 的「启动中…」会立刻把空态盖掉（空态在真机就永远看不到）。
         self._has_conversation = False
+        #: 空态通知的**完整文本**（最近 EMPTY_NOTICE_MAX_CHARS 字）；控件上显示的可能是
+        #: 按可用高度裁过开头的副本，窗口变大时再从这里恢复（见 ``_fit_empty_notice``）。
+        self._empty_notice_full = ""
         self._streaming = False
         self._normal_fmt: QTextCharFormat | None = None
         #: task-20：当前流式正文的起点（文档字符位置，即「真白：」之后）——
@@ -667,6 +675,18 @@ class ChatWindow(QWidget):
 
         # 系统提示（启动中/更新进度/新聊天）在空态下也可见：以通知行显示在快捷问题下方，
         # 不单独收起空态；真正的用户/助手消息才切到消息流。
+        #
+        # 布局坑（用户 2026-12-08 截图：只显示上半截）：QLabel 开了 wordWrap 后，
+        # 若用 ``layout.addWidget(label, 0, Qt.AlignmentFlag.AlignHCenter)`` 直接挂到
+        # QVBoxLayout，QLayout 会按「对齐项的 sizeHint」而不是「实际可用宽度」分配高度；
+        # wordWrap 的 sizeHint 宽度在 maxWidth 约束下会算成一个很窄的值（实测 455 宽的文字
+        # 只拿到 88px 高，而 heightForWidth(455)=133px）→ 下半截被裁。
+        # 修法：左右加 stretch 的 QHBoxLayout + **不带 alignment** 挂 QLabel：
+        # 宽度 = min(460, 可用宽度)，高度由 heightForWidth 正常参与布局。
+        notice_row = QHBoxLayout()
+        notice_row.setContentsMargins(0, 0, 0, 0)
+        notice_row.setSpacing(0)
+        notice_row.addStretch(1)
         self.empty_notice = QLabel("", page)
         self.empty_notice.setObjectName("ChatEmptyNotice")
         self.empty_notice.setProperty("role", "hint")
@@ -674,8 +694,13 @@ class ChatWindow(QWidget):
         self.empty_notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_notice.setWordWrap(True)
         self.empty_notice.setMaximumWidth(460)
+        # 纵向 Minimum：布局可以按 heightForWidth 给足高度，但不把它压到半行。
+        self.empty_notice.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                        QSizePolicy.Policy.Minimum)
         self.empty_notice.setVisible(False)
-        layout.addWidget(self.empty_notice, 0, Qt.AlignmentFlag.AlignHCenter)
+        notice_row.addWidget(self.empty_notice, 0)
+        notice_row.addStretch(1)
+        layout.addLayout(notice_row)
 
         layout.addStretch(1)
         return page
@@ -791,12 +816,59 @@ class ChatWindow(QWidget):
         notice = str(text or "").strip()
         if not notice:
             return
-        current = str(self.empty_notice.text() or "").strip()
+        current = self._empty_notice_full.strip()
         combined = f"{current}\n{notice}" if current else notice
-        if len(combined) > 600:                        # 只保留最近一段，避免通知刷屏
-            combined = "…" + combined[-600:]
+        if len(combined) > EMPTY_NOTICE_MAX_CHARS:     # 只保留最近一段，避免通知刷屏
+            combined = "…" + combined[-(EMPTY_NOTICE_MAX_CHARS - 1):]
+        self._empty_notice_full = combined
         self.empty_notice.setText(combined)
+        # 文本变长后重新参与布局：QLabel(wordWrap) 的高度由 heightForWidth 决定，
+        # 不主动 updateGeometry 的话在部分平台要等下一次 resize 才把新行算进高度。
+        self.empty_notice.updateGeometry()
         self.empty_notice.setVisible(True)
+        self._fit_empty_notice()
+
+    def _fit_empty_notice(self) -> None:
+        """按空态**实际可用高度**裁掉提示开头，保证整段文字完整显示（不被拦腰裁断）。
+
+        为什么需要：``wordWrap`` 的 ``heightForWidth`` 只有在“宽度×高度都够”时才成立。
+        窗口最小 760×560、系统大字号或空态通知累积时，页内竖直空间可能不足，布局会把
+        QLabel 压到 heightForWidth 以下 → 下半截被裁（用户 2026-12-08 截图）。
+        这里用布局的真实分配高度反推：不够就从**开头**删（保留最近一段并加 ``…``），
+        直到 ``label.height() >= heightForWidth(label.width())``。历史区仍保留全文。
+        窗口变大时会从 :attr:`_empty_notice_full` 恢复更多内容。
+        """
+        try:
+            self._fit_empty_notice_inner()
+        except RuntimeError:                           # 控件已销毁（showEvent 的 singleShot 迟到）
+            log.debug("[ui.chat] 空态提示适配时控件已销毁（忽略）")
+
+    def _fit_empty_notice_inner(self) -> None:
+        label = self.empty_notice
+        full = str(self._empty_notice_full or "")
+        if not full:
+            return
+        layout = self.empty_state.layout()
+        if layout is None or label.width() <= 0:
+            return                                   # 还没显示/布局过，等 show/resize 再算
+        if not self.empty_state.isVisible():
+            return                                   # 切到消息流/窗口收起：等回到空态再算
+        text = full
+        for _ in range(32):
+            label.setText(text)
+            label.updateGeometry()
+            layout.activate()
+            width = label.width()
+            if width <= 0:
+                return
+            need = label.heightForWidth(width)
+            if need <= 0 or label.height() >= need:
+                return
+            if len(text) <= 1:
+                return                               # 一个字都放不下（窗口极窄）：不再裁
+            keep = len(text) - max(1, len(text) // 8)
+            text = "…" + text[-keep:]
+        log.debug("[ui.chat] 空态提示裁剪到 %d 字仍未完全适配（窗口过窄/字体过大）", len(text))
 
     def _on_input_changed(self) -> None:
         try:
@@ -979,6 +1051,7 @@ class ChatWindow(QWidget):
         self._stream_start_pos = None
         self._has_conversation = False
         self.history.clear()
+        self._empty_notice_full = ""
         self.empty_notice.clear()
         self.empty_notice.setVisible(False)
         self._show_empty_page()
@@ -1048,6 +1121,15 @@ class ChatWindow(QWidget):
         # D-006b：启动路径（可见但不抢焦点）不走这里，避免把用户当前窗口的焦点抢走。
         if self._focus_on_show:
             self.input.focus_in()
+        # 显示前几何还没定稿：下一轮事件循环再按真实可用高度适配一次空态提示。
+        QTimer.singleShot(0, self._fit_empty_notice)
+
+    def resizeEvent(self, event) -> None:                   # noqa: N802 —— Qt 命名
+        super().resizeEvent(event)
+        # 窗口变窄/变矮时提示可能被压到 heightForWidth 以下；变大时恢复更多文字。
+        # 构造期 resize(980,700) 早于 _build_ui（empty_notice 还不存在）→ 跳过。
+        if getattr(self, "empty_notice", None) is not None:
+            self._fit_empty_notice()
 
     @property
     def input_has_focus(self) -> bool:

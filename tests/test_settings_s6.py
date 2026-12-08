@@ -737,6 +737,38 @@ def test_real_config_not_touched_and_offscreen() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# 10. 设置窗 ↔ pet.ready 服装同步的接线口径（用户 2026-12-08 反馈）
+# --------------------------------------------------------------------------- #
+def test_pet_ready_costume_wiring() -> None:
+    """右键换装只重发 pet.ready：host 必须以 ready 的实际服装刷新设置窗。"""
+    from host.ui.settings import SettingsDialog
+
+    app_src = (APP_ROOT / "host" / "ui" / "app.py").read_text(encoding="utf-8")
+    settings_src = inspect.getsource(SettingsDialog)
+    check("settings_exposes_runtime_costume_api",
+          callable(getattr(SettingsDialog, "note_runtime_costume", None))
+          and callable(getattr(SettingsDialog, "note_pet_offline", None)),
+          "SettingsDialog.note_runtime_costume / note_pet_offline")
+    check("app_forwards_pet_ready_costume",
+          'self.inbox.put({"k": "pet_assets"})' in app_src
+          and "last_pet_costume" in app_src
+          and "note_runtime_costume" in app_src,
+          "pet_assets 仍是纯 ping；实际服装走 last_pet_costume() → 设置窗")
+    check("app_reports_pet_offline_to_settings",
+          'kind == "pet_offline"' in app_src
+          and "async def _on_lost" in app_src
+          and "note_pet_offline" in app_src,
+          "pet 断线/进程死 → pet_offline → 设置窗撤掉成功态")
+    check("app_syncs_settings_on_open",
+          "_sync_from_disk" in app_src and 'source="open_settings"' in app_src,
+          "打开设置窗先对齐磁盘最新值 + pet 实际服装（不等 1.5s）")
+    check("disk_poll_respects_runtime_costume",
+          "_runtime_costume" in settings_src
+          and 'external.pop("models.active_costume"' in settings_src,
+          "宠物在线时磁盘轮询不会把实际服装改回旧值")
+
+
+# --------------------------------------------------------------------------- #
 def main() -> int:
     print("M5 批次 A 设置窗自证（offscreen Qt；临时配置在 app/_s6-tmp；不弹真窗/不出声/不联网）")
     print("=" * 78)
@@ -755,6 +787,7 @@ def main() -> int:
         test_tray_settings_entry()
         test_pending_decisions_interface_only()
         test_real_config_not_touched_and_offscreen()
+        test_pet_ready_costume_wiring()
     finally:
         for leftover in list(_CREATED_TMP):
             shutil.rmtree(leftover, ignore_errors=True)

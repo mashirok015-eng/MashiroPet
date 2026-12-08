@@ -122,6 +122,13 @@ HOLD_TICK_MS = 16
 #: 只在「动作起播后可能进 hold 的窗口」采样（起播 3.0 s 后，够抓末段；点击/loop idle 不采）。
 FACE_TRACK_TICK_MS = 33
 FACE_TRACK_START_MS = 3000
+#: S4/S2 交界（2026-12-08）：face-track 结束边沿的「可疑跳变」阈值。
+#: 旧实现只在单帧跳变 >0.6 时猜「动作播完了」，但表情层会把末帧的 ``EYE_*_SMILE``
+#: 拉到 1.0、把 ``EYE_*_OPEN`` 乘小（smile01 = ×0.75），真有 finish 时 delta 可能只有
+#: 0.26 → 采样不停，引擎 finish 后恢复/眨眼的帧被当成「末帧」冻结进 hold
+#: （真机 2026-12-08 20:10:30 的 hold 快照 = L 0.00 / R 0.25，冻结成细缝 4.5 s）。
+#: 现在任何 ≥0.2 的跳变都问一次 ``is_motion_finished()`` 确认，确认后才停采样。
+FACE_TRACK_JUMP_EPS = 0.2
 HOLD_MAX_MS_DEFAULT = 10000
 #: 没量到真实时长时的动作剩余估计（真机 smile02 约 4.7 s）
 MOTION_DEFAULT_MS = 4700
@@ -386,10 +393,9 @@ class ActExecutor:
             return False
         self._expression_token += 1
         token = self._expression_token
-        ok = bool(self.renderer.set_expression(resolved))
+        ok = self._apply_expression(resolved)
         if not ok:
             return False
-        self.current_expression = resolved
         self._ensure_eye_diag()                        # task-35：表情变化前后也采样双眼
         if hold_ms is None:
             # 永久保持：不排恢复定时器；记住它作为「临时表情到期后的恢复目标」
@@ -409,6 +415,41 @@ class ActExecutor:
         self._schedule(int(hold), lambda t=token: self._restore_expression_if_current(t))
         return True
 
+    def _apply_expression(self, resolved: str) -> bool:
+        """应用一个**已解析**的表情，并保证表达式层同一时刻只有一个表情。
+
+        为什么要先 ``reset_expression``：moc3 的表达式管理器
+        （``pet/third_party/live2d-v2-lua/live2d/cubism3/expression.lua``
+        ``ExpressionManager:play``）不会移除旧 player，而是给它排一个 fade_out、
+        同时把新 player 加进列表 —— fade_out（资源里是 500 ms）期间**两条表达式同时
+        生效**，``calc:"mult"`` 参数相乘（smile01 ×0.75 × smile03 ×0.93 = 0.6975）
+        → 眼睛被压得比最后一个表情应有的更小。moc 引擎（``LAppModel:SetExpression``）
+        自己会 ``stopAllMotions``，所以以前没暴露；在切换时统一 reset 一次，
+        任何渲染器都只有一个表情生效。
+
+        同一表情重复设置时**不动**（不 reset、不重复 set）：moc3 重复 play 同一个
+        表情同样会叠加，而 reset 会让眼睛先闪回 1.0 再淡入；持久表情每轮被
+        host 重发一次（``pet.expression``）时必须是无感的。
+        """
+        if not resolved:
+            return False
+        if resolved == self.current_expression:
+            return True
+        resetter = getattr(self.renderer, "reset_expression", None)
+        if callable(resetter):
+            try:
+                resetter()
+            except Exception:                          # noqa: BLE001
+                log.debug("reset_expression 失败（继续 set）：%r", resolved, exc_info=True)
+        try:
+            ok = bool(self.renderer.set_expression(resolved))
+        except Exception:                              # noqa: BLE001
+            log.exception("set_expression 抛异常：%r", resolved)
+            return False
+        if ok:
+            self.current_expression = resolved
+        return ok
+
     def clear_expression(self, reason: str = "") -> bool:
         """清表情（回 default/idle）。D-039 ②4：**动作前先清**，避免旧表情挂在新动作上。"""
         self._expression_token += 1                       # 作废在飞的恢复定时器
@@ -416,14 +457,14 @@ class ActExecutor:
         self._persistent_expression = ""
         self._expression_restore_to = ""
         previous = self.current_expression
-        self.current_expression = ""
         target = self._default_expression
         ok = False
         if target:
             try:
-                ok = bool(self.renderer.set_expression(target))
+                ok = self._apply_expression(target)
             except Exception:                          # noqa: BLE001
                 log.debug("清表情时 set_expression 失败", exc_info=True)
+        self.current_expression = ""
         log.info("clear expression before action（reason=%s，原 %r -> %r ok=%s）",
                  reason or "-", previous, target, ok)
         return ok
@@ -839,18 +880,44 @@ class ActExecutor:
         if not sample:
             return
         previous = self._motion_face_track
-        # 结束边沿检测（不额外调 is_motion_finished，避免污染 poll 统计）：
-        # motion 一结束引擎会立刻 release 权重，眼睛/笑容在**一帧内**跳回默认值（幅度 ≈1.0）。
-        # 检测到这种跳变 → 保留上一帧样本（= 动作末帧）并停止采样，不把"恢复后的脸"采进来。
+        # 结束边沿检测：motion 一结束引擎会立刻 release 权重，眼睛/笑容在一帧内跳回
+        # 默认值（幅度 ≈1.0）。S4/S2 交界（2026-12-08）：旧实现只在单帧 delta >0.6 时猜
+        # 「播完了」，但表情层会把末帧 SMILE 拉到 1.0、把 EYE_OPEN 乘小（smile01 ×0.75），
+        # 真有 finish 时 delta 可能只有 0.26 → 采样不停，**引擎 finish 后恢复/眨眼的帧
+        # 被当成「末帧」冻结进 hold**（真机日志：hold 快照 L=0.00 R=0.25 → 眼睛细缝 4.5s）。
+        # 现在只要出现 ≥0.2 的可疑跳变就问一次 is_motion_finished 确认：确认 finish 才
+        # 停采样并保留 previous（= 最后一个 pre-finish 帧）；没播完就继续跟（动作内部的
+        # 快速眼部动画不会再被误判成 finish）。
         if previous:
+            jump = 0.0
             for param_id in ("PARAM_EYE_L_OPEN", "PARAM_EYE_R_OPEN",
                              "PARAM_EYE_L_SMILE", "PARAM_EYE_R_SMILE"):
                 if param_id in previous and param_id in sample:
-                    if abs(sample[param_id] - previous[param_id]) > 0.6:
-                        self._face_track_token += 1    # 停：保留 previous 作为末帧快照
-                        return
+                    jump = max(jump, abs(sample[param_id] - previous[param_id]))
+            if jump > FACE_TRACK_JUMP_EPS:
+                finished = self._motion_finished_checked()
+                if finished is None:                   # 渲染器没有该接口 → 退回旧的 0.6 启发式
+                    finished = jump > 0.6
+                if finished:
+                    self._face_track_token += 1        # 停：保留 previous 作为末帧快照
+                    return
         self._motion_face_track = sample
         self._schedule(FACE_TRACK_TICK_MS, lambda tk=token: self._face_track_tick(tk))
+
+    def _motion_finished_checked(self) -> bool | None:
+        """只读问一次「动作播完了吗」；渲染器不支持时返回 None。
+
+        只在 face-track 采到可疑跳变时调用（每个动作至多几次），不会污染常规 poll 的
+        500 ms 节拍；``LAppModel:IsMotionFinished`` 只查队列、不推进动画。
+        """
+        checker = getattr(self.renderer, "is_motion_finished", None)
+        if not callable(checker):
+            return None
+        try:
+            return bool(checker())
+        except Exception:                              # noqa: BLE001
+            log.debug("is_motion_finished 失败（face-track 结束边沿）", exc_info=True)
+            return None
 
     def _hold_tick(self, token: int) -> None:
         if token != self._hold_tick_token or not self._hold_snapshot:
@@ -1198,8 +1265,7 @@ class ActExecutor:
         self._expression_hold_until = 0.0
         if restore_to:
             try:
-                if self.renderer.set_expression(restore_to):
-                    self.current_expression = restore_to
+                if self._apply_expression(restore_to):
                     log.info("临时表情结束 → 恢复持久表情 %r（token=%d）", restore_to, token)
                     return
             except Exception:                          # noqa: BLE001
@@ -1227,12 +1293,11 @@ class ActExecutor:
             if not resolved:
                 continue
             try:
-                if not self.renderer.set_expression(resolved):
+                if not self._apply_expression(resolved):
                     continue
             except Exception:                          # noqa: BLE001
                 log.debug("恢复常态表情失败：%r", resolved, exc_info=True)
                 continue
-            self.current_expression = resolved
             if not self._persistent_expression:
                 # 兜底套用常态表情后它就是新的持久表情（临时表情到期仍会回到它）
                 self._persistent_expression = resolved
@@ -1242,8 +1307,7 @@ class ActExecutor:
             self.current_expression = ""
             return
         try:
-            if self.renderer.set_expression(self._default_expression):
-                self.current_expression = self._default_expression
+            if self._apply_expression(self._default_expression):
                 log.debug("默认表情: %s", self._default_expression)
         except Exception:                              # noqa: BLE001
             log.debug("默认表情失败", exc_info=True)

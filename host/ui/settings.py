@@ -747,6 +747,15 @@ class SettingsDialog(QDialog):
         self._status: Optional[QLabel] = None
         #: 服装下拉（唯一一个 kind=costume 字段）；切角色/改模型根目录时就地重扫
         self._costume_combo: Optional[QComboBox] = None
+        #: pet.ready 报来的「当前实际服装」。非空时**优先于 config.json**：pet 右键换装
+        #: 是先发 pet.ready、后持久化；写盘失败/延迟/崩溃回退时磁盘值可能不是实际服装。
+        #: 宠物断线（``note_pet_offline``）时清空，交回磁盘轮询。
+        self._runtime_costume = ""
+        #: 最近是否收到过 pet 断线事件（pet.ready 到达时清零）。用于避免宠物没连上时
+        #: 把「已同步宠物菜单」写成成功态（此时磁盘值只是配置，不代表实际服装）。
+        self._pet_offline = False
+        #: 外部同步回填控件期间为 True：此时控件信号**不算用户编辑**（不改脏状态）。
+        self._syncing_external = False
 
         for key in self._fields:
             self._initial[key] = self._read_cfg(key)
@@ -1061,6 +1070,10 @@ class SettingsDialog(QDialog):
                 log.warning("[settings] 脏状态监听接线失败：key=%s", key, exc_info=True)
 
     def _on_edited(self, *_args: Any) -> None:
+        # 外部同步（磁盘/pet.ready）回填控件时也会发 currentIndexChanged/textChanged；
+        # 那不是用户编辑，不能把刚同步好的状态又标成“有未保存更改”。
+        if self._syncing_external:
+            return
         self._refresh_dirty()
 
     # -- 服装下拉：数据来源 / 切角色后重扫 ---------------------------------
@@ -1139,12 +1152,61 @@ class SettingsDialog(QDialog):
         else:
             self.set_status(CLEAN_TEXT)
 
+    def _apply_external_updates(self, updates: Mapping[str, Any], *,
+                                status: str = "") -> bool:
+        """把外部（宠物菜单写盘 / pet.ready 实际服装）变更回填到控件。
+
+        * 窗口不可见 → 不回填（下次打开重新读）；
+        * **有未保存草稿 → 绝不覆盖**，只把页脚改成警告（用户自己的编辑优先）；
+        * 回填期间 ``_syncing_external=True``：控件信号不算用户编辑，避免刚同步完就变脏；
+        * 回填成功后同步 ``_initial`` / ``_dirty_baseline``（保存时的 changed 基线）。
+
+        返回 True = 已回填；False = 未回填（不可见/有草稿/无有效键）。
+        """
+        if not self.isVisible():
+            return False
+        updates = {str(key): value for key, value in dict(updates).items()
+                   if str(key) in self._binders}
+        if not updates:
+            return False
+        if self._has_unsaved_changes():
+            self.set_status(
+                "检测到宠物菜单已更改；当前有未保存草稿，不会自动覆盖，"
+                "请先取消/保存后重开设置。",
+                tone="warning",
+            )
+            return False
+        self._syncing_external = True
+        try:
+            for key, value in updates.items():
+                self.set_field_value(key, value)
+        except Exception:                                        # noqa: BLE001
+            log.warning("[settings] 外部配置回填失败（忽略）：keys=%s", sorted(updates),
+                        exc_info=True)
+            return False
+        finally:
+            self._syncing_external = False
+        self._initial.update(updates)
+        if any(key in updates for key in
+               ("models.active_costume", "models.active_character", "models.models_dir")):
+            self._reload_costume_options()
+        self._dirty_baseline = self.field_values()
+        self._refresh_dirty()
+        if status:
+            self.set_status(status, tone="success")
+        return True
+
     def _sync_from_disk(self) -> None:
         """设置窗可见且无未保存改动时，同步 pet 菜单写入磁盘的最新配置。
 
         场景：设置窗打开后，用户右键桌宠换装 → pet 进程写 config.json。
         旧实现仍显示打开时的快照，用户会误以为设置值才是当前服装。
         这里只读 ConfigManager（不写），不覆盖用户正在编辑的草稿。
+
+        **注意**：``models.active_costume`` 在 pet 在线时以 ``pet.ready`` 报来的实际
+        服装为准（见 :meth:`note_runtime_costume`）——pet 是「先发 ready、后写盘」，
+        写盘失败/延迟或崩溃回退时磁盘值会短暂落后。所以有 ``_runtime_costume`` 时
+        不把磁盘的 costume 回填（其余键照常同步）。
         """
         if not self.isVisible() or not self._cfg_path:
             return
@@ -1156,6 +1218,9 @@ class SettingsDialog(QDialog):
             return
         external = {key: value for key, value in current.items()
                     if value != self._initial.get(key)}
+        if self._runtime_costume and "models.active_costume" in external:
+            # pet.ready 已确认实际服装；磁盘的旧值可能只是还没写/写失败，不能覆盖实际值。
+            external.pop("models.active_costume", None)
         if not external:
             return
         if self._has_unsaved_changes():
@@ -1165,20 +1230,82 @@ class SettingsDialog(QDialog):
                 tone="warning",
             )
             return
-        try:
-            for key, value in external.items():
-                self.set_field_value(key, value)
-        except Exception:                                        # noqa: BLE001
-            log.warning("[settings] 外部配置回填失败（忽略）", exc_info=True)
+        if not self._apply_external_updates(
+                external, status=("已同步 config.json 最新值（宠物未连接，实际服装待恢复后确认）"
+                                  if self._pet_offline
+                                  else "已同步宠物菜单中的最新配置")):
             return
-        self._initial.update(external)
-        if ("models.active_costume" in external or "models.active_character" in external
-                or "models.models_dir" in external):
-            self._reload_costume_options()
-        self._dirty_baseline = self.field_values()
-        self._refresh_dirty()
-        self.set_status("已同步宠物菜单中的最新配置", tone="success")
+        if self._pet_offline:
+            self.set_status(
+                "已同步 config.json 最新值；宠物进程未连接，实际服装以恢复后的 pet.ready 为准。",
+                tone="warning",
+            )
         log.info("[settings] 已同步外部配置变更：%s", sorted(external))
+
+    def note_runtime_costume(self, costume: str, *, source: str = "pet") -> bool:
+        """``pet.ready`` 报来的**实际服装** → 设置窗（可见且干净时）刷新下拉与提示。
+
+        为什么不能只依赖 ``config.json``：pet 右键换装走自己的 ``_switch_costume``，
+        成功后才 ``ConfigManager().set("models.active_costume", …)``；若写盘失败、写盘
+        慢于 ``pet.ready``，或者换装后画面不稳定触发回退，磁盘值都可能不是用户眼前
+        实际加载的服装。``pet.ready`` 里的 ``model_path`` 才是当前真实模型。
+
+        行为：
+        * 记录 ``_runtime_costume``：在宠物在线期间它压过磁盘值（``_sync_from_disk``
+          不会把下拉改回旧值）；
+        * 无草稿 → 选中下拉里的该服装（列表里没有就动态补一项并标注），页脚提示
+          「已同步宠物当前服装」；
+        * 有未保存草稿 → 只警告、不覆盖（用户编辑优先）。
+
+        返回 True = 已确认/已回填；False = 未处理（空值/窗口不可见/有草稿）。
+        """
+        name = str(costume or "").strip()
+        if not name or not self.isVisible():
+            return False
+        was_offline = self._pet_offline
+        self._runtime_costume = name
+        self._pet_offline = False
+        combo = self._costume_combo
+        previous = _costume_value(combo) if combo is not None else ""
+        if (combo is not None and previous == name
+                and str(self._initial.get("models.active_costume") or "") == name):
+            if was_offline:                                  # 恢复在线：撤掉断线警告
+                self.set_status(f"宠物已恢复：当前服装 {name}", tone="success")
+                log.info("[settings] 宠物恢复在线（服装未变：%r），已撤掉断线警告", name)
+            return True                                       # 已经是这个值：不重复提示
+        if not self._apply_external_updates({"models.active_costume": name}):
+            return False
+        label = name
+        if combo is not None:
+            index = combo.findData(name)
+            if index >= 0:
+                label = str(combo.itemText(index))
+        self.set_status(f"已同步宠物当前服装：{label}（slug={name}）", tone="success")
+        log.info("[settings] pet.ready 实际服装已同步到设置窗：%r（source=%s）",
+                 name, source or "-")
+        return True
+
+    def note_pet_offline(self, reason: str = "") -> None:
+        """宠物进程断开/崩溃 → 交回磁盘口径，并撤掉页脚的「已保存/已同步」成功态。
+
+        换装失败的常见现场就是 pet 渲染层崩溃（0xC0000005）：此时设置窗若还显示
+        「已同步…」，用户会以为新服装已经生效。这里改成明确警告；宠物 watchdog
+        重启后收到新的 ``pet.ready``，会自动按**实际加载的服装**再刷新一次。
+        """
+        self._runtime_costume = ""
+        self._pet_offline = True
+        if not self.isVisible() or self._status is None:
+            return
+        text = str(self._status.text() or "")
+        tone = str(self._status.property("tone") or "")
+        if tone != "success" and "已同步" not in text and "已保存" not in text:
+            return
+        self.set_status(
+            "宠物进程已断开：刚才的换装可能没有生效；宠物恢复后会自动按实际服装刷新。",
+            tone="warning",
+        )
+        log.warning("[settings] 宠物进程断开（%s）→ 设置窗成功态提示已改为警告",
+                    reason or "-")
 
     # -- 草稿：收集 → 校验 → payload --------------------------------------
     def collect_values(self) -> tuple[dict[str, Any], list[str]]:

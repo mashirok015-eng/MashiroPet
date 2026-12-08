@@ -557,6 +557,15 @@ class Live2DWidgetBase(QOpenGLWidget):
         from zst_model_archive import clear_virtual_byte_cache, is_virtual_path, prefetch_virtual_model_resources
         if not model_json_path or not self._live2d:
             return
+        # 阶段日志（永久）：换装原生崩溃（0xC0000005）没有 Python traceback，只能靠 stage 定位
+        # 崩在「路径校验 / 卸旧模型 / 重建 LuaJIT state / LAppModel / model.json 解析 / 管线」哪一段。
+        load_started = time.perf_counter()
+        log.info("[pet.render] load stage=begin path=%s", model_json_path)
+
+        def _stage(name: str) -> None:
+            log.info("[pet.render] load stage=%s（+%.0f ms）", name,
+                     (time.perf_counter() - load_started) * 1000.0)
+
         self._safe_make_current()
         self._last_model_load_error = ""
         # task-38：**先校验路径再卸载旧模型** —— junction/越权/不存在路径在旧模型还在时就被
@@ -569,8 +578,10 @@ class Live2DWidgetBase(QOpenGLWidget):
             _safe_model_file_path(model_json_path)
         except Exception as exc:                        # noqa: BLE001
             self._last_model_load_error = str(exc) or type(exc).__name__
+            log.warning("[pet.render] load stage=path-check failed：%s", exc)
             print(f"Failed to load model: {exc}", file=sys.stderr)
             return
+        _stage("path-ok")
         # task-38：换模型期间**暂停绘制定时器**。旧模型已 dispose、新模型还没 load 完时若有帧插进来，
         # 会画出「一角贴图」甚至让 Lua 的 model_context/pivot 缓存半初始化（真机 10:52 花屏）。
         try:
@@ -588,15 +599,19 @@ class Live2DWidgetBase(QOpenGLWidget):
             
             had_model = self._model is not None
             self._dispose_model_renderer()
+            _stage("old-model-disposed")
             # task-42：换模（曾经载入过模型）时重建整个 LuaJIT state，彻底隔离旧模型残留。
             # 首次加载不需要（state 本来就是新的），避免多付一次重建开销。
             if had_model or bool(getattr(self, "_live2d_state_used", False)):
                 self._recycle_live2d_runtime()
+                _stage("lua-state-recycled")
             # task-41：更彻底清理 Lua 引擎状态 —— 旧 LAppModel/model_context/interpolate/
             # drawable/paramPivotTable 的 Lua 引用必须真正回收，连续两次 full GC 再建新模型。
             self._compact_live2d_memory()
             self._compact_live2d_memory()
+            _stage("lua-gc")
             self._model = self._live2d.LAppModel()
+            _stage("lapp-model")
             self._live2d_state_used = True
             if is_virtual_path(model_json_path):
                 try:
@@ -605,8 +620,10 @@ class Live2DWidgetBase(QOpenGLWidget):
                     clear_virtual_byte_cache()
             else:
                 self._model.LoadModelJson(model_json_path)
+            _stage("model-json")
             self._render_pipeline = self._render_pipeline_for_model(self._model)
             self._render_pipeline.prepare_model(self._model)
+            _stage("pipeline")
             if self._render_ssaa_scale() <= 1 and self._ssaa_fbo is not None:
                 self._ssaa_fbo.dispose()
             self._custom_hit_areas.set_scene_areas(self._prepare_custom_hit_areas(self._model))
@@ -623,10 +640,12 @@ class Live2DWidgetBase(QOpenGLWidget):
             # task-41：进入「换模稳定门闩」——连续成功绘制 DRAW_STABLE_FRAMES 帧才解除遮罩。
             self.begin_model_transition()
             self.model_loaded.emit()
+            _stage("done")
         except Exception as e:
             # task-38：把失败原因留给 `Live2DRenderer.load_model()` 立刻上报（不再空等 30s）。
             self._last_model_load_error = str(e) or type(e).__name__
             self._model_transition = False
+            log.warning("[pet.render] load stage=failed（%s）：%s", type(e).__name__, e)
             print(f"Failed to load model: {e}", file=sys.stderr)
             self._dispose_model_renderer()
             self._compact_live2d_memory()

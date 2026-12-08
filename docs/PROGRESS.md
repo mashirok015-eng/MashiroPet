@@ -40,6 +40,55 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 - 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
 
 ---
+## 2026-12-08 晚 · 四条实测反馈修复（崩溃根因 / 表情残留 / 空态截断 / 设置同步）
+
+**commit**：本轮 `fix: 换装崩溃根因（faulthandler 跨线程 dump）+ 表情残留 + 空态截断 + 设置同步`
+
+### 用户反馈 → 结论
+
+| # | 现象 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | 初次启动 `vocal_limited_ssr`（SR 皮肤）闪一下后崩，自动回退原装 | 见下「崩溃根因」 | 单线程 dump + 崩溃守卫 + 回退提示 |
+| 2 | 右键切 `live_event_242_ur` 后模型消失、设置窗不同步 | 同一崩溃（死在换装 Lua 重建后，画面停在隐藏态） | 遮罩 20s 硬超时 + 失败回滚 + 设置窗按实际服装同步 |
+| 3 | 回复时眼睛眯成细缝 | **旧表情没清**（`source=system` 的非 idle 动作也保留了持久 `smile01`）+ **hold 抓到 finish 后的眨眼瞬态**（0.25） | 非 idle 动作先 `clear_expression`；hold 只在确认 finish 后保留 pre-finish 帧 |
+| 4 | 空态「启动中…」被截断 | `QLabel` 挂 layout 时带 `AlignHCenter`，QLayout 按 sizeHint 分高度，`heightForWidth` 不生效 | 改 HBox+stretch，按实际分配高度自适应（980×700 / 760×560 均完整） |
+
+### 崩溃根因（A/B 实证）
+
+`faulthandler.enable(all_threads=True)` 在 LuaJIT 高频 SEH（`0xE24C4A02`）时跨线程 dump，
+偶发访问违例。同一命令同一模型：`all_threads=True` **必崩**（3221225477）；
+改 `all_threads=False` 后跑完 14 个动作、`exit=0`。噪声密度随模型而异
+（`vocal_limited_ssr` 20 帧 183 次 vs `casual` 13 次）→ 解释「只有某些服装崩」。
+
+### 变更
+
+- `pet/main.py`：`all_threads=False`；换装遮罩 20s 看门狗；`_drain_pending_costume`
+  （修首轮裁窗期间右键换装被静默丢弃）；崩溃日志仍是「干净退出裁回身份头」。
+- `pet/bridge.py`：`_handle_action` 用 `is_idle_motion` 判断是否保留表情（非 idle 一律清）；
+  `_restore_model` 在新模型加载/后处理失败时回滚旧模型+清单。
+- `pet/act.py`：`_apply_expression` 切表情前 `reset_expression`、同表情 no-op；
+  face-track 用 0.2 跳变阈值 + `is_motion_finished()` 确认，保留 pre-finish 帧。
+- `host/integrate.py`：`_data/pet_costume_guard.json`（crash_count / last_good / crashed），
+  spawn 时避开崩溃服装并回退 last-good、往聊天窗投系统消息。
+- `pet/render/*`：模型加载/裁窗/Lua 阶段日志（永久有用）。
+- `host/ui/chat.py`：空态提示自适应高度；`host/ui/settings.py` + `app.py`：
+  `pet.ready` 实际服装同步、`pet_offline` 警告、打开设置先同步。
+- 新增测试：`tests/test_costume_guard_s2.py`（10 项）、`tests/test_expression_stack_s2.py`（45 项）；
+  `test_chat_ui_v110` 54 项、`test_settings_s6` 85 项、`test_settings_costume_combo` 44 项。
+
+### 验证
+
+- 全量 **66/66 PASS**（`_data/round12-regression-fixes.md`，193.9s）。
+- 真机复跑 `vocal_limited_ssr`：`exit=0`、裁窗完成、崩溃日志 767 B `exit=clean`
+  （修复前 4/4 崩溃 3221225477）。
+- 表情：真 moc 引擎实测动作期眼开度 median 0.65（修前 0.488）、hold 冻结 0.65（修前 0.25）。
+- 空态：`heightForWidth` 与分配高度一致（980×700 / 760×560），`fullyVisible=True`。
+
+### 下一步
+
+- 重建预览包后人工复验这四条；守卫可再加「连续 N 次崩溃 → 菜单置灰」。
+
+---
 ## 2026-12-08 · 新增用户操作日志（user action journal）
 
 **commit**：本轮 `feat(log): 用户操作日志（换装/设置/控制台/发消息，只记元数据）`

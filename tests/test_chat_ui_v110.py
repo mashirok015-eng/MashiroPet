@@ -196,6 +196,82 @@ def test_empty_state_and_quick_questions() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# 2b. 空态提示不截断（用户 2026-12-08 截图：只显示上半截）
+# --------------------------------------------------------------------------- #
+def test_empty_notice_never_clipped() -> None:
+    _app()
+    win = ChatWindow("仓田真白")
+    try:
+        _show(win)
+        long_notice = (
+            "已就绪。聊天窗已打开（可见、不抢前台）：点一下输入框即可打字"
+            "（Enter 发送 / Shift+Enter 换行 / Esc 打断）；被别的窗口挡住时点托盘图标/"
+            "双击桌宠把它叫到前面；关窗收进托盘，退出用托盘菜单。")
+        samples: list[tuple[int, int, int, int, bool]] = []
+        for width, height in ((980, 700), (760, 560)):
+            win.resize(width, height)
+            _app().processEvents()
+            for index, message in enumerate(("启动中…（等 pet / 大脑 / TTS 就绪）",
+                                             long_notice), start=1):
+                win.append_system(message)
+                _app().processEvents()
+                label = win.empty_notice
+                need = label.heightForWidth(label.width())
+                samples.append((width, height, label.width(), label.height(), need))
+                check(f"empty_notice_fully_visible_{width}x{height}_msg{index}",
+                      label.isVisible() and need > 0 and label.height() >= need,
+                      f"label={label.width()}×{label.height()} "
+                      f"heightForWidth({label.width()})={need} "
+                      f"text_len={len(label.text())}")
+            # 文字必须完整落在空态卡片内（不被父布局裁掉）
+            label = win.empty_notice
+            page = win.empty_state
+            bottom = label.mapTo(page, label.rect().bottomLeft()).y()
+            check(f"empty_notice_inside_empty_state_{width}x{height}",
+                  bottom <= page.contentsRect().bottom() and label.y() >= 0,
+                  f"notice_bottom={bottom} page_bottom={page.contentsRect().bottom()}")
+        check("empty_notice_has_height_for_width",
+              all(height >= need for _w, _h, _lw, height, need in samples),
+              f"samples={samples}")
+
+        # 累积很多系统提示：显示文本按可用高度自适应（仍完整），全文留在 _empty_notice_full
+        for index in range(1, 9):
+            win.append_system(f"第{index}条系统提示：这段文字用来验证高度自适应裁剪。")
+        _app().processEvents()
+        label = win.empty_notice
+        need = label.heightForWidth(label.width())
+        check("empty_notice_accumulated_still_fully_visible",
+              label.height() >= need and len(win._empty_notice_full) > len(label.text()),
+              f"display_len={len(label.text())} full_len={len(win._empty_notice_full)} "
+              f"label={label.width()}×{label.height()} need={need}")
+
+        # 窗口变高 → 从全文恢复更多内容（不是永久丢字）；再变矮 → 仍完整
+        shown_narrow = len(label.text())
+        win.resize(980, 700)
+        _app().processEvents()
+        shown_wide = len(label.text())
+        need_wide = label.heightForWidth(label.width())
+        check("empty_notice_restores_text_when_window_grows",
+              shown_wide >= shown_narrow and label.height() >= need_wide,
+              f"narrow={shown_narrow} wide={shown_wide} "
+              f"label={label.width()}×{label.height()} need={need_wide}")
+        win.resize(760, 560)
+        _app().processEvents()
+        need_narrow = label.heightForWidth(label.width())
+        check("empty_notice_refits_when_window_shrinks",
+              label.height() >= need_narrow,
+              f"label={label.width()}×{label.height()} need={need_narrow}")
+
+        win.clear_history()
+        _app().processEvents()
+        check("empty_notice_cleared_on_new_chat",
+              win.empty_notice.isHidden() and win._empty_notice_full == "",
+              f"visible={win.empty_notice.isVisible()} full={win._empty_notice_full!r}")
+    finally:
+        _dispose(win)
+
+
+# --------------------------------------------------------------------------- #
 # 3. 状态机：发送禁用 / 正在输入 / 恢复
 # --------------------------------------------------------------------------- #
 def test_send_disabled_and_restored_by_state_machine() -> None:
@@ -346,6 +422,7 @@ def main() -> int:
     print("=" * 64)
     test_window_structure_and_kept_entries()
     test_empty_state_and_quick_questions()
+    test_empty_notice_never_clipped()
     test_send_disabled_and_restored_by_state_machine()
     test_stream_replaced_by_authoritative_final_text()
     test_entry_buttons_emit_existing_signals()

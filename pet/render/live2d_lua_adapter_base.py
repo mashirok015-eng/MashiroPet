@@ -1,5 +1,6 @@
 import ctypes
 import json
+import logging
 import os
 import random
 import sys
@@ -17,6 +18,8 @@ from zst_model_archive import (
     load_virtual_bytes,
     split_virtual_path,
 )
+
+log = logging.getLogger("pet.render.lua")
 
 
 # [S2 seam] 原:
@@ -234,7 +237,11 @@ def _install_gl_proc_address_loader(lua: LuaRuntime):
 
 def _require_bundled_lua_module(lua: LuaRuntime, module_name: str):
     chunk, chunk_name = _read_bundled_lua_module_bytes(module_name)
-    return lua.execute(
+    # 阶段日志（永久）：换装时重建 LuaJIT state 后，这一步是「原生崩溃 + 无 Python traceback」的
+    # 高发点（0xC0000005 时崩溃日志里的最后一帧就是这里）。记一行 DEBUG 才能在崩溃前看到
+    # 到底 require 到哪个模块 —— 复现时把 --log-level 调成 DEBUG 即可。
+    log.debug("[pet.render] lua require begin module=%s bytes=%d", module_name, len(chunk))
+    result = lua.execute(
         b"local name, chunk, chunk_name = ...; "
         b"local loaded = package.loaded[name]; "
         b"if loaded ~= nil then return loaded end; "
@@ -248,6 +255,8 @@ def _require_bundled_lua_module(lua: LuaRuntime, module_name: str):
         chunk,
         chunk_name,
     )
+    log.debug("[pet.render] lua require done module=%s", module_name)
+    return result
 
 
 def _load_model_bytes(path: str, *, consume_virtual: bool = False) -> bytes:
@@ -505,6 +514,8 @@ class LuaLive2DRuntimeBase:
     def _ensure_runtime(self):
         if self._initialized:
             return
+        started = time.perf_counter()
+        log.info("[pet.render] lua stage=runtime-init begin（新建 LuaJIT state）")
         lua = LuaRuntime(unpack_returned_tuples=True, encoding=None)
         lua.execute(b'assert(require("ffi"), "lupa must be built with LuaJIT FFI")')
         _install_lazy_lua_module_loader(lua, LIVE2D_LUA_DIR, extra_module_patch=self._get_extra_module_patch())
@@ -525,6 +536,8 @@ class LuaLive2DRuntimeBase:
         self._load_lua_runtime_functions(lua)
         self._lua = lua
         self._initialized = True
+        log.info("[pet.render] lua stage=runtime-init done（%.0f ms）",
+                 (time.perf_counter() - started) * 1000.0)
 
     def _get_extra_module_patch(self):
         return None
@@ -653,10 +666,17 @@ class LuaLive2DRuntimeBase:
         lua = self._lua
 
         def resource_loader(path):
-            return _load_model_bytes(
-                _normalize_lua_path(path),
-                consume_virtual=True,
-            )
+            normalized = _normalize_lua_path(path)
+            try:
+                data = _load_model_bytes(normalized, consume_virtual=True)
+            except Exception as exc:                   # noqa: BLE001 - 交给 Lua 侧下一条 stream
+                # 失败会变成 Lua 错误（platform_manager 用 pcall 接住再试下一条流）。这里留一行
+                # DEBUG：真机「换装/绘制时高频 SEH 告警」就是这些静默失败刷出来的。
+                log.debug("[pet.render] lua resource 失败 %s：%s: %s",
+                          normalized, type(exc).__name__, exc)
+                raise
+            log.debug("[pet.render] lua resource %s（%d B）", normalized, len(data))
+            return data
 
         def texture_loader(no, path):
             profile = get_live2d_texture_quality()
@@ -684,6 +704,9 @@ class LuaLive2DRuntimeBase:
             entry[b"scale"] = scale
             entry[b"mipmap"] = use_mipmap
             entry[b"bleed_passes"] = bleed_passes
+            log.debug("[pet.render] lua texture #%s %s（%d B → %sx%s）", no, normalized_path,
+                      len(raw_bytes) if raw_bytes is not None else -1,
+                      entry[b"width"] if decode_textures else "?", entry[b"height"] if decode_textures else "?")
             return entry
 
         resources = lua.table()
@@ -723,10 +746,18 @@ class LuaLAppModelBase:
         self.last_lua_gc_seconds = 0.0
 
     def _load_model_json(self, model_json_path: str, *, decode_textures: bool):
+        started = time.perf_counter()
+
+        def _stage(name: str) -> None:
+            log.info("[pet.render] load-lua stage=%s（+%.0f ms）", name,
+                     (time.perf_counter() - started) * 1000.0)
+
         self._dispose_renderer()
         self._renderer = self._module._new_renderer(self._width, self._height)
+        _stage("renderer")
         try:
             opts = self._module._new_options(model_json_path, decode_textures=decode_textures)
+            _stage("options（model.json 字节流 + 纹理 loader）")
             self._module._load_model(
                 self._renderer,
                 _normalize_lua_path(model_json_path).encode("utf-8"),
@@ -734,13 +765,16 @@ class LuaLAppModelBase:
                 self._height,
                 opts,
             )
+            _stage("load-model（moc + 纹理 + 动作/表情表）")
             info = self._module._model_info(self._renderer)
+            _stage("model-info")
             self.modelSetting = _ModelSetting(info)
             self.expressions = self._read_expression_names(info)
             self._module._apply_texture_quality(
                 self._renderer,
                 get_live2d_texture_quality().encode("utf-8"),
             )
+            _stage("texture-quality")
         except Exception:
             self._dispose_renderer()
             raise

@@ -465,6 +465,118 @@ def test_external_costume_change_syncs_when_clean() -> None:
         _cleanup_tmp(tmp)
 
 
+def test_pet_ready_costume_syncs_without_disk_write() -> None:
+    """pet.ready 报来的实际服装 → 设置窗即时刷新（不等 config.json 写盘）。
+
+    真机场景（2026-12-08 用户反馈）：右键菜单换装走 pet 自己的 ``_switch_costume``，
+    host 只收到新的 ``pet.ready``；若此时 pet 写 config 失败/滞后，只靠 1.5s 磁盘轮询
+    设置窗不会变。这里模拟“只收到 pet.ready、磁盘仍是旧服装”，验证：
+    1. 下拉/字段值/基线都按实际服装刷新，且不产生「有未保存更改」；
+    2. 磁盘轮询不会把实际服装改回旧值；
+    3. 宠物崩溃断线 → 成功态提示改成警告，并交回磁盘口径（旧服装）。
+    """
+    from host.ui.settings import SettingsDialog
+    tmp = _make_tmp_dir()
+    try:
+        models = _make_models(tmp, "testchar", ["casual", "winter"])
+        outfit = _write_outfit(tmp, {"casual": "常服", "winter": "冬季"})
+        cfg = _make_cfg(tmp, {
+            "models": {"active_character": "testchar",
+                       "active_costume": "casual",
+                       "models_dir": str(models)},
+        })
+        with _OutfitPath(outfit):
+            dlg = SettingsDialog(cfg)
+            try:
+                dlg.show()
+                _ensure_app().processEvents()
+                ok = dlg.note_runtime_costume("winter", source="pet_ready")
+                _ensure_app().processEvents()
+                check("pet_ready_costume_sync_returns_true", ok is True, f"ok={ok}")
+                check("pet_ready_costume_updates_combo",
+                      dlg._costume_combo.currentData() == "winter"
+                      and dlg.field_value("models.active_costume") == "winter",
+                      f"current={dlg._costume_combo.currentData()!r}")
+                check("pet_ready_costume_updates_baseline",
+                      dlg.initial_values().get("models.active_costume") == "winter"
+                      and dlg._has_unsaved_changes() is False,
+                      f"initial={dlg.initial_values().get('models.active_costume')!r} "
+                      f"dirty={dlg._has_unsaved_changes()}")
+                check("pet_ready_costume_status_success",
+                      "已同步宠物当前服装" in dlg._status.text()
+                      and dlg._status.property("tone") == "success",
+                      f"status={dlg._status.text()!r}")
+                # 模拟 pet 写盘还没落地/失败：磁盘仍是 casual
+                disk = ConfigManager(cfg.path)
+                check("pet_ready_costume_disk_still_old",
+                      disk.get("models.active_costume") == "casual",
+                      f"disk={disk.get('models.active_costume')!r}")
+                # 1.5s 磁盘轮询不能把实际服装改回去
+                dlg._sync_from_disk()
+                _ensure_app().processEvents()
+                check("disk_poll_keeps_runtime_costume",
+                      dlg._costume_combo.currentData() == "winter",
+                      f"current={dlg._costume_combo.currentData()!r}")
+                # 宠物崩溃/进程死：成功态改成警告；交回磁盘口径
+                dlg.note_pet_offline("pet process died")
+                check("pet_offline_replaces_success_status",
+                      "宠物进程已断开" in dlg._status.text()
+                      and dlg._status.property("tone") == "warning",
+                      f"status={dlg._status.text()!r}")
+                dlg._sync_from_disk()
+                _ensure_app().processEvents()
+                check("pet_offline_falls_back_to_disk_costume",
+                      dlg._costume_combo.currentData() == "casual",
+                      f"current={dlg._costume_combo.currentData()!r}")
+                # 宠物 watchdog 重启后重发 pet.ready（服装未变）→ 撤掉断线警告
+                ok_back = dlg.note_runtime_costume("casual", source="pet_ready")
+                check("pet_ready_after_offline_clears_warning",
+                      ok_back is True
+                      and "宠物已恢复" in dlg._status.text()
+                      and dlg._status.property("tone") == "success",
+                      f"ok={ok_back} status={dlg._status.text()!r}")
+            finally:
+                _close(dlg)
+    finally:
+        _cleanup_tmp(tmp)
+
+
+def test_pet_ready_costume_does_not_overwrite_draft() -> None:
+    """有未保存草稿时，pet.ready 的实际服装只警告、不覆盖用户编辑。"""
+    from host.ui.settings import SettingsDialog
+    tmp = _make_tmp_dir()
+    try:
+        models = _make_models(tmp, "testchar", ["casual", "winter"])
+        outfit = _write_outfit(tmp, {"casual": "常服", "winter": "冬季"})
+        cfg = _make_cfg(tmp, {
+            "models": {"active_character": "testchar",
+                       "active_costume": "casual",
+                       "models_dir": str(models)},
+        })
+        with _OutfitPath(outfit):
+            dlg = SettingsDialog(cfg)
+            try:
+                dlg.show()
+                _ensure_app().processEvents()
+                dlg.set_field_value("persona.user_name", "草稿用户")
+                _ensure_app().processEvents()
+                check("draft_marked_dirty", dlg._has_unsaved_changes() is True,
+                      f"status={dlg._status.text()!r}")
+                ok = dlg.note_runtime_costume("winter", source="pet_ready")
+                check("draft_not_overwritten_by_pet_ready",
+                      ok is False
+                      and dlg._costume_combo.currentData() == "casual"
+                      and dlg.field_value("persona.user_name") == "草稿用户",
+                      f"ok={ok} costume={dlg._costume_combo.currentData()!r}")
+                check("draft_warning_mentions_unsaved",
+                      "有未保存草稿" in dlg._status.text(),
+                      f"status={dlg._status.text()!r}")
+            finally:
+                _close(dlg)
+    finally:
+        _cleanup_tmp(tmp)
+
+
 def test_model3_json_costume_is_listed() -> None:
     """设置下拉与右键同源：只有 *.model3.json 的服装也必须出现。"""
     from host.ui.settings import costume_options
@@ -498,6 +610,8 @@ def main() -> int:
         test_duplicate_labels_still_switchable()
         test_character_switch_rescans_costume_combo()
         test_external_costume_change_syncs_when_clean()
+        test_pet_ready_costume_syncs_without_disk_write()
+        test_pet_ready_costume_does_not_overwrite_draft()
         test_model3_json_costume_is_listed()
     finally:
         for leftover in list(_CREATED_TMP):

@@ -414,7 +414,13 @@ class Live2DRenderer:
         per_motion: dict[str, tuple[int, int, int, int] | None] = {}
         wider: list[str] = []
         names = [str(name) for name in motions if str(name)]
+        # 阶段日志（永久）：fit 并集扫描要逐个动作「起动作 + 抽帧」，真机换装崩溃就发生在这一步
+        # （原生 0xC0000005，无 Python traceback）。逐动作一条 DEBUG，崩溃后最后一行就是嫌疑动作。
+        log.info("[pet.render] fit stage=union-scan begin（%d 个动作，%.2fs/动作）",
+                 len(names), float(per_motion_s))
+        scan_started = time.perf_counter()
         for name in names:
+            log.debug("[pet.render] fit stage=motion begin name=%s", name)
             try:
                 started = self.start_motion(name, loop=False)
             except Exception:                          # noqa: BLE001
@@ -436,6 +442,11 @@ class Live2DRenderer:
             ):
                 wider.append(name)
             union = _union_box(union, frame_union)
+            log.debug("[pet.render] fit stage=motion done name=%s bbox=%s", name, frame_union)
+
+        log.info("[pet.render] fit stage=union-scan done（%d/%d 个动作，%.0f ms，撑破 idle 的=%s）",
+                 len([n for n, b in per_motion.items() if b]), len(names),
+                 (time.perf_counter() - scan_started) * 1000.0, wider)
 
         if idle_motion:
             try:

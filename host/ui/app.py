@@ -41,7 +41,7 @@ from shared import contracts                                          # noqa: E4
 from shared.config import ConfigManager                               # noqa: E402
 from shared.contracts import Msg                                      # noqa: E402
 from shared.loopbridge import AsyncLoopThread, Mailbox                # noqa: E402
-from host.integrate import Integration                               # noqa: E402
+from host.integrate import Integration, _costume_from_model_path   # noqa: E402
 from host import action_log                                          # noqa: E402
 from host.ui.chat import ChatWindow                                  # noqa: E402
 from host.ui.theme import apply_theme                                # noqa: E402
@@ -206,9 +206,34 @@ class UiIntegration(Integration):
         """
         super()._remember_pet_assets(payload)
         try:
+            # ``pet.ready`` 是换装后**唯一**的“当前服装”权威来源（pet 先发 ready 再写盘）。
+            # 从 model_path 反推服装目录名，缓存到 ``_last_costume``（Qt 线程只读）；
+            # ``pet_assets`` 事件仍是**纯 ping**（既有控制台契约：数据由主线程重读）。
+            costume = ""
+            with contextlib.suppress(Exception):
+                costume = _costume_from_model_path(payload.get("model_path"),
+                                                   getattr(self, "character", "") or "")
+            if costume:
+                self._last_costume = str(costume)
             self.inbox.put({"k": "pet_assets"})
         except Exception:                                          # noqa: BLE001
             log.debug("[ui] 投递 pet_assets 刷新事件失败（忽略）", exc_info=True)
+
+    def last_pet_costume(self) -> str:
+        """Qt 线程只读：最近一次 ``pet.ready`` 报来的实际服装（推不出时空串）。"""
+        return str(getattr(self, "_last_costume", "") or "")
+
+    async def _on_lost(self, peer: str) -> None:
+        """pet 连接断开（含渲染层崩溃/进程死）→ 通知 Qt 线程。
+
+        设置窗若还停在「已同步/已保存」的成功态，换装其实可能没生效；Qt 侧收到
+        ``pet_offline`` 会把成功态改成明确警告。这里只投事件，不做任何窗口操作。
+        """
+        await super()._on_lost(peer)
+        try:
+            self.inbox.put({"k": "pet_offline", "peer": str(peer or "")})
+        except Exception:                                          # noqa: BLE001
+            log.debug("[ui] 投递 pet_offline 事件失败（忽略）", exc_info=True)
 
     def _on_pet_menu(self, action: str) -> None:
         """``pet.menu``（契约 v3 / D-060）→ 投递 UI 事件（Qt 线程只收 inbox）。
@@ -606,6 +631,11 @@ class UiBridge:
         display_name = "仓田真白"
         self.chat = ChatWindow(display_name)
         self._settings_dialog: Any = None
+        #: 最近一次 ``pet.ready`` 报来的实际服装（Qt 线程只读）。设置窗新开时先按它
+        #: 对齐一次，避免 host 内存里的 config 快照比 pet 实际服装旧（右键换装只写盘）。
+        self._last_pet_costume = ""
+        #: pet 在线状态（None=还没收到过事件 → 回退问 integration；True/False=事件已确认）。
+        self._pet_online_flag: Optional[bool] = None
         #: 记忆库窗（记忆库 v0 / task-7）：非模态单例；关窗只隐藏，下次显示并刷新。
         self._memory_dialog: Any = None
         #: 控制台窗（v1.1.0）：非模态单例；关窗只隐藏，下次重新注入当前 assets 再显示。
@@ -677,6 +707,31 @@ class UiBridge:
                 log.debug("设置窗 raise 失败", exc_info=True)
         self._settings_dialog = open_settings(self.cfg, parent=self.chat,
                                               on_save=self.on_settings_saved)
+        # 打开瞬间先对齐一次：①磁盘最新（pet 右键换装已写盘）；②pet.ready 的实际服装
+        # （host 内存里的 cfg 快照可能比 pet 实际服装旧；不等 1.5s 定时器）。
+        dlg = self._settings_dialog
+        try:
+            dlg._sync_from_disk()
+            if self._pet_online():
+                if self._last_pet_costume:
+                    dlg.note_runtime_costume(self._last_pet_costume, source="open_settings")
+            else:
+                # pet 未连上：不要把「已同步宠物菜单」写成成功态（磁盘值≠实际服装）。
+                dlg.note_pet_offline("open_settings")
+        except Exception:                                      # noqa: BLE001
+            log.debug("[ui] 设置窗打开时同步宠物实际服装失败（忽略）", exc_info=True)
+
+    def _pet_online(self) -> bool:
+        """pet 是否在线：优先用事件跟踪（pet_assets/pet_offline），未收到事件再问 integration。"""
+        integration = self.integration
+        if integration is None:
+            return False
+        if self._pet_online_flag is not None:
+            return bool(self._pet_online_flag)
+        try:
+            return bool(integration.pet_online())
+        except Exception:                                      # noqa: BLE001
+            return False
 
     def on_settings_saved(self, payload: dict[str, Any]) -> bool:
         """设置保存回调：``ConfigManager`` 事务写盘 → 聊天窗反馈 + ``settings.saved`` 日志。
@@ -1232,6 +1287,41 @@ class UiBridge:
                     log.info("[ui] 模型词表已更新 → 控制台动作/表情已刷新")
                 except Exception:                                  # noqa: BLE001
                     log.debug("[ui] 刷新控制台词表失败（忽略）", exc_info=True)
+            # 设置窗：右键换装（pet 自己的 _switch_costume）只重发 pet.ready。
+            # 以 pet.ready 的实际服装为准刷新下拉，不依赖 config.json 是否已写成功。
+            self._pet_online_flag = True
+            costume = ""
+            integration = self.integration
+            if integration is not None:
+                getter = getattr(integration, "last_pet_costume", None)
+                if callable(getter):
+                    try:
+                        costume = str(getter() or "").strip()
+                    except Exception:                      # noqa: BLE001
+                        costume = ""
+            if costume:
+                self._last_pet_costume = costume
+                settings = self._settings_dialog
+                if settings is not None:
+                    try:
+                        if settings.isVisible() and settings.note_runtime_costume(
+                                costume, source="pet_ready"):
+                            log.info("[ui] pet.ready 服装 %r → 设置窗下拉已同步", costume)
+                    except Exception:                              # noqa: BLE001
+                        log.debug("[ui] 同步设置窗服装失败（忽略）", exc_info=True)
+        elif kind == "pet_offline":
+            # 换装期间 pet 崩溃/进程死：设置窗不能停在「已保存/已同步」的成功态。
+            self._pet_online_flag = False
+            peer = str(event.get("peer") or "")
+            settings = self._settings_dialog
+            if settings is not None:
+                try:
+                    if settings.isVisible():
+                        settings.note_pet_offline(peer)
+                        log.warning("[ui] pet 断开（%s）→ 设置窗提示改为「换装可能未生效」",
+                                    peer or "-")
+                except Exception:                                  # noqa: BLE001
+                    log.debug("[ui] 设置窗处理 pet 断线失败（忽略）", exc_info=True)
         elif kind == "open_chat":
             reason = str(event.get("reason") or "")
             log.info("[ui] 收到「打开聊天窗」事件（%s）→ 转成用户动作路径", reason or "-")

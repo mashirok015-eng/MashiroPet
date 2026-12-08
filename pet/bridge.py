@@ -38,6 +38,7 @@ from shared.loopbridge import AsyncLoopThread, Mailbox
 
 from .act import ActExecutor, find_expression, find_motion
 from .modelinfo import ModelManifest, load_manifest
+from .naming import is_idle_motion
 from .render.protocol import Renderer, ViewParams
 
 log = logging.getLogger("pet.bridge")
@@ -399,21 +400,8 @@ class PetBridge:
         if result is None or not result.ok:
             log.error("换装：新模型加载失败（保留旧模型 %r）：%s",
                       old_manifest.costume if old_manifest else "-", load_error)
-            restored = False
-            if old_manifest is not None:
-                try:
-                    back = self.renderer.load_model(
-                        old_manifest.model_path,
-                        character=old_manifest.character,
-                        costume=old_manifest.costume,
-                    )
-                    restored = bool(back.ok)
-                    if restored:
-                        self._loaded_model_path = back.model_path or old_manifest.model_path
-                        log.info("换装失败 → 已回滚到原模型 %r", old_manifest.costume)
-                except Exception:                      # noqa: BLE001
-                    log.exception("换装失败后回滚原模型也失败")
-            else:
+            restored = self._restore_model(old_manifest, reason="新模型加载失败")
+            if old_manifest is None:
                 self._loaded_model_path = ""
             self._send(contracts.pet_error(
                 "costume_switch_failed", load_error, fatal=not restored))
@@ -421,13 +409,30 @@ class PetBridge:
 
         # 4) 成功：清单/执行器/常态表情/ready（+ 持久化）
         old_costume = old_manifest.costume if old_manifest else "-"
-        self.manifest = new_manifest
-        self._loaded_model_path = result.model_path or new_manifest.model_path
-        self.executor = self._build_executor(new_manifest)
+        # task-43：**模型换成了新的、但后处理炸了**（执行器/常态表情）不许留「半换装」状态 ——
+        # 以前这里直接抛出去，内存里 manifest=旧、渲染器=新，用户看到的和 pet.ready/菜单全对不上。
+        # 现在清单回滚旧服装 + 模型尽量切回旧模型，再把失败如实返回（main 恢复画面/气泡）。
+        try:
+            self.manifest = new_manifest
+            self._loaded_model_path = result.model_path or new_manifest.model_path
+            self.executor = self._build_executor(new_manifest)
+        except Exception as exc:                       # noqa: BLE001
+            load_error = f"换装后处理失败：{type(exc).__name__}: {exc}"
+            log.exception("换装：新模型已加载但后处理失败 → 回滚旧服装 %r", old_costume)
+            self.manifest = old_manifest
+            try:
+                self.executor = self._build_executor(old_manifest) if old_manifest else self.executor
+            except Exception:                          # noqa: BLE001
+                log.exception("换装失败后重建旧执行器也失败（保留原执行器）")
+            restored = self._restore_model(old_manifest, reason="后处理失败")
+            self._send(contracts.pet_error(
+                "costume_switch_failed", load_error, fatal=not restored))
+            return False, load_error
         try:
             self.executor.apply_idle_expression()      # 用户要求：换装后常态表情仍是 smile01 持久
         except Exception:                              # noqa: BLE001
-            log.debug("换装后应用常态表情失败", exc_info=True)
+            log.debug("换装后应用常态表情失败（不影响换装本身）", exc_info=True)
+
         ready_ok = self._send_ready("costume")
         persisted = self._persist_costume(costume) if persist else False
         log.info("换装完成：%r → %r（motions=%d expressions=%d groups=%d），pet.ready=%s，持久化=%s",
@@ -435,6 +440,30 @@ class PetBridge:
                  len(new_manifest.expression_names), len(new_manifest.motion_groups),
                  "sent" if ready_ok else "FAILED", "config" if persisted else "-")
         return True, ""
+
+    def _restore_model(self, manifest, *, reason: str = "") -> bool:
+        """换装失败/半途失败时把渲染器切回 ``manifest`` 的旧模型（尽力而为，不抛）。
+
+        返回是否成功切回；``manifest is None``（本来就没有旧模型）→ False 且清空记录路径。
+        """
+        if manifest is None:
+            self._loaded_model_path = ""
+            return False
+        try:
+            back = self.renderer.load_model(
+                manifest.model_path,
+                character=manifest.character,
+                costume=manifest.costume,
+            )
+        except Exception:                              # noqa: BLE001
+            log.exception("换装失败后回滚原模型也失败（%s）", reason or "-")
+            return False
+        if not bool(back.ok):
+            log.error("换装失败后回滚原模型也失败（%s）：%s", reason or "-", back.error)
+            return False
+        self._loaded_model_path = back.model_path or manifest.model_path
+        log.info("换装失败 → 已回滚到原模型 %r（%s）", manifest.costume, reason or "-")
+        return True
 
     def _persist_costume(self, costume: str) -> bool:
         """把服装选择写回 ``config.models.active_costume``（下次启动沿用）。
@@ -621,10 +650,19 @@ class PetBridge:
         source = str(payload.get("source") or "chat")
         resolved = find_motion(tag, self._motion_names(), self.character) if tag else None
         # D-039 ②4：动作前先清表情，避免上一轮的表情挂在新动作上（随后同轮的 pet.emotion 会设新表情）。
-        # D-006n ⑤（用户 2026-11-19）：host 用 **system/idle01 收待机**时**不许清表情**——
-        # 否则"动作有附加表情 → 一直保持"会被回 idle 这一步清掉。只在真正的表演动作前清。
-        if source == "system" or (resolved or "").lower().startswith("idle"):
-            log.info("动作 %r（source=%s）→ 保留当前表情（D-006n 不清）", tag, source)
+        # D-006n ⑤（用户 2026-11-19）：host 用 **idle01 收待机**时**不许清表情** ——
+        # 否则"动作有附加表情 → 一直保持"会被回 idle 这一步清掉。
+        # S4/S2 交界（2026-12-08 真机「回晚上好时眼睛眯得过小」）：判据必须是「动作名是不是
+        # idle」，**不能是 source=="system"** —— host 在 SpeakStart 发**表演动作**也带
+        # `source="system"`（`host/integrate.py::_sync_on_speak_start`），旧条件会让上一轮
+        # 的持久表情（smile01，EYE_OPEN ×0.75）叠在新动作自带的眼开度上：
+        # 真机 uziuzi04 末帧 0.65 × 0.75 = 0.4875，hold 再抓到 0.25 冻结 → 细缝。
+        # 设计口径（docs/design-motion-expression.md §E.3）是「动作自带的就不叠」，
+        # 只有 idle 收待机才保留表情。
+        keep_expression = is_idle_motion(resolved or "") or is_idle_motion(tag)
+        if keep_expression:
+            log.info("动作 %r（source=%s，解析=%r）→ 保留当前表情（idle 不清）",
+                     tag, source, resolved or "")
         else:
             self.executor.clear_expression(f"pet.action tag={tag or '-'}")
         # 日志格式是 m0_smoke.py 的断言依赖（grep `action tag='smile'`）；

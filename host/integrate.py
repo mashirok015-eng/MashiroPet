@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import signal
@@ -214,6 +215,108 @@ def _costume_from_model_path(model_path: Any, character: str = "") -> str:
     parts = [part for part in text.replace("\\", "/").split("/") if part]
     if len(parts) >= 2 and parts[-1].lower().endswith(".json"):
         return parts[-2] if parts[-2] != str(character or "") else ""
+    return ""
+
+
+#: 换装崩溃守卫（task-43）：**计数与「上次可用服装」只写 `_data/`，不写 config.json**。
+#: config 只保留用户可见的 `models.active_costume`（与 pet 侧换装持久化同一键）。
+PET_COSTUME_GUARD_REL = Path("_data") / "pet_costume_guard.json"
+PET_COSTUME_GUARD_SCHEMA = 1
+
+
+def pet_costume_guard_path() -> Path:
+    """守卫文件的绝对路径（`<app_root>/_data/pet_costume_guard.json`）。"""
+    return _app_root() / PET_COSTUME_GUARD_REL
+
+
+def load_pet_costume_guard() -> dict[str, Any]:
+    """读换装崩溃守卫（**永不抛**；损坏/缺失都退化成空守卫）。
+
+    字段：``crash_count``（连续崩溃次数，pet.ready 成功后清零）、``last_good_costume``
+    （最近一次 pet.ready 确认可用的服装）、``crashed_costume``（最近一次把它打崩的服装）。
+    用途：重启 pet 时别再用崩过的服装，回退到 ``last_good_costume``。
+    """
+    path = pet_costume_guard_path()
+    data: dict[str, Any] = {}
+    try:
+        if path.is_file():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = raw
+    except Exception:                                              # noqa: BLE001
+        log.debug("[costume-guard] 守卫文件读取失败（按空守卫继续）：%s", path, exc_info=True)
+    try:
+        crash_count = max(0, int(data.get("crash_count") or 0))
+    except (TypeError, ValueError):
+        crash_count = 0
+    return {
+        "schema": PET_COSTUME_GUARD_SCHEMA,
+        "crash_count": crash_count,
+        "last_good_costume": str(data.get("last_good_costume") or ""),
+        "crashed_costume": str(data.get("crashed_costume") or ""),
+        "updated_at": str(data.get("updated_at") or ""),
+    }
+
+
+def save_pet_costume_guard(*, crash_count: int | None = None,
+                           last_good_costume: str | None = None,
+                           crashed_costume: str | None = None) -> dict[str, Any]:
+    """原子写换装守卫（**永不抛**；写不进去只记 debug，不影响运行）。
+
+    只覆盖显式传入的字段，其余沿用磁盘现值 —— 多进程/多次 restart 不会互相抹掉信息。
+    """
+    guard = load_pet_costume_guard()
+    if crash_count is not None:
+        guard["crash_count"] = max(0, int(crash_count))
+    if last_good_costume is not None:
+        guard["last_good_costume"] = str(last_good_costume or "")
+    if crashed_costume is not None:
+        guard["crashed_costume"] = str(crashed_costume or "")
+    guard["schema"] = PET_COSTUME_GUARD_SCHEMA
+    guard["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    path = pet_costume_guard_path()
+    tmp = path.with_suffix(".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(guard, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:                                              # noqa: BLE001
+        log.debug("[costume-guard] 守卫文件写入失败（忽略）：%s", path, exc_info=True)
+        with contextlib.suppress(Exception):
+            tmp.unlink(missing_ok=True)
+    return guard
+
+
+def resolve_guard_costume(wanted: str, guard: dict[str, Any] | None = None) -> tuple[str, str]:
+    """给定「本来要用的服装」，返回 ``(实际该用的服装, 跳过的崩溃服装)``（纯函数，便于单测）。
+
+    规则：只有「上次就是它崩的」（``crash_count > 0`` 且 ``crashed_costume == wanted``）
+    且有 ``last_good_costume``（≠ wanted）时才跳过；否则原样返回（``跳过`` 为空串）。
+    """
+    name = str(wanted or "")
+    data = guard if isinstance(guard, dict) else load_pet_costume_guard()
+    crashed = str(data.get("crashed_costume") or "")
+    last_good = str(data.get("last_good_costume") or "")
+    try:
+        count = max(0, int(data.get("crash_count") or 0))
+    except (TypeError, ValueError):
+        count = 0
+    if name and count > 0 and crashed and name == crashed and last_good and last_good != name:
+        return last_good, name
+    return name, ""
+
+
+def _costume_from_argv(argv: Any) -> str:
+    """从 pet 子进程命令行里取 ``--costume`` 的值（取不到返回空串；纯函数便于单测）。"""
+    try:
+        args = [str(item) for item in (argv or [])]
+    except Exception:                                              # noqa: BLE001
+        return ""
+    for index, item in enumerate(args):
+        if item == "--costume" and index + 1 < len(args):
+            return args[index + 1]
+        if item.startswith("--costume="):
+            return item.split("=", 1)[1]
     return ""
 
 
@@ -1104,9 +1207,18 @@ class Integration:
         # 保证 pet 被重新拉起时沿用最新服装（不必重启 host）。读失败就沿用内存里的旧值。
         with contextlib.suppress(Exception):
             fresh = ConfigManager()
-            self.costume = str(fresh.get("models.active_costume", self.costume) or self.costume)
+            wanted = str(fresh.get("models.active_costume", self.costume) or self.costume)
             self.models_dir = str(fresh.get("models.models_dir", self.models_dir)
                                   or self.models_dir)
+            # task-43：**别再用把它打崩过的服装**（连 host 重启也拦住）—— 守卫在 `_data/`，
+            # 回退到上次 pet.ready 确认可用的服装，并给 UI 一条系统消息。
+            actual, skipped = resolve_guard_costume(wanted, load_pet_costume_guard())
+            if skipped:
+                log.error("[pet] 守卫：服装 %r 上次把 pet 打崩（crash_count>0）→ 本次改用上次可用服装 %r",
+                          skipped, actual)
+                self._write_active_costume_if(actual, skipped)
+                self._notify_costume_fallback(skipped, actual)
+            self.costume = actual
         cmd = self.pet_command()
         # stdout/stderr 继承在 GUI 形态下没有控制台 → pet 的 traceback/GL 错误全丢；
         # 统一落 _data/logs/pet-<ts>.err.log（与 host 日志同目录，便于用户回报）。
@@ -1148,10 +1260,21 @@ class Integration:
             cmd += ["--models-dir", str(self.models_dir)]
         return cmd
 
-    async def _pet_watchdog(self) -> None:
-        """pet 运行期异常退出 → 记录并自动重启（最多 3 次；host 不崩）。"""
+    async def _pet_watchdog(self, *, interval_s: float = 2.0,
+                            restart_delay_s: float = 2.0) -> None:
+        """pet 运行期异常退出 → 记录并自动重启（最多 3 次；host 不崩）。
+
+        task-43：每次崩溃都把「崩溃计数 + 崩溃服装」写进 `_data/pet_costume_guard.json`，
+        重启时**不再使用崩过的那个服装**，而是回退到上次 pet.ready 确认可用的服装
+        （并给 UI 一条系统消息）。这样「重启 → 同一服装再崩 → 放弃」的循环不会发生，
+        也不会把计数/回退状态写进 config.json 的公版默认。
+
+        ``interval_s`` / ``restart_delay_s``：轮询与重启前的等待（默认 2s；单测可调小）。
+        """
+        interval = max(0.0, float(interval_s))
+        restart_delay = max(0.0, float(restart_delay_s))
         while not self._stop.is_set():
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(interval)
             proc = self._pet_proc
             if proc is None or proc.poll() is None:
                 continue
@@ -1159,29 +1282,30 @@ class Integration:
                 return
             code = proc.returncode
             self._pet_restarts += 1
-            log.error("[pet] 子进程异常退出 code=%s（第 %d 次）→ host 继续，2s 后重启",
-                      code, self._pet_restarts)
+            # 崩的是哪套服装：优先「设置窗刚请求、还没被 pet.ready 确认」的那套；
+            # 其次 config 里被换装写新、但还没 ready 确认的服装（右键菜单换装也走持久化）；
+            # 再看崩溃进程自己的 --costume；最后才是最近一次 ready 的服装。
+            crashed = self._crashed_costume_for(proc)
+            guard = save_pet_costume_guard(
+                crash_count=int(load_pet_costume_guard().get("crash_count") or 0) + 1,
+                crashed_costume=crashed,
+            )
+            log.error("[pet] 子进程异常退出 code=%s（第 %d 次；服装=%r）→ host 继续，2s 后重启"
+                      "（守卫 %s crash_count=%s）",
+                      code, self._pet_restarts, crashed or "-",
+                      pet_costume_guard_path(), guard.get("crash_count"))
             if self._pet_restarts > 3:
                 log.error("[pet] 连续异常退出，停止自动重启；请把 _data/logs/pet-*.err.log 发给开发者")
                 return
-            if self._pet_restarts == 2:
-                # 第二次崩溃通常是刚换的服装/模型把 pet 渲染层打崩（0xC0000005 / LuaJIT）。
-                # 回退到常服，避免“模型直接消失”；用户可从设置/右键重新选。
-                try:
-                    fresh = ConfigManager()
-                    active = str(fresh.get("models.active_costume", "") or "")
-                    models_dir = Path(str(fresh.get("models.models_dir", self.models_dir) or ""))
-                    if not models_dir.is_absolute():
-                        models_dir = _app_root() / models_dir
-                    casual = models_dir / self.character / "casual" / "model.json"
-                    if active and active != "casual" and casual.is_file():
-                        fresh.set("models.active_costume", "casual")
-                        fresh.save()
-                        self.costume = "casual"
-                        log.error("[pet] 连续崩溃，已回退服装 %r → casual（避免模型消失）", active)
-                except Exception:                              # noqa: BLE001
-                    log.warning("[pet] 崩溃回退常服失败（继续按原配置重启）", exc_info=True)
-            await asyncio.sleep(2.0)
+            fallback = self._fallback_costume_for(crashed, guard)
+            if fallback and fallback != crashed:
+                self.costume = fallback
+                self._pending_costume = ""
+                log.error("[pet] 崩溃服装 %r 不再复用 → 回退到上次可用服装 %r（守卫文件 %s）",
+                          crashed, fallback, pet_costume_guard_path())
+                self._write_active_costume_if(fallback, crashed)
+                self._notify_costume_fallback(crashed, fallback)
+            await asyncio.sleep(restart_delay)
             if self._stop.is_set():
                 return
             try:
@@ -1189,6 +1313,92 @@ class Integration:
                 self._spawn_pet()
             except Exception:                                  # noqa: BLE001
                 log.exception("[pet] 自动重启失败")
+
+    def _crashed_costume_for(self, proc: Any = None) -> str:
+        """推断「这次崩溃时 pet 正在用的服装」（**只用于回退决策**，宁可保守不误伤）。
+
+        顺序：
+        1. ``_pending_costume``：设置窗刚请求、等 pet.ready 确认的（最可信）；
+        2. config 里**已经变新**的 ``models.active_costume``（pet 侧换装成功会持久化；
+           它 != 上次 ready 的服装 → 说明崩溃前刚换过装）；
+        3. 崩溃进程命令行的 ``--costume``（启动崩溃时最准）；
+        4. ``_known_costume`` / ``self.costume``。
+        """
+        pending = str(getattr(self, "_pending_costume", "") or "")
+        known = str(getattr(self, "_known_costume", "") or "")
+        try:
+            active = str(ConfigManager().get("models.active_costume", "") or "")
+        except Exception:                                          # noqa: BLE001
+            active = ""
+        if pending:
+            return pending
+        if active and known and active != known:
+            return active
+        proc_costume = _costume_from_argv(getattr(proc, "args", None))
+        if proc_costume:
+            return proc_costume
+        return known or active or str(self.costume or "")
+
+    def _fallback_costume_for(self, crashed: str, guard: dict[str, Any]) -> str:
+        """选重启要用的服装：守卫里的「上次可用」优先，其次常服 casual（存在才用）。"""
+        last_good = str((guard or {}).get("last_good_costume") or "")
+        if last_good and last_good != crashed:
+            return last_good
+        try:
+            models_dir = Path(str(self.models_dir or ""))
+            if not models_dir.is_absolute():
+                models_dir = _app_root() / models_dir
+            casual = models_dir / str(self.character) / "casual" / "model.json"
+            if casual.is_file() and crashed != "casual":
+                return "casual"
+        except Exception:                                      # noqa: BLE001
+            log.debug("[pet] 探测常服失败（忽略）", exc_info=True)
+        return ""
+
+    def _write_active_costume_if(self, costume: str, expected_current: str) -> None:
+        """把 ``models.active_costume`` 从崩溃服装改回可用服装（仅当配置仍是崩溃值）。
+
+        只改**用户可见的服装选择**（与 pet 侧换装持久化同一个键），崩溃计数/回退历史
+        仍然只在 `_data/pet_costume_guard.json` 里。异常只记 warning。
+        """
+        try:
+            cfg = ConfigManager()
+            current = str(cfg.get("models.active_costume", "") or "")
+            if current and current == str(expected_current) and costume:
+                cfg.set("models.active_costume", str(costume))
+                log.error("[pet] 已把 models.active_costume 从崩溃服装 %r 改为 %r（下次启动不再复用它）",
+                          expected_current, costume)
+        except Exception:                                      # noqa: BLE001
+            log.warning("[pet] 改写 models.active_costume 失败（内存回退仍生效）", exc_info=True)
+
+    def _notify_costume_fallback(self, crashed: str, fallback: str) -> None:
+        """换装崩溃回退 → 给 UI 一条**系统消息**（无 UI 时只记日志）。同一对只提示一次。"""
+        key = (str(crashed or ""), str(fallback or ""))
+        seen = getattr(self, "_costume_fallback_notified", None)
+        if seen is None:
+            seen = set()
+            self._costume_fallback_notified = seen
+        if key in seen:
+            return
+        seen.add(key)
+        self._ui_notice(
+            f"桌宠在服装「{crashed or '未知'}」上崩溃，已自动回退到「{fallback}」，"
+            f"模型不会消失；如需再试可从设置里重新选择。")
+
+    def _ui_notice(self, text: str) -> None:
+        """向 Qt 聊天窗推一条系统消息；基类（无 UI）只写日志，绝不抛。"""
+        message = str(text or "").strip()
+        if not message:
+            return
+        inbox = getattr(self, "inbox", None)
+        if inbox is None:
+            log.info("[host] 系统消息（无 UI）：%s", message)
+            return
+        try:
+            inbox.put({"k": "system", "text": message})
+            log.info("[host] 系统消息 → UI：%s", message)
+        except Exception:                                      # noqa: BLE001
+            log.debug("[host] 系统消息投递失败（忽略）：%s", message, exc_info=True)
 
     async def _wait_pet_ready(self) -> None:
         timeout = max(0.5, self.pet_timeout)
@@ -1322,6 +1532,20 @@ class Integration:
             pending = str(getattr(self, "_pending_costume", "") or "")
             self._known_costume = str(costume or "")
             self._pending_costume = ""
+            # task-43：pet.ready = 这套服装**确实能跑起来** → 记「上次可用服装」并把崩溃计数清零
+            # （守卫文件在 _data/，不进 config）。若这套就是崩溃过的那个 → 说明用户重试成功，清掉。
+            if costume:
+                guard = load_pet_costume_guard()
+                crashed = str(guard.get("crashed_costume") or "")
+                new_crashed = "" if costume == crashed else crashed
+                if (int(guard.get("crash_count") or 0) != 0
+                        or str(guard.get("last_good_costume") or "") != str(costume)
+                        or crashed != new_crashed):
+                    save_pet_costume_guard(crash_count=0, last_good_costume=str(costume),
+                                           crashed_costume=new_crashed)
+                    if int(guard.get("crash_count") or 0) > 0:
+                        log.info("[pet] 已恢复正常：服装 %r 可用 → 崩溃计数清零（守卫 %s）",
+                                 costume, pet_costume_guard_path())
             if not first and previous and costume and costume != previous and costume != pending:
                 action_log.record("costume.switch", **{"from": previous, "to": costume,
                                                        "source": "menu"})
