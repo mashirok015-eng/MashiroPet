@@ -11,7 +11,7 @@
 MashiroPet 已是可日常运行的 PySide6 host + Qt/Live2D pet 双进程应用；**v1.1.0 已发 GitHub Release**。
 当前仓库在 `main` 上，写此节时比 `origin/main` **领先 18 个本地 commit**（含本交接这次校正提交为 19；
 以后每提交一次都 +1，以 `git rev-list --count origin/main..main` 为准；尚未 push），最新一轮是 UI P0/P1 +
-设置换装 + 日志基础设施。最新本地预览包是 **`dist/eval/MashiroPet-1.2.0-ui-preview7`**（74 套服装），
+设置换装 + 日志基础设施。最新本地预览包是 **`dist/eval/MashiroPet-1.2.0-ui-preview8`**（74 套服装），
 **不是** GitHub 发布版；GitHub 最新 Release 仍是 `v1.1.0`。
 
 ---
@@ -43,7 +43,7 @@ git remote -v               # origin = https://github.com/mashirok015-eng/Mashir
 | 3 | `docs/ARCHITECTURE.md` | §0 一页看懂、§3 进程/线程、§4 模块地图、§17 变更流程 |
 | 4 | `docs/contracts.md` + `shared/contracts.py` | 总线消息、`PROTOCOL_VERSION=3`、字段/枚举/RANGES |
 | 5 | `docs/TASKS.md` + `docs/task-cards.md` | 九工作流的目标、文件所有权、硬红线 |
-| 6 | `docs/CHANGELOG.md` | 已发布版本历史；当前顶部有 `Unreleased` UI preview7 |
+| 6 | `docs/CHANGELOG.md` | 已发布版本历史；当前顶部有 `Unreleased` UI preview8 |
 | 7 | `README.md` | 用户视角能力/安装/发布；有 PROGRESS/CHANGELOG 入口 |
 | 8 | `docs/design-ui-console.md` + `docs/acceptance-ui.md` | UI 规格/验收；当前 UI 工作的直接依据 |
 | 9 | `docs/BOARD.md` / `docs/HANDOFF.md` / `docs/HANDOVER-LEAD.md` | **历史流程/旧状态，只作背景**；BOARD 最后更新停在 2026-11-20，不能当现状 |
@@ -170,7 +170,7 @@ docs/contracts.md 相关节 → 目标文件。
 - 最新 GitHub Release：**v1.1.0**（<https://github.com/mashirok015-eng/MashiroPet/releases/tag/v1.1.0>，
   2026-12-02 发布，10 个资产）。当时语音包未变化，**v1.1.0 没有附 `voicepkg.zip`**，所以"资产必须齐全"要按当版实际内容判断。
 - 本地 `main` 比 `origin/main` 领先，**不要默认 push**；先 `git log --oneline origin/main..main` 看内容，问用户是否推。
-- 本地预览包 `1.2.0-ui-preview7` 只是评测包，**没有 tag、没有 Release**。
+- 本地预览包 `1.2.0-ui-preview8` 只是评测包，**没有 tag、没有 Release**。
 - ⚠️ `docs/GITHUB-RELEASE-GUIDE.md` 是 v1.0.0 时代写的（建仓/首次发布教程），其中 `v1.0.0` 和
   一键脚本默认参数**已过时**；只作首次建仓参考，现状以本节为准。它仍被 `release_preflight.py`
   的文档口径检查引用，改它要保留 `tag 递增`/`同版本不替换`/`旧版保留`/`docs/ROLLBACK.md`/`release_preflight.py` 这些词。
@@ -208,7 +208,7 @@ git push origin main
    powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\stage_portable.ps1 -Version "1.2.0"
    ```
 4. 更新 `dist\release\SHA256SUMS.txt` 与 `RELEASE-NOTES.md`。注意 `dist\release` 现在同时躺着
-   `MashiroPet-1.1.0-win64-portable.zip`、`MashiroPet-1.2.0-ui-preview7-win64-portable.zip` 和
+   `MashiroPet-1.1.0-win64-portable.zip`、`MashiroPet-1.2.0-ui-preview8-win64-portable.zip` 和
    `release_receipt.json`；**SHA256SUMS 只列本次要发布的文件，别把旧包/预览包混进去**。
 5. **更新九维现状（用户明确要求，每次版本更新必做）**：在 `docs/九维评测-现状与改进计划.md`
    §11 追加 `### 11.x v<版本>（日期）`，逐维写：分数、现状、本版变化、证据、未复评项。
@@ -245,7 +245,7 @@ git push origin main
 **为什么默认不用 `_data\upload_release.ps1`**（读源码核实，2026-12-07）：
 - 默认 `-Tag v1.0.0`、Release 名写死 "v1.0.0"；不显式传 `-Tag` 会发错版本；
 - 预检**硬编码**要求 `mashiro-models-1.0.0.modelpkg.zip`、`mashiro-voice-1.0.0.voicepkg.zip`、`SHA256SUMS.txt` 存在；
-- **会把 `dist\release` 下所有文件都当资产上传**（含 1.1.0 旧 zip、preview7 zip、`release_receipt.json`）；
+- **会把 `dist\release` 下所有文件都当资产上传**（含 1.1.0 旧 zip、preview8 zip、`release_receipt.json`）；
 - 默认还会 `git push -u origin main`、push tag，并改写 origin URL——等于自动 push，没有二次确认。
 → 真要用：先 `-DryRun` 看计划，显式传 `-Tag v1.2.0`，把旧包/预览包移出 `dist\release`；否则走网页上传。
 

@@ -40,6 +40,38 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 - 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
 
 ---
+## 2026-12-08 深夜 · 修启动器「填了 key 仍不能启动」+ 启动器配色对齐 + preview8
+
+**commit**：本轮 `fix(setup): 保存 key 后立即刷新启动状态 + 启动器配色对齐`
+
+### 根因
+
+`tools/portable_setup.py::save_api()` 写盘后只调 `test_api()`，**没调 `refresh()`**：
+底部「还差：① API Key ② 模型包」和绿色按钮仍是保存前的快照。于是用户明明「连接成功、已导入 74 套」，
+按钮还是灰的。模型导入路径（`_install_pack`）是会 `refresh()` 的，所以只有 key 这一侧看起来「没生效」。
+
+### 修复
+
+- `save_api()` 在 `merge_config` 后立即 `self.refresh()`，再 `test_api()`（先解锁按钮，再显示连接结果）。
+- `read_config()` 改用 `utf-8-sig`：兼容被记事本/PowerShell 另存后带 BOM 的 `config.json`
+  （严格 utf-8 解析会抛异常回 `{}`，导致向导误报「还没填 key」；已用 BOM 文件实测）。
+- 启动器配色对齐桌宠 UI（同一组 sakura 色值）：`#FEFAF7` 暖纸底、`#FFFDFC` 卡片、`#AE4E7F` 主色、
+  边框 `#E5DDD7`；ttk `clam` 主题 + 微软雅黑；绿色启动按钮改主色玫瑰；日志框同步底色。
+- 说明：启动器仍是 Tk，**不是 Qt 复刻**；要「和聊天窗一模一样」需要把向导迁到 Qt（见下一步）。
+
+### 验证
+
+- `tests/test_portable_setup.py` ALL PASS。
+- 重打 **preview8**：`dist/release/MashiroPet-1.2.0-ui-preview8-win64-portable.zip`（182.4 MB，1654 文件，7-Zip OK）；
+  解压到 `dist/eval/MashiroPet-1.2.0-ui-preview8`（含 74 套模型），冒烟 `pet.ready` + `exit=0`。
+
+### 下一步（待用户拍板）
+
+- 启动器 Qt 化：给 `MashiroPet.exe` 加 `--setup` 模式（复用 `host/ui` 的 token/主题与现有导入逻辑），
+  `MashiroPetSetup.exe` 退化成几行启动壳。好处是视觉与聊天窗/控制台完全一致、不额外增大包体；
+  代价是要重写向导布局（约 1 天）并回归导入/测试连接/启动三条链路。
+
+---
 ## 2026-12-08 晚 · 预算 32k + 超限降级 + 表情动态化 + preview7
 
 **commit**：本轮 `feat(brain): 32k 预算计划 + 超限降级 + 表情候选动态化`

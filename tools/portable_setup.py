@@ -84,8 +84,10 @@ def gsv_dir_file() -> Path:
 
 
 def read_config() -> dict:
+    # utf-8-sig：兼容被记事本/PowerShell 另存后带 BOM 的 config.json。
+    # 带 BOM 时用严格 utf-8 解析会抛异常 → 这里回 {} → 向导会误报「还没填 key」。
     try:
-        data = json.loads(config_path().read_text(encoding="utf-8"))
+        data = json.loads(config_path().read_text(encoding="utf-8-sig"))
     except Exception:                                      # noqa: BLE001
         return {}
     return data if isinstance(data, dict) else {}
@@ -338,6 +340,7 @@ class SetupApp:
         self._log: list[str] = []
         self._voicepack_hint_shown = False
         root.title(f"{APP_TITLE}（设置与启动）")
+        self._apply_theme()
         self._apply_window_geometry()
         self._build()
         self.refresh()
@@ -346,6 +349,47 @@ class SetupApp:
         self._log_line(f"界面缩放：{dpi:.0f} DPI（tk scaling {dpi_to_tk_scaling(dpi):.2f}）")
 
     # ---------------------------------------------------------------- helpers --
+    def _apply_theme(self) -> None:
+        """把启动器配色对齐桌宠 UI（sakura 暖纸底 + 玫瑰主色）。
+
+        启动器是 Tk（不是 Qt），无法直接套 `host/ui` 的 QSS；这里用同一组色值近似，
+        至少让「设置/启动」和聊天窗、控制台是同一套视觉，不再像另一个软件。
+        """
+        theme = {
+            "bg": "#FEFAF7", "card": "#FFFDFC", "fg": "#3D332B",
+            "muted": "#766D65", "border": "#E5DDD7",
+            "primary": "#AE4E7F", "primary_active": "#8F3F68",
+        }
+        try:
+            self.root.configure(bg=theme["bg"])
+            style = ttk.Style(self.root)
+            try:
+                style.theme_use("clam")
+            except tk.TclError:
+                pass
+            base_font = ("Microsoft YaHei", 10)
+            style.configure(".", background=theme["bg"], foreground=theme["fg"], font=base_font)
+            style.configure("TFrame", background=theme["bg"])
+            style.configure("TLabelframe", background=theme["bg"],
+                            bordercolor=theme["border"], relief="solid", borderwidth=1)
+            style.configure("TLabelframe.Label", background=theme["bg"],
+                            foreground=theme["fg"], font=("Microsoft YaHei", 10, "bold"))
+            style.configure("TLabel", background=theme["bg"], foreground=theme["fg"])
+            style.configure("Muted.TLabel", background=theme["bg"], foreground=theme["muted"])
+            style.configure("TButton", background=theme["card"], foreground=theme["fg"],
+                            bordercolor=theme["border"], focuscolor=theme["bg"],
+                            padding=(10, 4), relief="flat")
+            style.map("TButton",
+                      background=[("active", "#F6EDEA"), ("disabled", theme["card"])],
+                      foreground=[("disabled", theme["muted"])])
+            style.configure("TCheckbutton", background=theme["bg"], foreground=theme["fg"])
+            style.map("TCheckbutton", background=[("active", theme["bg"])])
+            style.configure("TEntry", fieldbackground=theme["card"], foreground=theme["fg"],
+                            bordercolor=theme["border"])
+            style.configure("TCombobox", fieldbackground=theme["card"], foreground=theme["fg"])
+        except tk.TclError:
+            pass                       # 主题失败不影响功能，退回系统默认
+
     def _apply_window_geometry(self) -> None:
         """初始尺寸按屏幕可用区域自适应；小屏靠中间滚动区，绿色按钮固定底部。"""
         screen_width = self.root.winfo_screenwidth()
@@ -581,14 +625,18 @@ class SetupApp:
         row.pack(fill="x", pady=4)
         self.launch_button = tk.Button(
             row, text="✅ 启动桌宠", font=("Microsoft YaHei", 12, "bold"),
-            bg="#2e7d32", fg="white", activebackground="#1b5e20", activeforeground="white",
-            padx=18, pady=8, command=self.finish_and_launch)
+            bg="#AE4E7F", fg="white", activebackground="#8F3F68", activeforeground="white",
+            disabledforeground="#D8C9C2", relief="flat", padx=18, pady=8,
+            command=self.finish_and_launch)
         self.launch_button.pack(side="left")
         ttk.Button(row, text="保存后先关闭", command=self.root.destroy).pack(side="left", padx=10)
 
     def _build_log(self, parent) -> None:
         box = self._labelframe(parent, "日志（出问题时把这里的内容发给开发者）")
-        self.log_text = tk.Text(box, height=6, wrap="word", state="disabled", font=("Consolas", 8))
+        self.log_text = tk.Text(box, height=6, wrap="word", state="disabled",
+                                font=("Consolas", 8), bg="#FFFDFC", fg="#3D332B",
+                                insertbackground="#3D332B", relief="flat",
+                                highlightthickness=1, highlightbackground="#E5DDD7")
         scroll = ttk.Scrollbar(box, command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=scroll.set)
         self.log_text.pack(side="left", fill="both", expand=True)
@@ -649,6 +697,9 @@ class SetupApp:
                 values[name] = str(brain[name])
         merge_config("brain", values)
         self._log_line("✅ API Key 与接口地址/模型已保存（不会显示/上传）")
+        # 关键：保存后必须立刻重算「能不能启动」。旧实现只 test_api()，
+        # 底部状态和绿色按钮还停在保存前的快照 → 用户明明填了 key 仍显示「还差 API Key」。
+        self.refresh()
         self.test_api()
 
     def clear_api(self) -> None:
