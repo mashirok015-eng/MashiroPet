@@ -40,6 +40,39 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 - 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
 
 ---
+## 2026-12-08 深夜 · v1.2.0 正式发布
+
+**commit**：`5e0b9d4`（发版提交）+ 本轮文档
+
+### 发布
+
+- 版本：`shared/version.py` 1.2.0；tag `v1.2.0`；main/tag 均推送到 GitHub。
+- 预检：`release_preflight --tag v1.2.0` **10/10 PASS**（SHA256SUMS 10/10、tag↔HEAD、便携包黑名单/onnx/根文档、
+  asset license、文档口径）。
+- 资产（9 个，已发布）：`MashiroPet-1.2.0-win64-portable.zip`（182.4 MB）、
+  `mashiro-models-1.1.0.modelpkg.zip/.zst` + manifest、`INSTALL-GUIDE.md`、`RELEASE-NOTES.md`、
+  `SHA256SUMS.txt`、`LICENSE`、`NOTICE.md`。
+- Release：<https://github.com/mashirok015-eng/MashiroPet/releases/tag/v1.2.0>
+- 语音包未重复上传（本版未变化），`SHA256SUMS` 保留其哈希。
+
+### 过程记录（可复盘的坑）
+
+- `ConvertTo-Json` 把长字符串 body 序列化成 `{"value":...}` → GitHub 422；改用 Python `json.dump` 生成 payload。
+- 第一次上传在 `mashiro-models-1.1.0.modelpkg.zst` 处 `uploads.github.com` 连接超时；改为
+  「先查已有资产、跳过已传、`--retry 5 --retry-all-errors`」后补齐，最终 9/9 `uploaded`。
+- 发布用令牌由用户在本轮提供；**用完应 revoke**（脚本不落盘，只读环境变量）。
+
+### 验证
+
+- `dist/eval/MashiroPet-1.2.0` 全新解压 + 74 套冒烟：`pet.ready`（33 动作/11 表情/14 组）、`exit=0`、
+  崩溃日志 918 B `exit=clean`。
+- 全量 **68/68 PASS**（`_data/round17-regression-preview8.md`）。
+
+### 下一步
+
+- 用户人工复核 v1.2.0（换装/表情/空态/设置/长对话）；私用层 PLAY 签收。
+
+---
 ## 2026-12-08 深夜 · 修启动器「填了 key 仍不能启动」+ 启动器配色对齐 + preview8
 
 **commit**：本轮 `fix(setup): 保存 key 后立即刷新启动状态 + 启动器配色对齐`

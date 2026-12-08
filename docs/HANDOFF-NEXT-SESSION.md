@@ -8,11 +8,11 @@
 
 ## 0. 一句话现状
 
-MashiroPet 已是可日常运行的 PySide6 host + Qt/Live2D pet 双进程应用；**v1.1.0 已发 GitHub Release**。
+MashiroPet 已是可日常运行的 PySide6 host + Qt/Live2D pet 双进程应用；**v1.2.0 已发 GitHub Release**（2026-12-08）。
 当前仓库在 `main` 上，写此节时比 `origin/main` **领先 18 个本地 commit**（含本交接这次校正提交为 19；
 以后每提交一次都 +1，以 `git rev-list --count origin/main..main` 为准；尚未 push），最新一轮是 UI P0/P1 +
 设置换装 + 日志基础设施。最新本地预览包是 **`dist/eval/MashiroPet-1.2.0-ui-preview8`**（74 套服装），
-**不是** GitHub 发布版；GitHub 最新 Release 仍是 `v1.1.0`。
+**不是** GitHub 发布版；GitHub 最新 Release 为 `v1.2.0`（2026-12-08）。
 
 ---
 
@@ -167,8 +167,9 @@ docs/contracts.md 相关节 → 目标文件。
 ### 6.1 当前远端与版本（2026-12-07 核实）
 
 - remote：`https://github.com/mashirok015-eng/MashiroPet.git`（与 `git remote -v` 一致）
-- 最新 GitHub Release：**v1.1.0**（<https://github.com/mashirok015-eng/MashiroPet/releases/tag/v1.1.0>，
-  2026-12-02 发布，10 个资产）。当时语音包未变化，**v1.1.0 没有附 `voicepkg.zip`**，所以"资产必须齐全"要按当版实际内容判断。
+- 最新 GitHub Release：**v1.2.0**（<https://github.com/mashirok015-eng/MashiroPet/releases/tag/v1.2.0>，
+  2026-12-08 发布，9 个资产：便携 1.2.0、模型包 1.1.0（zip/zst/manifest）、INSTALL-GUIDE、RELEASE-NOTES、SHA256SUMS、LICENSE、NOTICE）。
+  语音包未变化、未重复上传（沿用 v1.0.0）；SHA256SUMS 仍保留其哈希。
 - 本地 `main` 比 `origin/main` 领先，**不要默认 push**；先 `git log --oneline origin/main..main` 看内容，问用户是否推。
 - 本地预览包 `1.2.0-ui-preview8` 只是评测包，**没有 tag、没有 Release**。
 - ⚠️ `docs/GITHUB-RELEASE-GUIDE.md` 是 v1.0.0 时代写的（建仓/首次发布教程），其中 `v1.0.0` 和
