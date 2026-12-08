@@ -1,6 +1,9 @@
-# MashiroPet · 桌面 Live2D 电子伴侣
+﻿# MashiroPet · 桌面 Live2D 电子伴侣
 
-> 当前版本：**v1.1.0**（2026-12-02）
+> 当前版本：**v1.2.0**（2026-12-08）
+
+> **v1.2.0 更新**：74 套服装（新增 266/340/345 期）· 修复换装/启动原生崩溃（根因：崩溃日志跨线程 dump）·
+> 表情残留与候选动态化 · 聊天空态提示修复 · 上下文预算 32k + 超限降级 · 用户操作日志 · 启动器状态刷新与配色对齐。
 
 一个跑在 Windows 桌面上的 **Live2D 电子伴侣**：透明置顶、可拖可点、会说话、有记忆、能感知你在做什么，并主动开口。
 
@@ -8,9 +11,10 @@
 > 角色设计 / Live2D 模型 / 贴图 / 动作 / 语音版权归 Bushiroad / Craft Egg / BanG Dream! Project 等原权利方所有，**本仓库与便携包不含任何角色模型与音频素材**，需使用者自备；公共 Release 另附**个人同人用途**的模型包/语音包（`personal-fan-use-only`），**请勿再分发、请勿商用**（见 [素材准备](#素材准备重要)、`docs/SETUP.md` 与 `NOTICE.md`）。
 > 本项目与任何官方实体无关联、无授权、无背书。
 
-> 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.1.0）。
+> 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.2.0）。
 > 每轮进展与下一步：[docs/PROGRESS.md](docs/PROGRESS.md)（含来源/commit/验证/后续方向）。
-> 新会话交接：[docs/HANDOFF-NEXT-SESSION.md](docs/HANDOFF-NEXT-SESSION.md)（九工作流/排查/派活/GitHub 发布）。\n> Live2D 下载器：[docs/LIVE2D-DOWNLOADER-GUIDE.md](docs/LIVE2D-DOWNLOADER-GUIDE.md)（74 套/路径/超时重试）。
+> 新会话交接：[docs/HANDOFF-NEXT-SESSION.md](docs/HANDOFF-NEXT-SESSION.md)（九工作流/排查/派活/GitHub 发布）。
+> Live2D 下载器：[docs/LIVE2D-DOWNLOADER-GUIDE.md](docs/LIVE2D-DOWNLOADER-GUIDE.md)（74 套/路径/超时重试）。
 
 ---
 
@@ -19,7 +23,7 @@
 | 类别 | 能力 |
 |---|---|
 | 桌面宠物 | 透明 + 置顶窗口、拖拽移动、滚轮缩放、点击触发动作为/表情、双击打开聊天窗、右键菜单、托盘 |
-| 服装 | 71 套服装右键切换、持久化、换装保持缩放/置顶、换装稳定（重建 Lua 引擎状态 + 单帧重试）、首次换装缓存加速 |
+| 服装 | 74 套服装右键切换、持久化、换装保持缩放/置顶、换装稳定（重建 Lua 引擎状态 + 单帧重试）、首次换装缓存加速 |
 | 对话 | LLM 对话（OpenAI 兼容接口，默认 DeepSeek）、流式输出到气泡/聊天窗、动作标签解析、情绪→动作/表情映射、历史补标签 |
 | 记忆库 v2 | 长期记忆抽取与注入、关系（好感/信任/熟悉度/心情）、可编辑记忆窗（新增/编辑/删除/置顶/导入导出/审计）、注入预览 |
 | 语音·说 | GPT-SoVITS 合成（外部 HTTP 服务）、逐句切分/翻译、口型同步、气泡时长≈语音、连续播放、打断、静音 |
