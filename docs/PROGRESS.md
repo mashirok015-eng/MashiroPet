@@ -40,6 +40,48 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 - 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
 
 ---
+## 2026-12-08 晚 · 预算 32k + 超限降级 + 表情动态化 + preview7
+
+**commit**：本轮 `feat(brain): 32k 预算计划 + 超限降级 + 表情候选动态化`
+
+### 派活
+
+两个 agent 并行：`budget-32k`（预算/降级/校准）、`expr-dynamic`（表情候选）；lead 做接线（turn 传实际表情名）、
+全量回归、打包。
+
+### 变更
+
+- **配置**：`context_window_tokens=32768`、`reserved_output_tokens=1024`、`budget_safety_tokens=512`；
+  `prompt_total_budget` 默认改 **0**（由窗口封顶；显式正数仍是上限）。
+- **预算计划**：`hard_limit = min(封顶, 窗口−预留−余量)`；按 system/core/current/recent/facts/old 估算并写 trace。
+- **裁剪顺序**：更早历史 → 事实 → 压缩最近轮次；当前输入不裁；修正旧实现「memory 先于历史被丢」。
+- **降级**：`system+核心人设` 超限 → 仅「人设+当前输入」（trace `minimal`）；
+  system 本身超限 → `blocked`，**不调 LLM**。
+- **校准**：`usage.prompt_tokens/估算` 的 EMA(0.2)，clamp 0.6–1.6，仅 session 内。
+- **表情**：候选按 `pet.ready.expression_names` 过滤 + 家族回退（345 的 `cry03` 可达）；
+  `available=None` 保持旧行为。
+
+### 验证
+
+- 全量 **68/68 PASS**（`_data/round16-regression-budget.md`，151.2s）。
+- **preview7 打包 + 冒烟**：
+  - `dist/release/MashiroPet-1.2.0-ui-preview7-win64-portable.zip`（182.4 MB，1654 文件，7-Zip 校验 OK）；
+  - 解压到 `dist/eval/MashiroPet-1.2.0-ui-preview7`，复制 74 套模型后冒烟：
+    `pet.ready`（33 动作/11 表情/14 组）、`[ui] 启动完成`、`exit=0`；
+  - 崩溃日志 955 B `exit=clean`；用户操作日志实测写出 `app.start` / `pet.ready{costume}` / `app.exit`。
+
+### 注意 / 遗留
+
+- 用户本机 `config.json` 里 `prompt_total_budget` 仍是 8000，会继续封顶 8000；预览包首次运行用新默认（0/32k）。
+- 应用内部版本仍 `1.1.0`（`shared/version.py`），包内 `VERSION=1.2.0-ui-preview7`；用户操作日志里
+  `version` 字段因此记 1.1.0。要不要改 version.py 属于发版决策，本轮未动。
+- 模型按设计不进便携 zip；eval 目录已放 74 套供测试。
+
+### 下一步
+
+- 真机验：长对话是否触发降级、校准是否生效；四条用户反馈复验。
+
+---
 ## 2026-12-08 晚 · 四条实测反馈修复（崩溃根因 / 表情残留 / 空态截断 / 设置同步）
 
 **commit**：本轮 `fix: 换装崩溃根因（faulthandler 跨线程 dump）+ 表情残留 + 空态截断 + 设置同步`
