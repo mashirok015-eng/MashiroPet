@@ -1072,6 +1072,127 @@ def test_text_input_not_duplicated_by_voice_branch() -> None:
           f"history={text2!r:.120}")
 
 
+def test_theme_switching_and_tooltips() -> None:
+    """E 类主题切换（dark/system）与聊天窗按钮 tooltip 清理自证（offscreen，自动恢复 light）。"""
+    import types
+
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QApplication
+
+    import host.ui.theme as theme_mod
+    from host.ui.chat import ChatWindow
+    from host.ui.console import ConsoleWindow
+    from host.ui.memory import MemoryWindow
+    from host.ui.tokens import DARK, LIGHT
+
+    app = QApplication.instance() or QApplication([])
+
+    class _FakeCfg:
+        def __init__(self, theme: str) -> None:
+            self.theme = theme
+
+        def get(self, key: str, default=None):
+            return self.theme if key == "ui.theme" else default
+
+    chat = ChatWindow("仓田真白")
+    memory = MemoryWindow("仓田真白")
+    console = ConsoleWindow({})
+    try:
+        check("chat_nav_tooltips_not_placeholder",
+              "视觉占位" not in chat.memory_button.toolTip()
+              and "视觉占位" not in chat.settings_button.toolTip(),
+              f"memory={chat.memory_button.toolTip()!r} settings={chat.settings_button.toolTip()!r}")
+
+        # 1. system 主题检测：Windows AppsUseLightTheme 0→dark / 1→light / 缺失→light
+        old_platform = theme_mod.sys.platform
+        old_winreg = sys.modules.get("winreg")
+        try:
+            theme_mod.sys.platform = "win32"
+
+            def _fake_winreg(val: int | None):
+                class _Key:
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_a):
+                        return False
+
+                mod = types.ModuleType("winreg")
+                mod.HKEY_CURRENT_USER = object()
+
+                def _open(_root, _subkey):
+                    if val is None:
+                        raise FileNotFoundError("missing")
+                    return _Key()
+
+                def _query(_k, _name):
+                    return (val, 4)
+
+                mod.OpenKey = _open
+                mod.QueryValueEx = _query
+                return mod
+
+            sys.modules["winreg"] = _fake_winreg(0)
+            check("system_theme_registry_0_is_dark",
+                  theme_mod.detect_system_theme() == "dark"
+                  and theme_mod.resolve_theme(_FakeCfg("system")) == "dark",
+                  "AppsUseLightTheme=0 → dark")
+
+            sys.modules["winreg"] = _fake_winreg(1)
+            check("system_theme_registry_1_is_light",
+                  theme_mod.detect_system_theme() == "light"
+                  and theme_mod.resolve_theme(_FakeCfg("system")) == "light",
+                  "AppsUseLightTheme=1 → light")
+
+            sys.modules["winreg"] = _fake_winreg(None)
+            check("system_theme_missing_key_falls_back_light",
+                  theme_mod.detect_system_theme() == "light",
+                  "缺失键安全回落 light")
+
+            # 2. 切到 dark（经 system + AppsUseLightTheme=0）：三窗口调色板动态跟随 DARK
+            sys.modules["winreg"] = _fake_winreg(0)
+            actual = theme_mod.apply_theme(app, _FakeCfg("system"))
+            app.processEvents()
+            check("apply_theme_system_dark_refreshes_windows",
+                  actual == "dark"
+                  and chat.history.palette().color(QPalette.ColorRole.Base).name().lower()
+                  == DARK["card"].lower()
+                  and chat.input.palette().color(QPalette.ColorRole.Text).name().lower()
+                  == DARK["foreground"].lower()
+                  and memory.palette().color(QPalette.ColorRole.Window).name().lower()
+                  == DARK["background"].lower()
+                  and memory.affection_bar.palette().color(QPalette.ColorRole.Highlight).name().lower()
+                  == DARK["primary"].lower()
+                  and console.palette().color(QPalette.ColorRole.Window).name().lower()
+                  == DARK["background"].lower(),
+                  "Chat / Memory / Console 动态切到 DARK")
+
+            # 3. 切回 light：三窗口恢复 LIGHT
+            back = theme_mod.apply_theme(app, _FakeCfg("light"))
+            app.processEvents()
+            check("apply_theme_back_to_light_restores_windows",
+                  back == "light"
+                  and chat.history.palette().color(QPalette.ColorRole.Base).name().lower()
+                  == LIGHT["card"].lower()
+                  and memory.palette().color(QPalette.ColorRole.Window).name().lower()
+                  == LIGHT["background"].lower()
+                  and console.palette().color(QPalette.ColorRole.Window).name().lower()
+                  == LIGHT["background"].lower(),
+                  "切回 light 后三窗口恢复 LIGHT")
+        finally:
+            theme_mod.sys.platform = old_platform
+            if old_winreg is None:
+                sys.modules.pop("winreg", None)
+            else:
+                sys.modules["winreg"] = old_winreg
+            theme_mod.apply_theme(app, _FakeCfg("light"))
+    finally:
+        chat.deleteLater()
+        memory.deleteLater()
+        console.deleteLater()
+        app.processEvents()
+
+
 def main() -> int:
     print("S6 UI self-check（offscreen Qt + 无网络）")
     print("=" * 64)
@@ -1085,6 +1206,7 @@ def main() -> int:
     test_composer_ime_second_judgment()
     test_ime_stale_time_window()
     test_dark_mode_chat_colors()
+    test_theme_switching_and_tooltips()
     test_run_startup_visible_and_clean_exit()
     test_startup_show_path_only_show_and_raise()
     test_pet_double_click_opens_chat()

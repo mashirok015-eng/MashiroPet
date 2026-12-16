@@ -223,7 +223,8 @@ def test_hex_colors_only_in_tokens() -> None:
 # 4. apply_theme：light/dark/system、异常兜底、幂等、字体
 # --------------------------------------------------------------------------- #
 def test_apply_theme_themes() -> None:
-    cases = (("light", "light"), ("dark", "dark"), ("system", "light"),
+    system_expected = ui_theme.detect_system_theme()
+    cases = (("light", "light"), ("dark", "dark"), ("system", system_expected),
              ("solarized", "light"), ("", "light"))
     for configured, expected in cases:
         app = FakeApp()

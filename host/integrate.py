@@ -11,7 +11,8 @@
   与语音同刻发出**（D-006j/task-9：动作 → 表情 → 气泡；``SpeakEnd`` 后发 ``idle01`` 回待机）；
   无语音时回放旧行为（增量 ``append`` + 收尾 ``replace``）；
   ``emotion_envelope()`` **非 None 才发** ``pet.emotion``（D-007：无信号不发）。
-* 说（S3b）：``split_sentences`` → ``create_tts_backend(cfg)`` → ``await prepare()`` →
+* 说（S3b）：``split_sentences``（``voice.split_max_chars<=0`` 或 irodori-v5 后端时整段
+  不分句）→ ``create_tts_backend(cfg)`` → ``await prepare()`` →
   **整段批量** ``await speak_batch(SpeakRequest...)``（D-006i：每句并行预合成，全就绪后无缝连播；
   开关 ``voice.continuous_playback=False`` 回退旧「逐句 ``await speak()``」）；TTS 事件里的
   ``LipFrame`` 用 ``lip_envelope()`` 转成 ``pet.lip`` 发总线；播放前后调 S3a 的
@@ -451,6 +452,11 @@ class Integration:
         self._speaking = False
         self._speak_end_total = 0
         self._speak_end_interrupted = False
+        # TTS 磁盘缓存与重播（2026-12-16）
+        from host.voice.cache import TtsAudioCache
+
+        self.tts_cache = TtsAudioCache()
+        self._utterance_wavs: Optional[list[bytes]] = None
         #: 2026-11-23（用户）：常听暂停的引用计数。多个来源并存（"turn" 整回合 /
         #: "tts" 仅播放段），取并集：仍有任一来源就不恢复采集。
         self._listen_pauses: set[str] = set()
@@ -523,6 +529,15 @@ class Integration:
         #: 自证/观测：最近一次主动生成的预算元数据（chars/est_tokens/model/latency/source）
         self._last_proactive_meta: dict[str, Any] = {}
 
+        # M6/S8：双端手机伴游（默认 companion.enabled=False，不监听端口）。
+        self.companion: Any = None
+        self._turn_origin: str = "desktop"
+        self._last_wav_bytes: bytes = b""
+        self._last_wav_text: str = ""
+        self._last_wav_utterance_id: str = ""
+        self._companion_send_audio: bool = False
+        self._companion_device_id: Optional[str] = None
+
     # ------------------------------------------------------------------ #
     # 主流程
     # ------------------------------------------------------------------ #
@@ -578,9 +593,13 @@ class Integration:
             # 晚到也能在本会话内恢复语音（用户不用重启 host）。随 run() 收尾 cancel。
             if self._tts_enabled and not self._tts_ready:
                 bg.append(asyncio.create_task(self._tts_retry_loop(), name="tts-retry"))
+            bg.append(asyncio.create_task(self._tts_cache_prune_loop(), name="tts-cache-prune"))
 
             # M4/D-049：感知 + 主动（与 heartbeat 同生命周期；运行中可通过配置关闭）
             self._start_autonomy(bg)
+
+            # M6/S8：双端手机伴游（companion.enabled=true 时启动，失败只降级不影响桌面）
+            await self._start_companion()
 
             if self.once:
                 await self._once_mode()
@@ -709,6 +728,9 @@ class Integration:
             try:
                 self.tts = self._make_tts_backend()
                 self.tts.subscribe(self._on_tts_event)
+                sub_wav = getattr(self.tts, "subscribe_wav", None)
+                if callable(sub_wav):
+                    sub_wav(self._on_tts_wav)
                 log.info("[voice] TTS 后端：%s endpoint=%s", self.tts.name,
                          self.cfg.get("tts.endpoint", "?"))
             except Exception as exc:                               # noqa: BLE001
@@ -1155,12 +1177,21 @@ class Integration:
         except Exception:                                          # noqa: BLE001
             log.exception("[proactive] 写 DB 失败（忽略，继续出气泡/语音）")
 
-        # 2) 情绪：复用 brain 的纯函数（只读导入，与正常回合同一条推断链）
+        # 2) 情绪：复用 brain 的纯函数；为空时按主动规则 kind/tone 兜底，并按当前模型过滤可用表情
+        from host.brain.emotion import behavior_for, infer_emotion_or_none, refine_for_display
+        from host.proactive.rules import emotion_for_cue
+
         emotion: dict[str, Any] = {}
         try:
-            behavior = infer_emotion_or_none(text, [action] if action else [])
+            acts = [action] if action else []
+            behavior = infer_emotion_or_none(text, acts)
+            if not behavior:
+                fallback_name = emotion_for_cue(cue)
+                if fallback_name:
+                    behavior = behavior_for(fallback_name)
             if behavior:
-                emotion = refine_for_display(behavior, [action] if action else [])
+                avail_exprs = list((self._pet_assets or {}).get("expression_names") or []) or None
+                emotion = refine_for_display(behavior, acts, available_expressions=avail_exprs)
         except Exception:                                          # noqa: BLE001
             log.debug("[proactive] 情绪推断失败（忽略）", exc_info=True)
 
@@ -2213,6 +2244,9 @@ class Integration:
                           chars=len(str(text)))
         # M4/D-049：用户交互时间（主动规则据此 3 分钟内静默；说话中也不主动）
         self._last_interaction_mono = time.monotonic()
+        self._turn_origin = "companion" if str(source) == "companion" else "desktop"
+        if self._turn_origin != "companion":
+            self._companion_device_id = None
         if self._turn_task is not None and not self._turn_task.done():
             await self._interrupt_active("新输入" if source == "text" else "新的语音输入")
         self._abort_requested = False
@@ -2282,6 +2316,13 @@ class Integration:
                 if kind == "text":
                     emitted += delta.text
                     self._echo(delta.text)      # 聊天窗文本照旧**提前**流式显示（用户需求不变）
+                    comp = getattr(self, "companion", None)
+                    if comp is not None and getattr(self, "_turn_origin", "desktop") == "companion":
+                        self._spawn_aux(comp.emit_generation_delta(
+                            turn_id=f"turn-{n}", text=delta.text, done=False,
+                            character_id=self.character, trace=trace,
+                            device_id=getattr(self, "_companion_device_id", None),
+                        ))
                     if not voice_expected:
                         # 无语音路径（旧行为）：流式期照旧 append 气泡
                         await self._send_pet(contracts.pet_bubble(
@@ -2334,6 +2375,13 @@ class Integration:
         # 等返回再发 turn_done 会让文字拖到语音播完才补全（用户实测）。UI 子类覆盖此钩子。
         if final and outcome == "ok":
             self._notify_assistant_final(final)
+            comp = getattr(self, "companion", None)
+            if comp is not None and getattr(self, "_turn_origin", "desktop") == "companion":
+                self._spawn_aux(comp.emit_generation_delta(
+                    turn_id=f"turn-{n}", text="", done=True,
+                    character_id=self.character, trace=trace,
+                    device_id=getattr(self, "_companion_device_id", None),
+                ))
 
         if interrupted or outcome == "interrupted":
             log.info("[turn #%d] 已打断：不再发终稿气泡/情绪/语音（trace=%s）", n, trace)
@@ -2382,6 +2430,22 @@ class Integration:
     def _notify_assistant_final(self, text: str) -> None:
         """权威终稿钩子（基类无 UI，空实现；UI 子类在 TTS 前推给聊天窗）。"""
         return None
+
+    def _notify_tts_message_meta(
+        self,
+        *,
+        text: str,
+        cache_key: str,
+        style_caption: str,
+        speed: float,
+        spoken: bool,
+    ) -> None:
+        """TTS 播完后把可重播元数据推给聊天窗（UI 子类覆写；基类空实现）。"""
+        _ = (text, cache_key, style_caption, speed, spoken)
+
+    def _notify_replay_status(self, text: str, *, ok: bool = True) -> None:
+        """重播状态/非阻塞提示推给聊天窗（UI 子类覆写；基类空实现）。"""
+        _ = (text, ok)
 
     def _echo(self, text: str) -> None:
         """干净增量打到 stdout（聊天窗的等价物）；日志走 stderr，互不污染。"""
@@ -2928,12 +2992,26 @@ class Integration:
                 log.info("[voice] TTS 未就绪（%s）→ **本轮只出文字**（降级路径，不阻塞对话）", reason)
                 return 0
         speed = 1.0
+        emotion_name = ""
         try:
             emotion = done.get("emotion") or {}
             speed = float(emotion.get("tts_rate", 1.0) or 1.0)
+            emotion_name = str(emotion.get("emotion") or "")
         except Exception:                                          # noqa: BLE001
             speed = 1.0
-        return int(await self._speak_reply(final, speed=speed, trace=trace, turn_no=turn_no) or 0)
+        # v5 的语速主交给 style_caption（训练口径里的「速さ」）；speed 固定 1.0，避免叠乘。
+        if self._is_v5_backend():
+            speed = 1.0
+        style_caption = ""
+        try:
+            from host.voice.style_caption import style_caption_for_emotion
+
+            fallback = str(self.cfg.get("tts.style_caption", "") or "")
+            style_caption = style_caption_for_emotion(emotion_name, fallback, text=final)
+        except Exception:                                          # noqa: BLE001 —— 映射失败不影响出声
+            style_caption = ""
+        return int(await self._speak_reply(final, speed=speed, trace=trace, turn_no=turn_no,
+                                           style_caption=style_caption) or 0)
 
     def _continuous_playback_enabled(self) -> bool:
         """D-006i 开关：``voice.continuous_playback``（缺省 **True**；False=回退旧逐句行为）。
@@ -2945,16 +3023,79 @@ class Integration:
         except Exception:                                          # noqa: BLE001 —— 配置坏了按默认开
             return True
 
-    async def _speak_reply(self, text: str, *, speed: float, trace: str, turn_no: int) -> int:
-        """干净文本 → 分句 → **批量预合成连播**（开关 False 回退逐句 ``speak()``）。
+    def _split_max_chars(self) -> int:
+        """读 ``voice.split_max_chars``：缺省 30；**<= 0 表示不分句**（与旧 ``or 30`` 不同）。"""
+        try:
+            raw = self.cfg.get("voice.split_max_chars", 30)
+        except Exception:                                          # noqa: BLE001 —— 配置坏了按默认
+            return 30
+        if raw is None or raw == "":
+            return 30
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return 30
+
+    def _no_split_reason(self, max_chars: int) -> str | None:
+        """整段一次合成的原因（``None`` = 仍按句切分）。
+
+        两档触发（任一成立即整段）：
+        * 配置 ``voice.split_max_chars <= 0``：显式关闭分句，任何后端都生效；
+        * irodori-v5 后端（按后端名 / 类名 / ``tts.backend`` 识别）：V5 每个请求只带
+          一个 ``style_caption``，按句切会让整段情绪逐句跳；由 V5 服务端自己
+          按 150 字分块、同一 style。gsv / irodori-v4 保持原分句行为。
+
+        用现有 ``voice.split_max_chars`` 而不新增 ``voice.split_enabled``：不扩配置面，
+        且原本就是分句上限键，0/负数天然表达「不切」；V5 的默认整段不依赖用户配置。
+        """
+        if max_chars <= 0:
+            return f"voice.split_max_chars={max_chars}（<=0 表示不分句）"
+        if self._is_v5_backend():
+            return (
+                "irodori-v5 后端默认不分句（"
+                f"backend={getattr(self.tts, 'name', '') or self.cfg.get('tts.backend', '')}）"
+            )
+        return None
+
+    def _is_v5_backend(self) -> bool:
+        """当前 TTS 后端是不是 irodori-v5（按后端名 / 类名 / tts.backend 识别）。"""
+        try:
+            backend_name = str(getattr(self.tts, "name", "") or "").strip().lower()
+        except Exception:                                          # noqa: BLE001 —— 后端坏了不影响降级
+            backend_name = ""
+        try:
+            configured = str(self.cfg.get("tts.backend", "") or "").strip().lower()
+        except Exception:                                          # noqa: BLE001
+            configured = ""
+        class_name = type(self.tts).__name__.lower() if self.tts is not None else ""
+        v5_aliases = {"irodori-v5", "irodori5", "irodori-tts-v5"}
+        return bool(
+            backend_name in v5_aliases
+            or configured in v5_aliases
+            or ("irodori" in class_name and "v5" in class_name)
+        )
+
+    async def _speak_reply(self, text: str, *, speed: float, trace: str, turn_no: int,
+                           style_caption: str = "") -> int:
+        """干净文本 →（按配置/后端）分句或整段 → **批量预合成连播**（开关 False 回退逐句 ``speak()``）。
+
+        分句策略见 :meth:`_no_split_reason`：``voice.split_max_chars <= 0`` 或 irodori-v5 后端
+        → **整段一次合成**（一个 ``SpeakRequest`` / 一次 ``speak_batch``），由后端/服务端处理
+        长文本；gsv / irodori-v4 默认保持按句切分。两条路径复用同一条 ``speak_batch`` /
+        ``speak`` 管线，下游播放/口型/气泡/打断不变。
 
         D-006j（task-9）：返回真正送入播放的段数（0 = 没有开播 → 调用方收尾兜底发气泡）。
         """
         from host.voice.splitter import split_sentences
 
+        max_chars = self._split_max_chars()
+        no_split = self._no_split_reason(max_chars)
         try:
-            max_chars = int(self.cfg.get("voice.split_max_chars", 30) or 30)
-            sentences = split_sentences(text, max_chars=max_chars)
+            if no_split:
+                whole = str(text or "").strip()
+                sentences = [whole] if whole else []
+            else:
+                sentences = split_sentences(text, max_chars=max_chars)
         except Exception as exc:                                   # noqa: BLE001
             log.warning("[voice] 分句失败（本轮不出声）：%s", exc)
             return 0
@@ -2962,8 +3103,14 @@ class Integration:
             log.info("[voice] 没有可读句子 → 本轮不出声")
             return 0
 
-        log.info("[voice] 分句 %d 句（speed=%.2f trace=%s）：%r",
-                 len(sentences), speed, trace, sentences)
+        if no_split:
+            log.info("[voice] 不分句：整段一次合成（%s，speed=%.2f trace=%s，%d 字）：%r",
+                     no_split, speed, trace, len(sentences[0]), sentences[0])
+        else:
+            log.info("[voice] 分句 %d 句（speed=%.2f trace=%s）：%r",
+                     len(sentences), speed, trace, sentences)
+        if style_caption:
+            log.info("[voice] 情绪 → style_caption：%r（trace=%s）", style_caption, trace)
         self._speaking = True
         self._lip_win = None
         await self._pause_listen("tts")                    # 播放段暂停常听（防自听，引用计数）
@@ -2976,6 +3123,30 @@ class Integration:
         continuous = self._continuous_playback_enabled()
         batch = getattr(self.tts, "speak_batch", None) if continuous else None
         spoke = 0
+
+        # S8 双端音频分流：origin 模式下手机发起回合桌宠静音走 null sink，仍发口型帧
+        routing_mode = str(self.cfg.get("companion.tts_routing", "origin") or "origin")
+        comp = getattr(self, "companion", None)
+        companion_connected = bool(
+            comp is not None and getattr(comp, "has_connected_device", False)
+        )
+        try:
+            from host.companion.audio_bpat import resolve_tts_routing
+            routing = resolve_tts_routing(
+                routing_mode,
+                origin=getattr(self, "_turn_origin", "desktop"),
+                companion_connected=companion_connected,
+            )
+        except Exception:                                          # noqa: BLE001
+            routing = None
+        self._companion_send_audio = bool(routing is not None and routing.send_companion)
+        player = getattr(self.tts, "_player", None)
+        restore_mute: Optional[bool] = None
+        if routing is not None and not routing.play_desktop and player is not None:
+            restore_mute = bool(getattr(player, "mute", False))
+            player.mute = True
+
+        self._utterance_wavs = []
         try:
             if callable(batch):
                 # ---- D-006i：并行预合成 + 全就绪后无缝连播（首音≈最慢一句，句间无空档）----
@@ -2983,7 +3154,8 @@ class Integration:
                     log.info("[voice] 连续播放前检测到打断 → 本轮不出声")
                 else:
                     requests = [
-                        SpeakRequest(text=sentence, lang="ja", speed=float(speed))
+                        SpeakRequest(text=sentence, lang="ja", speed=float(speed),
+                                     style_caption=style_caption)
                         for sentence in sentences
                     ]
                     t_batch = time.monotonic()
@@ -3004,7 +3176,8 @@ class Integration:
                         log.info("[voice] 第 %d/%d 句前检测到打断 → 停止出声",
                                  index + 1, len(sentences))
                         break
-                    req = SpeakRequest(text=sentence, lang="ja", speed=float(speed))
+                    req = SpeakRequest(text=sentence, lang="ja", speed=float(speed),
+                                       style_caption=style_caption)
                     t_speak = time.monotonic()
                     await self.tts.speak(req)
                     spoke += 1
@@ -3015,12 +3188,44 @@ class Integration:
         except Exception as exc:                                   # noqa: BLE001
             log.warning("[voice] speak 异常（本轮降级为只出文字，不中断会话）：%s", exc)
         finally:
+            collected = list(self._utterance_wavs or [])
+            self._utterance_wavs = None
+            if restore_mute is not None and player is not None:
+                player.mute = restore_mute
+            self._companion_send_audio = False
             self._flush_lip_window(final=True)
             await self._resume_listen("tts")                   # 播放结束释放 tts 暂停来源
             self._speaking = False
             log.info("[voice] 本轮语音结束：speak %d/%d 句，pet.lip 共 %d 帧，SpeakEnd interrupted=%s（trace=%s）",
                      spoke, len(sentences), self._lip_total,
                      self._speak_end_interrupted if self._speak_end_total else "-", trace)
+
+        # 完整合成且未被打断时写入磁盘缓存（不阻塞 Qt 主线程）
+        cache_key = self._tts_cache_key_for(text, style_caption=style_caption, speed=speed)
+        if (
+            spoke == len(sentences)
+            and len(collected) == len(sentences)
+            and not self._abort_requested
+            and not self._stop.is_set()
+            and not self._speak_end_interrupted
+            and self._tts_cache_enabled()
+            and self.tts_cache is not None
+        ):
+            await self._cache_utterance_wavs(
+                cache_key,
+                collected,
+                text=text,
+                style_caption=style_caption,
+                speed=speed,
+            )
+        if spoke > 0:
+            self._notify_tts_message_meta(
+                text=text,
+                cache_key=cache_key,
+                style_caption=style_caption,
+                speed=speed,
+                spoken=True,
+            )
         return spoke
 
     # ------------------------------------------------------------------ #
@@ -3048,6 +3253,15 @@ class Integration:
                 await self.tts.abort(reason=str(reason))
             except Exception:                                      # noqa: BLE001
                 log.exception("[interrupt] tts.abort() 异常（忽略）")
+            comp = getattr(self, "companion", None)
+            if comp is not None and getattr(self, "_companion_send_audio", False):
+                with contextlib.suppress(Exception):
+                    await comp.emit_tts_stopped(
+                        utterance_id=getattr(self, "_last_wav_utterance_id", "") or "",
+                        reason=str(reason),
+                        character_id=self.character,
+                        device_id=getattr(self, "_companion_device_id", None),
+                    )
 
         task = self._turn_task
         if task is not None and not task.done():
@@ -3164,6 +3378,9 @@ class Integration:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self.tts.abort(reason="host exit"), timeout=3.0)
 
+        # 2.5) 停 S8 双端服务
+        await self._stop_companion()
+
         # 3) 事件消费循环收尾：先让已排队的事件（SpeakEnd/lip）落地，再发哨兵
         await asyncio.sleep(0.05)
         self._flush_lip_window(final=True)
@@ -3218,3 +3435,370 @@ class Integration:
             with contextlib.suppress(Exception):
                 self.brain.close()
         log.info("[host] bye（exit=%d；pet 丢弃出站=%d）", self._exit_code, self._pet_dropped)
+
+    # ------------------------------------------------------------------ #
+    # M6/S8：双端手机伴游生命周期与回调桥接
+    # ------------------------------------------------------------------ #
+    async def _start_companion(self) -> None:
+        if not bool(self.cfg.get("companion.enabled", False)):
+            return
+        try:
+            from host.companion.server import CompanionConfig, CompanionService
+
+            comp_cfg = CompanionConfig.from_config(self.cfg)
+            service = CompanionService(comp_cfg, callbacks=self._build_companion_callbacks())
+            port = await service.start()
+            self.companion = service
+            log.info("[companion] 双端服务就绪 port=%d routing=%s", port, comp_cfg.tts_routing)
+        except Exception as exc:                                   # noqa: BLE001
+            log.warning("[companion] 启动失败（降级为仅桌面端，不影响使用）：%s", exc)
+            self.companion = None
+
+    async def _stop_companion(self) -> None:
+        svc = self.companion
+        self.companion = None
+        if svc is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(svc.stop(), timeout=5.0)
+
+    async def get_pairing_bundle(self) -> dict[str, Any]:
+        if self.companion is None:
+            return {"ok": False, "error": "companion 服务未运行（请在配置中开启 companion.enabled）"}
+        try:
+            bundle = dict(self.companion.get_pairing_bundle())
+            bundle["ok"] = True
+            bundle["connectedDevices"] = list(self.companion.connected_devices)
+            return bundle
+        except Exception as exc:                                   # noqa: BLE001
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    async def revoke_companion_devices(self) -> dict[str, Any]:
+        if self.companion is None:
+            return {"ok": False, "revoked": 0}
+        count = 0
+        for dev_id in list(self.companion.connected_devices):
+            with contextlib.suppress(Exception):
+                if hasattr(self.companion, "disconnect_device"):
+                    await self.companion.disconnect_device(dev_id)
+                elif hasattr(self.companion, "_disconnect_device"):
+                    await self.companion._disconnect_device(dev_id, code=4003, reason=b"revoked")
+                count += 1
+        with contextlib.suppress(Exception):
+            self.companion.security.revoke_all()
+        return {"ok": True, "revoked": count}
+
+    def _on_tts_wav(self, wav: bytes, text: str, req: Any) -> None:
+        if not wav:
+            return
+        if self._utterance_wavs is not None:
+            self._utterance_wavs.append(wav)
+        uid = str(getattr(req, "utterance_id", "") or f"utt-{int(time.time() * 1000)}")
+        self._last_wav_bytes = wav
+        self._last_wav_text = str(text or "")
+        self._last_wav_utterance_id = uid
+        if self.companion is not None and self._companion_send_audio:
+            self._spawn_aux(self.companion.emit_tts_wav(
+                wav,
+                utterance_id=uid,
+                text=self._last_wav_text,
+                character_id=self.character,
+                device_id=self._companion_device_id,
+            ))
+
+    # -- TTS 磁盘缓存与重播（2026-12-16）------------------------------------
+    def _tts_cache_enabled(self) -> bool:
+        try:
+            return bool(self.cfg.get("voice.cache.enabled", True))
+        except Exception:                                          # noqa: BLE001
+            return True
+
+    def _tts_cache_retention_days(self) -> int:
+        try:
+            val = self.cfg.get("voice.cache.retention_days", 7)
+            return max(0, int(7 if val is None else val))
+        except Exception:                                          # noqa: BLE001
+            return 7
+
+    def _tts_cache_backend(self) -> str:
+        from host.voice.service_speak import canonical_tts_backend
+
+        raw = ""
+        try:
+            raw = str(self.cfg.get("tts.backend", "") or "")
+        except Exception:                                          # noqa: BLE001
+            raw = ""
+        if not raw and self.tts is not None:
+            raw = str(getattr(self.tts, "name", "") or "")
+        return canonical_tts_backend(raw or "irodori-v5")
+
+    def _tts_cache_voice(self) -> str:
+        try:
+            vid = str(self.cfg.get("tts.voice_id", "") or "").strip()
+            if vid:
+                return vid
+        except Exception:                                          # noqa: BLE001
+            pass
+        return str(self.character or "mashiro")
+
+    def _tts_cache_key_for(
+        self,
+        text: str,
+        *,
+        style_caption: str = "",
+        speed: float = 1.0,
+    ) -> str:
+        from host.voice.cache import make_cache_key
+
+        eff_speed = 1.0 if self._is_v5_backend() else float(speed or 1.0)
+        return make_cache_key(
+            self._tts_cache_backend(),
+            self._tts_cache_voice(),
+            style_caption,
+            eff_speed,
+            text,
+        )
+
+    async def _cache_utterance_wavs(
+        self,
+        cache_key: str,
+        wavs: list[bytes],
+        *,
+        text: str,
+        style_caption: str,
+        speed: float,
+    ) -> bool:
+        from host.voice.cache import combine_wavs
+
+        if not wavs or self.tts_cache is None:
+            return False
+        combined = combine_wavs(wavs)
+        if not combined:
+            return False
+        backend = self._tts_cache_backend()
+        voice = self._tts_cache_voice()
+        eff_speed = 1.0 if self._is_v5_backend() else float(speed or 1.0)
+        ok = await asyncio.to_thread(
+            self.tts_cache.put,
+            cache_key,
+            combined,
+            text=text,
+            style_caption=style_caption,
+            backend=backend,
+            voice=voice,
+            speed=eff_speed,
+        )
+        if ok:
+            log.debug("[cache] 已缓存完整语音 key=%s bytes=%d", cache_key[:12], len(combined))
+        return bool(ok)
+
+    async def _tts_cache_prune_loop(self) -> None:
+        """启动时 + 每 6 小时自动清理过期 TTS 缓存（在工作线程执行磁盘 IO）。"""
+        interval_s = 6 * 3600.0
+        while not self._stop.is_set():
+            try:
+                days = self._tts_cache_retention_days()
+                if self.tts_cache is not None and days > 0:
+                    removed = await asyncio.to_thread(self.tts_cache.prune_expired, days)
+                    if removed:
+                        log.info("[cache] 自动清理过期 TTS 缓存 %d 条（保留 %d 天）",
+                                 removed, days)
+            except asyncio.CancelledError:
+                raise
+            except Exception:                                      # noqa: BLE001
+                log.debug("[cache] 过期清理异常（忽略）", exc_info=True)
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=interval_s)
+                break
+            except asyncio.TimeoutError:
+                continue
+
+    async def _replay_cached_wav(
+        self,
+        wav: bytes,
+        text: str,
+        *,
+        style_caption: str = "",
+        speed: float = 1.0,
+    ) -> bool:
+        """通过现有 player 路径播放缓存 WAV（保留口型帧 + 静音开关）。"""
+        if not wav:
+            return False
+        if self.tts is None:
+            try:
+                self.tts = self._make_tts_backend()
+                self.tts.subscribe(self._on_tts_event)
+                sub_wav = getattr(self.tts, "subscribe_wav", None)
+                if callable(sub_wav):
+                    sub_wav(self._on_tts_wav)
+            except Exception as exc:                               # noqa: BLE001
+                log.warning("[replay] 无法构造 TTS 播放器：%s", exc)
+                return False
+
+        play_fn = getattr(self.tts, "_play", None)
+        if not callable(play_fn):
+            return False
+
+        self._speaking = True
+        self._lip_win = None
+        await self._pause_listen("tts")
+        try:
+            req = SpeakRequest(
+                text=text,
+                lang="ja",
+                speed=float(speed or 1.0),
+                style_caption=style_caption,
+            )
+            gen = int(getattr(self.tts, "_generation", 0) or 0)
+            await play_fn(wav, text, req, gen)
+            return True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:                                   # noqa: BLE001
+            log.warning("[replay] 播放缓存 WAV 失败：%s", exc)
+            return False
+        finally:
+            self._flush_lip_window(final=True)
+            await self._resume_listen("tts")
+            self._speaking = False
+
+    async def replay_tts(self, meta: dict[str, Any]) -> dict[str, Any]:
+        """重播聊天窗某条助手消息的语音：先打断当前语音 → 查磁盘缓存 → 未命中则重新合成。"""
+        text = str((meta or {}).get("text") or "").strip()
+        if not text:
+            return {"ok": False, "reason": "empty_text"}
+        style_caption = str((meta or {}).get("style_caption") or "").strip()
+        if not style_caption:
+            try:
+                style_caption = str(self.cfg.get("tts.style_caption", "") or "").strip()
+            except Exception:                                      # noqa: BLE001
+                style_caption = ""
+        try:
+            speed = float((meta or {}).get("speed") or 1.0)
+        except (TypeError, ValueError):
+            speed = 1.0
+        if self._is_v5_backend():
+            speed = 1.0
+
+        cache_key = str((meta or {}).get("cache_key") or "").strip()
+        if not cache_key:
+            cache_key = self._tts_cache_key_for(text, style_caption=style_caption, speed=speed)
+
+        # 1) 先打断当前正在播的语音/回合
+        if self._speaking or (self.tts is not None and callable(getattr(self.tts, "abort", None))):
+            await self._interrupt_active("replay")
+            self._abort_requested = False
+
+        # 2) 优先读磁盘缓存（不阻塞 Qt 主线程）
+        wav: bytes | None = None
+        if self._tts_cache_enabled() and self.tts_cache is not None:
+            wav = await asyncio.to_thread(self.tts_cache.get, cache_key)
+
+        if wav:
+            log.info("[replay] 命中磁盘缓存 key=%s（%d bytes）→ 开始播放",
+                     cache_key[:12], len(wav))
+            ok = await self._replay_cached_wav(
+                wav, text, style_caption=style_caption, speed=speed,
+            )
+            if ok:
+                return {"ok": True, "source": "cache", "cache_key": cache_key}
+
+        # 3) 缓存未命中（过期/已清除/禁用）→ 检查 TTS 可用性并重新合成
+        if not self._tts_enabled:
+            self._notify_replay_status("语音输出已关闭，无法重新合成该语音。", ok=False)
+            return {"ok": False, "reason": "tts_disabled"}
+        if not self._tts_ready or self.tts is None:
+            if not await self._tts_on_demand_attempt():
+                self._notify_replay_status("TTS 服务当前不可用，无法重播该语音。", ok=False)
+                return {"ok": False, "reason": "tts_unavailable"}
+
+        self._notify_replay_status("缓存未命中，正在重新合成语音…", ok=True)
+        spoke = int(await self._speak_reply(
+            text,
+            speed=speed,
+            trace=contracts.new_trace(),
+            turn_no=self._turn_seq,
+            style_caption=style_caption,
+        ) or 0)
+        if spoke > 0:
+            return {"ok": True, "source": "resynth", "cache_key": cache_key}
+        self._notify_replay_status("TTS 重新合成失败，请检查语音服务状态。", ok=False)
+        return {"ok": False, "reason": "resynth_failed"}
+
+    def _build_companion_callbacks(self) -> Any:
+        from host.companion.server import CompanionCallbacks
+
+        def _state_get(params: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
+            conv_id = int(getattr(self.brain, "conv_id", 0) or 0) if self.brain else 0
+            return {
+                "characterId": self.character,
+                "costume": str(self.costume or ""),
+                "convId": conv_id,
+                "petOnline": self.pet_online(),
+                "ttsReady": bool(self._tts_ready),
+                "speaking": bool(self._speaking),
+            }
+
+        def _history_list(params: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
+            db = getattr(self.brain, "db", None) if self.brain else None
+            if db is None:
+                return {"conversations": []}
+            limit = max(1, min(100, int((params or {}).get("limit") or 20)))
+            rows = db._rows(
+                "SELECT id, character, title, created_at, updated_at "
+                "FROM conversations WHERE character=? ORDER BY updated_at DESC, id DESC LIMIT ?",
+                (self.character, limit),
+            )
+            return {"conversations": rows}
+
+        def _history_messages(params: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
+            db = getattr(self.brain, "db", None) if self.brain else None
+            if db is None:
+                return {"messages": []}
+            conv_id = int((params or {}).get("convId") or getattr(self.brain, "conv_id", 0) or 0)
+            limit = max(1, min(200, int((params or {}).get("limit") or 40)))
+            rows = db._rows(
+                "SELECT id, role, content, source, display_name, created_at "
+                "FROM messages WHERE conv_id=? ORDER BY id ASC LIMIT ?",
+                (conv_id, limit),
+            )
+            return {"convId": conv_id, "messages": rows}
+
+        async def _chat_new(params: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
+            res = await self.start_new_conversation()
+            return dict(res or {})
+
+        async def _chat_send(params: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
+            body = str((params or {}).get("text") or "").strip()
+            if not body:
+                return {"accepted": False, "error": "empty text"}
+            dev_id = (context or {}).get("deviceId") if isinstance(context, dict) else None
+            self._companion_device_id = str(dev_id) if dev_id else None
+            await self._submit(body, source="companion")
+            return {"accepted": True}
+
+        async def _chat_stop(params: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
+            await self._interrupt_active("companion chat.stop")
+            return {"stopped": True}
+
+        async def _tts_replay(params: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
+            if self.companion is None or not self._last_wav_bytes:
+                return {"replayed": False, "reason": "no_cached_audio"}
+            dev_id = (context or {}).get("deviceId") if isinstance(context, dict) else None
+            frames = await self.companion.emit_tts_wav(
+                self._last_wav_bytes,
+                utterance_id=self._last_wav_utterance_id or "replay",
+                text=self._last_wav_text,
+                character_id=self.character,
+                device_id=str(dev_id) if dev_id else None,
+            )
+            return {"replayed": frames > 0, "frames": frames}
+
+        return CompanionCallbacks(
+            state_get=_state_get,
+            history_list=_history_list,
+            history_messages=_history_messages,
+            chat_new=_chat_new,
+            chat_send=_chat_send,
+            chat_stop=_chat_stop,
+            tts_replay=_tts_replay,
+        )

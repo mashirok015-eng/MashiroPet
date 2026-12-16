@@ -58,6 +58,7 @@
     "aux_model": "deepseek-chat",
     "api_mode": "chat_completions",
     "history_limit": 6,
+    "history_token_budget": 8000,
     "auto_continue": false,
     "thinking": false,
     "action_tag_max_per_turn": 1,
@@ -88,7 +89,11 @@
     "translate_concurrency": 2,
     "hybrid_prefetch_segments": 2,
     "hybrid_prefetch_timeout_ms": 1500,
-    "lip_max_open": 0.55
+    "lip_max_open": 0.55,
+    "cache": {
+      "enabled": true,
+      "retention_days": 7
+    }
   },
   "asr": {
     "enabled": true,
@@ -118,13 +123,14 @@
     "pause_while_replying": true
   },
   "tts": {
-    "backend": "gsv",
-    "endpoint": "http://127.0.0.1:9880",
+    "backend": "irodori-v5",
+    "endpoint": "http://127.0.0.1:8088",
     "voice_id": "mashiro",
     "voices_file": "resources/tts/voices.json",
     "timeout_s": 120,
     "probe_cache_s": 30,
-    "min_chars": 4
+    "min_chars": 4,
+    "style_caption": "落ち着いた、ふつうの速さ、中くらいの音量、抑揚はふつう"
   },
   "senses": {
     "enabled": true,
@@ -198,6 +204,20 @@
     "host": "127.0.0.1",
     "port": 38480,
     "token": "bandoripet-local"
+  },
+  "companion": {
+    "enabled": false,
+    "host": "0.0.0.0",
+    "port": 38474,
+    "device_name": "MashiroPet Desktop",
+    "mdns": true,
+    "pairing_ttl_s": 120,
+    "max_devices": 1,
+    "tts_routing": "origin",
+    "bpat_format": "stream26",
+    "bpat_chunk_bytes": 32768,
+    "bpat_pace_s": 0.012,
+    "identity_dir": "_data/companion"
   },
   "_readme": "复制本文件为 config.json 后按需修改；config.json 已加入 .gitignore，含 API key 与本机路径，不要提交。brain.api_key 默认为空，请运行 .venv\\Scripts\\python.exe tools\\set_llm.py 填写（key 隐藏输入、现场验证），或手动编辑；仓库与发布包不包含任何 key。 用户个人信息建议写到 resources/characters/仓田真白/用户信息.md（复制 用户信息.example.txt 填写），或修改 persona.user_name 等字段。"
 }

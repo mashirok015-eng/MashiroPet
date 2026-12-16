@@ -158,30 +158,29 @@ MashiroPet 功能不缺，缺的是**单一视觉真相源、消息流结构、�
 
 ---
 
-## 6. 实施状态（2026-12-07，UI P0）
+## 6. 实施状态（2026-12-16 同步，UI P0 + E 类补齐）
 
 > 每轮进展、下一步与来源出处统一记在 [`docs/PROGRESS.md`](PROGRESS.md)（本规格只维护“应该长什么样”）。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| token / 全局 QSS / 主题 | ✅ | `host/ui/tokens.py`、`theme.py`；`tests/test_ui_tokens.py` 52 项 |
-| 聊天窗 980×700 / 左栏 / 空态 / 发送状态 | ✅ | `host/ui/chat.py`；`tests/test_chat_ui_v110.py` 43 项 |
-| 设置 980×700 + 真正落盘/回滚 | ✅ | `settings.py` + `app.py::on_settings_saved`；`tests/test_settings_persist_v110.py` 34 项 |
-| 记忆库 1100×720 / 双栏卡片 / 关系条 / 三态 | ✅ | `memory.py`；`tests/test_memory_ui_v110.py` 56 项 |
-| 设置服装下拉 | ✅ | `settings.py::costume_options`；71 套扫描 + 中文标签 + 未知值保留；27 项测试 |
-| 控制台动作/表情预览 | ✅ | `host/ui/console.py` + `Integration.preview/stop_preview`；单个 .mtn、10s 恢复 idle01+smile01；50 项测试 |
-| 气泡自适应/阴影/6 行/置顶跟随/隐私 | ✅ | `pet/bubble.py`、`bubble_contrast.py`、`pet/bridge.py`；19+8+测试 |
-| 全量回归 | ✅ | **59/59 PASS**（`_data/ui-full-regression3.md`） |
-| 截图 | ✅ | `_data/ui-real-chat.png`、`ui-real-settings.png`、`ui-real-memory.png`、`ui-chat-v110-empty.png` |
+| token / 全局 QSS / 主题 | ✅ | `host/ui/tokens.py`、`theme.py`（支持 `light` / `dark` / `system` 读 `AppsUseLightTheme`）；各窗口调色板动态跟随；`tests/test_ui_tokens.py`、`tests/test_ui_s6.py` |
+| 聊天窗 980×700 / 左栏 / 空态 / 发送状态 | ✅ | `host/ui/chat.py`（含 `记忆库`/`控制台`/`设置`/`检查更新`/`新聊天` 入口与动态主题调色板）；`tests/test_chat_ui_v110.py`、`tests/test_ui_s6.py` |
+| 设置 980×700（6 页全实现）+ 事务落盘/回滚 | ✅ | `settings.py`（角色与模型 / LLM / 语音·TTS / 感知与主动 / 聊天与显示 / 关于 6 页全部实装）+ `app.py::on_settings_saved`；`tests/test_settings_s6.py`、`tests/test_settings_tts_s6.py`、`tests/test_settings_persist_v110.py` |
+| 记忆库 1100×720 / 双栏卡片 / 关系条 / 三态 | ✅ | `memory.py`（v2 可编辑 + 动态主题调色板）；`tests/test_memory_ui_v110.py`、`tests/test_memory_ui_s4m.py` |
+| 托盘图标 / 菜单 | ✅ | `host/ui/tray.py`（已迁移至 `tokens.LIGHT` 取色，无裸 hex；6 项菜单含「设置…」「记忆库…」） |
+| 设置服装下拉 | ✅ | `settings.py::costume_options`；74 套扫描 + 中文标签 + 未知值保留；`tests/test_settings_costume_combo.py` |
+| 控制台动作/表情预览 | ✅ | `host/ui/console.py` + `Integration.preview/stop_preview`；单个 `.mtn`、10s 恢复 `idle01+smile01`；`tests/test_console_v110.py` |
+| 气泡自适应/阴影/6 行/置顶跟随/隐私 | ✅ | `pet/bubble.py`、`bubble_contrast.py`、`pet/bridge.py`；`tests/test_bubble_contrast.py`、`tests/test_bubble_sync.py` |
 
 **尚未做（P1/P2）**：
 - 聊天消息仍是 `QTextEdit` 文本流，不是卡片/头像/时间戳/hover 复制（P1）；
 - 左栏状态是静态文字，未接实时模型/语音/记忆状态；
-- 主题仅 light；dark token 已备但页面显式浅色 palette 未跟随；
-- 托盘图标仍有 3 个裸 hex（`tray.py` 手绘图标，P1 一并迁 token）；
-- 设置只写盘，不做运行时 apply（提示需重启）；
+- `ui.theme` 在设置保存后运行时即时重绘需在 `host/ui/app.py::UiBridge.on_settings_saved` 接线（当前由 `apply_theme` 在启动时应用）；
+- 设置窗 LLM「测试连接…」探活回调（`llm_probe`）与全局热键监听（`asr.hotkey` 注册）未接线；
 - 无 Toast / Ctrl+K / 诊断面板 / 词条导出；
 - 气泡尾巴仍固定下方（P1 四向尾巴）；
-- 无窗口几何/滚动位置持久化（P0 表中原计划，本轮未做）。
+- 无窗口几何/滚动位置持久化（P0 表中原计划，待排期）；
+- 首次配置向导仍为 Tkinter（`tools/portable_setup.py`，Qt 化延后）。
 
 > 视觉参考截图在 `_data/ui-kit-20261207/.../assets/`；当前实现截图为真实 Windows 字体（非 offscreen 方框）。

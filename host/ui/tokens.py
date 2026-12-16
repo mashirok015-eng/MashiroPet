@@ -291,6 +291,38 @@ QPlainTextEdit:disabled {{
     color: {muted-foreground};
     background-color: {card-muted};
 }}
+QSpinBox,
+QDoubleSpinBox {{
+    background-color: {input};
+    color: {foreground};
+    border: 1px solid {border};
+    border-radius: {radius-sm};
+    padding: 4px {space-sm};
+    min-height: 28px;
+}}
+QSpinBox:focus,
+QDoubleSpinBox:focus {{ border-color: {ring}; }}
+QSpinBox:disabled,
+QDoubleSpinBox:disabled {{
+    color: {muted-foreground};
+    background-color: {card-muted};
+}}
+QCheckBox {{
+    color: {foreground};
+    spacing: {space-sm};
+}}
+QCheckBox:disabled {{ color: {muted-foreground}; }}
+QProgressBar {{
+    background-color: {card-muted};
+    border: 1px solid {border};
+    border-radius: {radius-sm};
+    text-align: center;
+    color: {foreground};
+}}
+QProgressBar::chunk {{
+    background-color: {accent};
+    border-radius: {radius-sm};
+}}
 
 /* ===== 列表 / 导航 ===== */
 QListWidget {{

@@ -64,6 +64,7 @@ from PySide6.QtWidgets import (
 from host.memory.relationship import MEMORY_KIND_LABELS
 #: 视觉 token 唯一真相源（design-ui-console §2.1）：本文件不出现裸色值，
 #: 只引用语义 token + 全局 QSS 属性选择器（role / tone / variant）。
+from host.ui.theme import current_palette, current_theme
 from host.ui.tokens import FONT_SIZES, LIGHT, SPACING
 from shared.config import DEFAULTS
 
@@ -139,33 +140,37 @@ SEARCH_DEBOUNCE_MS = 250
 DEFAULT_LIMIT = 50
 
 
-def _token_color(name: str) -> QColor:
-    """语义 token → ``QColor``（本文件不写裸色值；颜色只从 tokens 来）。"""
-    return QColor(LIGHT[str(name)])
+def _token_color(name: str, *, theme: str | None = None) -> QColor:
+    """语义 token → ``QColor``（按当前主题动态取色；本文件不写裸色值）。"""
+    pal = current_palette(theme)
+    return QColor(pal.get(str(name), LIGHT[str(name)]))
 
 
-def _apply_light_palette(widget: QWidget) -> None:
-    """显式浅色 QPalette（D-006e 同类问题：系统深色主题下白底白字）。
+def _apply_light_palette(widget: QWidget, *, theme: str | None = None) -> None:
+    """按当前生效主题设显式 QPalette（D-006e 同类问题：防止系统主题覆盖导致低对比）。
 
-    值全部来自 :data:`host.ui.tokens.LIGHT`；QSS 负责卡片/控件外观，
+    值全部来自 :mod:`host.ui.tokens`；QSS 负责卡片/控件外观，
     palette 负责 QSS 没覆盖到的原生控件（下拉框、微调框、消息框）文字对比度。
     """
     palette = widget.palette()
-    palette.setColor(QPalette.ColorRole.Window, _token_color("background"))
-    palette.setColor(QPalette.ColorRole.WindowText, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.Base, _token_color("card"))
-    palette.setColor(QPalette.ColorRole.AlternateBase, _token_color("card-muted"))
-    palette.setColor(QPalette.ColorRole.Text, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.Button, _token_color("card"))
-    palette.setColor(QPalette.ColorRole.ButtonText, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, _token_color("muted-foreground"))
-    palette.setColor(QPalette.ColorRole.Highlight, _token_color("secondary"))
-    palette.setColor(QPalette.ColorRole.HighlightedText, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, _token_color("card"))
-    palette.setColor(QPalette.ColorRole.ToolTipText, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.Link, _token_color("accent"))
-    palette.setColor(QPalette.ColorRole.BrightText, _token_color("danger"))
+    palette.setColor(QPalette.ColorRole.Window, _token_color("background", theme=theme))
+    palette.setColor(QPalette.ColorRole.WindowText, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.Base, _token_color("card", theme=theme))
+    palette.setColor(QPalette.ColorRole.AlternateBase, _token_color("card-muted", theme=theme))
+    palette.setColor(QPalette.ColorRole.Text, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.Button, _token_color("card", theme=theme))
+    palette.setColor(QPalette.ColorRole.ButtonText, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, _token_color("muted-foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.Highlight, _token_color("secondary", theme=theme))
+    palette.setColor(QPalette.ColorRole.HighlightedText, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, _token_color("card", theme=theme))
+    palette.setColor(QPalette.ColorRole.ToolTipText, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.Link, _token_color("accent", theme=theme))
+    palette.setColor(QPalette.ColorRole.BrightText, _token_color("danger", theme=theme))
     widget.setPalette(palette)
+
+
+apply_theme_palette = _apply_light_palette
 
 
 def _repolish(widget: QWidget) -> None:
@@ -258,6 +263,10 @@ class UserProfileDialog(QDialog):
         cancel.clicked.connect(self.reject)
         save.clicked.connect(self._save)
         _apply_light_palette(self)
+
+    def apply_theme(self, theme: str | None = None) -> None:
+        _apply_light_palette(self, theme=theme if theme is not None else current_theme())
+        self.update()
 
     def _save(self) -> None:
         text = self.editor.toPlainText().strip()
@@ -926,6 +935,27 @@ class MemoryWindow(QDialog):
         row.addWidget(bar, 1)
         row.addWidget(value)
         return holder, bar, value
+
+    def apply_theme(self, theme: str | None = None) -> None:
+        """按当前生效主题刷新主窗、关系进度条与已打开子窗口的 QPalette。"""
+        resolved = theme if theme is not None else current_theme()
+        _apply_light_palette(self, theme=resolved)
+        for bar in (
+            getattr(self, "affection_bar", None),
+            getattr(self, "trust_bar", None),
+            getattr(self, "familiarity_bar", None),
+            getattr(self, "mood_bar", None),
+        ):
+            if bar is None:
+                continue
+            bar_palette = bar.palette()
+            bar_palette.setColor(QPalette.ColorRole.Highlight, _token_color("primary", theme=resolved))
+            bar_palette.setColor(QPalette.ColorRole.Base, _token_color("card-muted", theme=resolved))
+            bar.setPalette(bar_palette)
+        for dlg in (self._edit_dialog, self._audit_dialog, self._profile_dialog):
+            if dlg is not None and hasattr(dlg, "apply_theme"):
+                dlg.apply_theme(resolved)
+        self.update()
 
     # -- 底栏：状态栏 + 刷新 + 可编辑徽标 ---------------------------------
     def _build_footer(self) -> QWidget:
@@ -1803,6 +1833,10 @@ class MemoryEditDialog(QDialog):
         log.info("[ui.memory] 编辑对话框已构造：mode=%s id=%s（只发 saved，写库在 asyncio 线程）",
                  self.mode, self._data.get("id") or "-")
 
+    def apply_theme(self, theme: str | None = None) -> None:
+        _apply_light_palette(self, theme=theme if theme is not None else current_theme())
+        self.update()
+
     # -- 构建 ----------------------------------------------------------
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -2000,6 +2034,10 @@ class MemoryAuditDialog(QDialog):
         footer.addWidget(self.close_button)
         root.addLayout(footer)
         _apply_light_palette(self)
+
+    def apply_theme(self, theme: str | None = None) -> None:
+        _apply_light_palette(self, theme=theme if theme is not None else current_theme())
+        self.update()
 
     def apply(self, data: Dict[str, Any]) -> None:
         entries = list((data or {}).get("entries") or [])

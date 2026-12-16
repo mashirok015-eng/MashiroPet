@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-#: 视觉 token 唯一真相源（design-ui-console §2.1）。
+from host.ui.theme import current_palette, current_theme
 from host.ui.tokens import LIGHT, SPACING
 
 log = logging.getLogger("host.ui.console")
@@ -92,26 +92,30 @@ def parse_assets(assets: Any) -> dict[str, list[str]]:
     return result
 
 
-def _token_color(name: str) -> QColor:
-    return QColor(LIGHT[str(name)])
+def _token_color(name: str, *, theme: str | None = None) -> QColor:
+    pal = current_palette(theme)
+    return QColor(pal.get(str(name), LIGHT[str(name)]))
 
 
-def _apply_light_palette(widget: QWidget) -> None:
-    """显式浅色 QPalette（D-006e：系统深色主题下防白底白字；颜色只从 tokens 来）。"""
+def _apply_light_palette(widget: QWidget, *, theme: str | None = None) -> None:
+    """按当前生效主题设显式 QPalette（D-006e：防止系统主题覆盖导致低对比；颜色只从 tokens 来）。"""
     palette = widget.palette()
-    palette.setColor(QPalette.ColorRole.Window, _token_color("background"))
-    palette.setColor(QPalette.ColorRole.WindowText, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.Base, _token_color("card"))
-    palette.setColor(QPalette.ColorRole.AlternateBase, _token_color("card-muted"))
-    palette.setColor(QPalette.ColorRole.Text, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.Button, _token_color("card"))
-    palette.setColor(QPalette.ColorRole.ButtonText, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, _token_color("muted-foreground"))
-    palette.setColor(QPalette.ColorRole.Highlight, _token_color("secondary"))
-    palette.setColor(QPalette.ColorRole.HighlightedText, _token_color("foreground"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, _token_color("card"))
-    palette.setColor(QPalette.ColorRole.ToolTipText, _token_color("foreground"))
+    palette.setColor(QPalette.ColorRole.Window, _token_color("background", theme=theme))
+    palette.setColor(QPalette.ColorRole.WindowText, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.Base, _token_color("card", theme=theme))
+    palette.setColor(QPalette.ColorRole.AlternateBase, _token_color("card-muted", theme=theme))
+    palette.setColor(QPalette.ColorRole.Text, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.Button, _token_color("card", theme=theme))
+    palette.setColor(QPalette.ColorRole.ButtonText, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, _token_color("muted-foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.Highlight, _token_color("secondary", theme=theme))
+    palette.setColor(QPalette.ColorRole.HighlightedText, _token_color("foreground", theme=theme))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, _token_color("card", theme=theme))
+    palette.setColor(QPalette.ColorRole.ToolTipText, _token_color("foreground", theme=theme))
     widget.setPalette(palette)
+
+
+apply_theme_palette = _apply_light_palette
 
 
 def _repolish(widget: QWidget) -> None:
@@ -343,6 +347,11 @@ class ConsoleWindow(QDialog):
     def set_status(self, text: str) -> None:
         """一行用户级状态（不要放技术日志/异常栈）。"""
         self.status_label.setText(str(text or "").strip())
+
+    def apply_theme(self, theme: str | None = None) -> None:
+        """按当前生效主题刷新控制台窗口 QPalette。"""
+        _apply_light_palette(self, theme=theme if theme is not None else current_theme())
+        self.update()
 
     def current_status(self) -> str:
         return str(self.status_label.text() or "")

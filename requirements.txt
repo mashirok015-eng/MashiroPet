@@ -29,3 +29,9 @@ onnxruntime>=1.17        # silero-vad / KWS 后端
 
 # ---- 开发期 ----
 # pytest>=8
+
+# ---- M6 双端伴游（S8） ----
+aiohttp>=3.9
+cryptography>=42
+zeroconf>=0.131
+qrcode>=7.4

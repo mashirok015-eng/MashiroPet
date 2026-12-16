@@ -37,7 +37,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
+import threading
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,8 +51,10 @@ _APP_ROOT = Path(__file__).resolve().parents[2]
 if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
-from PySide6.QtCore import Qt, QTimer, Signal                       # noqa: E402
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal                   # noqa: E402
+from PySide6.QtGui import QDesktopServices                               # noqa: E402
 from PySide6.QtWidgets import (                                          # noqa: E402
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -70,9 +76,10 @@ from PySide6.QtWidgets import (                                          # noqa:
     QWidget,
 )
 
+from host.ui.theme import resolve_theme                                  # noqa: E402
 from host.ui.tokens import SPACING                                       # noqa: E402
-from shared.config import DEFAULTS, ConfigManager                        # noqa: E402
-from shared.paths import resolve as resolve_path                         # noqa: E402
+from shared.config import DEFAULTS, ConfigManager, default_config_path   # noqa: E402
+from shared.paths import app_root, resolve as resolve_path               # noqa: E402
 
 log = logging.getLogger("host.ui.settings")
 
@@ -93,7 +100,13 @@ __all__ = [
     "scan_costume_slugs",
     "key_sanity",
     "validate_hotkey",
+    "validate_quiet_hours",
     "validate_values",
+    "TTS_BACKENDS",
+    "TTS_BACKEND_LABELS",
+    "TTS_BACKEND_DEFAULT_ENDPOINTS",
+    "TTS_PROBE_TIMEOUT_S",
+    "probe_tts_service",
 ]
 
 #: 窗口尺寸（design-ui-console §2.3：设置窗 980×700，最小 760×560）
@@ -112,10 +125,10 @@ CLEAN_TEXT = "没有未保存的更改"
 PENDING_DECISIONS: tuple[dict[str, str], ...] = (
     {
         "key": "theme",
-        "title": "主题（浅色 / 深色双主题）",
-        "status": "待用户拍板",
-        "note": "全局 QSS 已按 ui.theme 支持 light/dark（host/ui/theme.py），但设置页**未暴露**主题"
-                "切换项；是否加入本页、默认值/跟随系统口径等用户拍板。",
+        "title": "主题（浅色 / 深色 / 跟随系统）",
+        "status": "已支持切换",
+        "note": "设置窗「聊天与显示」已暴露 ui.theme（light / dark / system，Windows 读取 "
+                "AppsUseLightTheme）；运行时即时重绘需在 Batch 2 接入 host/ui/app.py。",
     },
     {
         "key": "hotkey",
@@ -128,8 +141,8 @@ PENDING_DECISIONS: tuple[dict[str, str], ...] = (
         "key": "apply_boundary",
         "title": "设置「即时生效」边界",
         "status": "待用户拍板",
-        "note": "v1.1.0 P0 已接事务落盘；LLM/ASR/TTS/模型仍只在启动时读取一次 → 字段标「（需重启）」。"
-                "保存**不做运行时重建/apply**（不伪造即时生效）；是否做多写 lifecycle + 回归等拍板。",
+        "note": "v1.1.0 P0 已接事务落盘；LLM/ASR/TTS/模型/感知主动/桌宠启动参数仍在启动时读取 → "
+                "字段标「（需重启）」。是否补齐更多运行期热更新由用户拍板。",
     },
     {
         "key": "pack",
@@ -150,7 +163,7 @@ PENDING_DECISIONS: tuple[dict[str, str], ...] = (
         "title": "「清空历史」语义",
         "status": "待用户拍板",
         "note": "只清聊天窗 UI（DB/记忆保留） vs 连 DB 一起清（影响关系/记忆）。"
-                "本批聊天窗没有清空按钮（批次 B 等拍板）。",
+                "本批聊天窗没有清空按钮（等拍板）。",
     },
 )
 
@@ -158,7 +171,9 @@ PENDING_DECISIONS: tuple[dict[str, str], ...] = (
 # --------------------------------------------------------------------------- #
 # 字段 schema
 # --------------------------------------------------------------------------- #
-FIELD_KINDS = ("str", "secret", "int", "float", "bool", "choice", "costume", "multiline")
+FIELD_KINDS = (
+    "str", "secret", "int", "float", "bool", "choice", "costume", "multiline", "str_list",
+)
 
 #: 服装显示名来源（相对 app 根；缺失/坏文件/没有该角色都回落 slug）
 OUTFIT_LABELS_PATH = "resources/outfit.json"
@@ -172,6 +187,36 @@ ASR_BACKENDS = ("sensevoice", "faster-whisper", "stub")
 PLAYBACK_MODES = ("hybrid", "all_ready", "sequential")
 API_MODES = ("chat_completions", "responses")
 LLM_PROVIDERS = ("deepseek", "openai", "custom")
+
+UI_THEMES = ("light", "dark", "system")
+UI_THEME_LABELS = {
+    "light": "浅色（暖纸）",
+    "dark": "深色（暖黑）",
+    "system": "跟随系统（Windows）",
+}
+APP_LANGUAGES = ("zh_CN", "ja_JP", "en_US")
+APP_LANGUAGE_LABELS = {
+    "zh_CN": "简体中文 (zh_CN)",
+    "ja_JP": "日本語 (ja_JP)",
+    "en_US": "English (en_US)",
+}
+
+#: TTS 后端（`tts.backend`）：与 host/voice/service_speak.py::create_tts_backend 的分发口径一致。
+TTS_BACKENDS = ("gsv", "irodori", "irodori-v5")
+#: 下拉显示名（配置值仍是 TTS_BACKENDS 里的 backend id）。
+TTS_BACKEND_LABELS = {
+    "gsv": "GPT-SoVITS · 9880",
+    "irodori": "Irodori v4 · 9881",
+    "irodori-v5": "Irodori v5 · 8088",
+}
+#: 各后端默认服务地址（切换后端时 endpoint 为空/仍是任一默认值则自动填）。
+TTS_BACKEND_DEFAULT_ENDPOINTS = {
+    "gsv": "http://127.0.0.1:9880",
+    "irodori": "http://127.0.0.1:9881",
+    "irodori-v5": "http://127.0.0.1:8088",
+}
+#: 「测试连接」只做探活的连接/读取超时（秒；用户要求 2–3 s，不阻塞 UI）。
+TTS_PROBE_TIMEOUT_S = 2.5
 
 #: 非空时必须 http(s):// 开头的键
 _URL_KEYS = frozenset({"brain.base_url", "tts.endpoint"})
@@ -187,7 +232,8 @@ class Field:
     key: str                                   # 点分配置键，如 "brain.model"
     label: str                                 # 表单左侧标签
     kind: str = "str"                          # FIELD_KINDS 之一
-    choices: tuple[str, ...] = ()              # kind=choice 时的可选项
+    choices: tuple[str, ...] = ()              # kind=choice 时的配置值（保存进 config）
+    choice_labels: tuple[str, ...] = ()        # 与 choices 一一对应的下拉显示名（空 = 直接用值）
     minimum: float = 0.0                       # int/float 下限
     maximum: float = 1_000_000.0               # int/float 上限
     step: float = 1.0                          # 步进
@@ -278,25 +324,45 @@ PAGES: tuple[Page, ...] = (
         "voice",
         "语音",
         implemented=True,
-        note="voice.* 常用 8 键 + asr.backend/backend_fallback/hotkey + tts.endpoint",
+        note="voice.* 常用 8 键 + tts.backend/endpoint/style_caption + asr.backend/backend_fallback/hotkey",
         fields=(
             Field("voice.enabled", "启用语音输出", "bool", section="TTS",
                   help="关闭 = 走「只出文字」降级。"),
+            Field("tts.backend", "TTS 引擎", "choice", choices=TTS_BACKENDS,
+                  choice_labels=tuple(TTS_BACKEND_LABELS[b] for b in TTS_BACKENDS),
+                  help="公开包默认 irodori-v5（8088）。切换到某后端时，若服务地址为空或仍是"
+                       "任一后端的默认地址（9880/9881/8088），会自动填成该后端默认地址；"
+                       "手工填写的自定义地址保留。后端在启动时装配，改引擎需重启。"),
+            Field("tts.endpoint", "TTS 服务地址", "str",
+                  placeholder="http://127.0.0.1:8088",
+                  help="irodori-v5 默认 http://127.0.0.1:8088；irodori v4 默认 9881；"
+                       "gsv 默认 9880。非空时必须 http(s):// 开头。改地址需重启。"),
+            Field("tts.style_caption", "风格描述（style_caption）", "str",
+                  placeholder="落ち着いた、ふつうの速さ、中くらいの音量、抑揚はふつう",
+                  help="仅 irodori-v5 使用：训练口径的日文关键词串（情绪、语速、音量、语调）。"
+                       "默认「落ち着いた、ふつうの速さ、中くらいの音量、抑揚はふつう」；"
+                       "v4 / GSV 忽略。改后需重启。"),
             Field("voice.mute", "静音（口型照发、不写声卡）", "bool", needs_restart=False,
                   help="保存写入 config.json；托盘「静音」仍走 apply_mute_runtime 即时切换，"
                        "设置保存本身不做运行时 apply。"),
             Field("voice.speed", "语速", "float", minimum=0.5, maximum=2.0, step=0.05,
-                  help="GSV 合成语速。"),
+                  help="用于 GPT-SoVITS / Irodori v4；irodori-v5 下固定 1.0，语速由 style_caption 控制。"),
             Field("voice.playback_mode", "播放模式", "choice", choices=PLAYBACK_MODES,
                   help="hybrid=首段就绪即播（默认）；all_ready=全合成完再连播；sequential=旧逐句。"),
-            Field("voice.split_max_chars", "分句最大字数", "int", minimum=5, maximum=120,
-                  help="integrate 分句上限（默认 30）。"),
+            Field("voice.split_max_chars", "分句最大字数（0=不分句）", "int", minimum=0, maximum=120,
+                  help="integrate 分句上限（默认 30）；<= 0 表示不分句：整段一次合成"
+                       "（由服务端处理长文本）。irodori-v5 默认整段合成、不看该值。"),
             Field("voice.lip_max_open", "口型开合上限", "float", minimum=0.0, maximum=1.0, step=0.01,
                   help="源码默认 0.55（D-053 回滚值）；host 与 pet 两侧都读，必须一致。"),
             Field("voice.translate_max_tokens", "翻译 max_tokens", "int", minimum=100, maximum=4000,
                   step=50, help="400 会被 reasoning 吃光（S3b 实测）；默认 800。"),
             Field("voice.batch_concurrency", "预合成并发", "int", minimum=1, maximum=4,
                   help="GSV 单模型，实测 1 最优（默认 1）。"),
+            Field("voice.cache.enabled", "启用语音磁盘缓存", "bool", needs_restart=False,
+                  help="开启后将完整合成的语音缓存到 data/tts_cache/，支持聊天窗重播。"),
+            Field("voice.cache.retention_days", "语音缓存保留天数（0=不自动清理）", "int",
+                  minimum=0, maximum=365, needs_restart=False,
+                  help="启动时及每隔 6 小时自动清理超过该天数的缓存音频；默认 7 天。"),
             Field("asr.backend", "ASR 后端", "choice", choices=ASR_BACKENDS, section="ASR",
                   help="默认 sensevoice（D-051 验收切默认）；失败按 backend_fallback 回退。"),
             Field("asr.backend_fallback", "ASR 回退后端", "choice", choices=ASR_BACKENDS,
@@ -305,17 +371,97 @@ PAGES: tuple[Page, ...] = (
                   help="格式：修饰键+主键（空串 = 不启用热键）。",
                   pending="热键监听尚未实现（批次 C；方案待用户拍板：Win32 RegisterHotKey vs 键盘库）。"
                           "本批只编辑/校验配置字符串，**不注册热键**。"),
-            Field("tts.endpoint", "TTS 服务地址", "str", section="TTS",
-                  placeholder="http://127.0.0.1:9880",
-                  help="GSV api_v2 地址；非空时必须 http(s):// 开头。"),
         ),
     ),
-    Page("senses", "感知与主动", implemented=False,
-         note="senses.* / proactive.*（批次 B）"),
-    Page("chat", "聊天与显示", implemented=False,
-         note="ui.* / pet.scale/opacity/always_on_top/click_through/fps / app.language（批次 B）"),
-    Page("about", "关于", implemented=False,
-         note="版本 / 路径 / 打开日志 / 打开配置 / 退出（批次 B）"),
+    Page(
+        "senses",
+        "感知与主动",
+        implemented=True,
+        note="senses.* / proactive.*（前台感知采样与主动对话配置）",
+        fields=(
+            Field("senses.enabled", "启用前台感知", "bool", section="感知",
+                  help="只读前台进程/窗口类别与空闲时长（零截图、零 token）；关闭后不采样。"),
+            Field("senses.interval_s", "采样间隔（秒）", "int", minimum=1, maximum=60,
+                  help="前台感知采样周期（默认 2 秒）。"),
+            Field("senses.collect_title", "本地采集窗口标题", "bool",
+                  help="仅写入本地 _data/senses/samples.jsonl，用于状态分类，默认不发给 LLM。"),
+            Field("senses.send_title_to_llm", "允许窗口标题发给 LLM", "bool",
+                  help="默认关闭（false）以保护隐私；仅在确有需要时开启。"),
+            Field("senses.bucket_minutes", "统计聚合窗口（分钟）", "int", minimum=5, maximum=120,
+                  help="每隔多少分钟聚合一次状态桶（默认 20）。"),
+            Field("senses.state_block_max_chars", "状态摘要字数上限", "int",
+                  minimum=50, maximum=2000, step=50,
+                  help="主动对话拼装状态摘要的字符上限（默认 400）。"),
+            Field("proactive.enabled", "启用主动对话", "bool", section="主动对话",
+                  help="关闭后完全安静，不触发任何定时主动问候/提醒。"),
+            Field("proactive.per_day_cap", "每日主动上限（次）", "int", minimum=0, maximum=50,
+                  help="每天最多主动搭话次数（默认 8；0 = 不限制）。"),
+            Field("proactive.global_cooldown_min", "全局冷却（分钟）", "int", minimum=1, maximum=360,
+                  help="两次普通主动触发之间的最小冷却时间（默认 30 分钟）。"),
+            Field("proactive.suppress_after_interaction_min", "交互后静默（分钟）", "int",
+                  minimum=0, maximum=120,
+                  help="刚聊完天后多少分钟内不主动打扰（默认 3 分钟）。"),
+            Field("proactive.scheduler_tick_s", "规则检查间隔（秒）", "int", minimum=5, maximum=300,
+                  help="本地规则扫描周期（默认 15 秒，纯本地零 token）。"),
+            Field("proactive.quiet_hours", "静默时段（起, 止）", "str_list",
+                  placeholder="00:30, 08:00",
+                  help="逗号分隔两个 HH:MM 时间（如 00:30, 08:00）；时段内不主动打扰。"),
+            Field("proactive.late_night_exempt", "深夜规则豁免静默时段", "bool",
+                  help="开启后，标记深夜豁免的规则（如熬夜提醒）可在静默时段触发。"),
+            Field("proactive.max_context_chars", "主动上下文上限（字）", "int",
+                  minimum=200, maximum=4000, step=100,
+                  help="单次主动生成的上下文预算上限（默认 1200 字）。"),
+        ),
+    ),
+    Page(
+        "chat",
+        "聊天与显示",
+        implemented=True,
+        note="ui.* / pet.scale/opacity/always_on_top/click_through/fps / app.language",
+        fields=(
+            Field("ui.theme", "界面主题", "choice", section="界面与主题",
+                  choices=UI_THEMES,
+                  choice_labels=tuple(UI_THEME_LABELS[t] for t in UI_THEMES),
+                  needs_restart=False,
+                  help="应用全局主题：浅色（暖纸）/ 深色（暖黑）/ 跟随系统（Windows AppsUseLightTheme）。"),
+            Field("ui.debug_turn_notes", "聊天窗显示回合调试摘要", "bool",
+                  needs_restart=False,
+                  help="开启后每轮末尾显示动作与 outcome 调试行；默认关闭，只写日志文件。"),
+            Field("app.language", "应用语言", "choice", choices=APP_LANGUAGES,
+                  choice_labels=tuple(APP_LANGUAGE_LABELS[k] for k in APP_LANGUAGES),
+                  help="界面与默认语言代码（改后需重启）。"),
+            Field("ui.bubble", "启用桌宠头顶气泡", "bool", section="头顶气泡",
+                  help="控制桌宠头顶台词气泡开关（配置预留；修改需重启）。"),
+            Field("ui.bubble_ttl_ms", "无语音气泡停留（毫秒）", "int",
+                  minimum=500, maximum=60000, step=500, needs_restart=False,
+                  help="纯文字或无语音时气泡淡出延时（默认 6000 ms，下一轮即生效）。"),
+            Field("ui.bubble_sync_ttl_ms", "朗读期间气泡上限（毫秒）", "int",
+                  minimum=1000, maximum=120000, step=1000, needs_restart=False,
+                  help="语音朗读期间防止气泡提前消失的同步 TTL（默认 30000 ms）。"),
+            Field("ui.bubble_after_speech_ms", "说完后气泡淡出（毫秒）", "int",
+                  minimum=200, maximum=10000, step=100, needs_restart=False,
+                  help="语音结束后气泡再停留多少毫秒淡出（默认 1200 ms）。"),
+            Field("pet.scale", "桌宠缩放倍率", "float", section="桌宠显示",
+                  minimum=0.25, maximum=3.0, step=0.05, decimals=2,
+                  help="模型显示倍率（0.25–3.0）；运行期也可直接在桌宠身上 Ctrl+滚轮缩放并即时保存。"),
+            Field("pet.opacity", "桌宠不透明度", "float",
+                  minimum=0.1, maximum=1.0, step=0.05, decimals=2,
+                  help="桌宠窗口透明度（0.1–1.0，默认 1.0）。"),
+            Field("pet.always_on_top", "窗口置顶", "bool",
+                  help="桌宠是否置顶显示；运行期也可通过右键菜单「窗口置顶」即时切换。"),
+            Field("pet.click_through", "透明区域鼠标穿透", "bool",
+                  help="开启后点击模型透明空白区域会穿透到下层窗口（默认开启）。"),
+            Field("pet.fps", "渲染帧率（FPS）", "int", minimum=15, maximum=144, step=5,
+                  help="Live2D 渲染目标帧率（默认 60）。"),
+        ),
+    ),
+    Page(
+        "about",
+        "关于",
+        implemented=True,
+        note="版本 / 运行环境 / 配置文件 / 日志目录 / 模型与角色路径（只读信息）",
+        fields=(),
+    ),
 )
 
 _PAGE_BY_KEY = {page.key: page for page in PAGES}
@@ -378,8 +524,27 @@ def validate_hotkey(value: Any) -> list[str]:
     return []
 
 
+_HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def validate_quiet_hours(value: Any) -> list[str]:
+    """校验 ``proactive.quiet_hours``：须为两个 ``HH:MM`` 时间段（起, 止）。"""
+    if isinstance(value, str):
+        items = [part.strip() for part in value.replace("，", ",").split(",") if part.strip()]
+    elif isinstance(value, (list, tuple)):
+        items = [str(part or "").strip() for part in value if str(part or "").strip()]
+    else:
+        return [f"proactive.quiet_hours 格式非法：{value!r}（需要两个 HH:MM 时间，如 00:30, 08:00）"]
+    if len(items) != 2:
+        return [f"proactive.quiet_hours 需要起止两个时间（当前 {items!r}，示例 00:30, 08:00）"]
+    bad = [item for item in items if not _HHMM_RE.match(item)]
+    if bad:
+        return [f"proactive.quiet_hours 时间格式非法：{bad}（需 HH:MM，范围 00:00–23:59）"]
+    return []
+
+
 def _validate_field(field: Field, value: Any) -> list[str]:
-    """单字段校验（类型/必填/URL/热键）。**只校验，不改值**。"""
+    """单字段校验（类型/必填/URL/热键/时间段）。**只校验，不改值**。"""
     errors: list[str] = []
     if field.kind in ("str", "secret", "multiline", "costume"):
         text = str(value or "")
@@ -390,6 +555,9 @@ def _validate_field(field: Field, value: Any) -> list[str]:
             errors.append(f"{field.key} 必须以 http:// 或 https:// 开头（当前 {text!r}）")
         if field.key == "asr.hotkey":
             errors.extend(validate_hotkey(text))
+    elif field.kind == "str_list":
+        if field.key == "proactive.quiet_hours":
+            errors.extend(validate_quiet_hours(value))
     elif field.kind == "int":
         try:
             number = int(value)
@@ -423,6 +591,118 @@ def validate_values(values: Mapping[str, Any]) -> list[str]:
     if why:
         errors.append(f"brain.api_key：{why}")
     return errors
+
+
+# --------------------------------------------------------------------------- #
+# TTS「测试连接」：只读探活（模块级纯函数；设置窗在后台线程调用，不阻塞 UI）
+# --------------------------------------------------------------------------- #
+def _tts_http_get(url: str, timeout_s: float) -> tuple[int, bytes]:
+    """GET url 并返回 ``(status, body)``；HTTP 错误码也照常返回，不抛（连接失败才抛）。"""
+    request = urllib.request.Request(
+        url, method="GET", headers={"User-Agent": "MashiroPet-settings-probe/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+            status = int(getattr(response, "status", 200) or 200)
+            return status, response.read(256 * 1024)
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(256 * 1024)
+        except Exception:                                        # noqa: BLE001
+            body = b""
+        finally:
+            try:
+                exc.close()
+            except Exception:                                    # noqa: BLE001
+                pass
+        return int(exc.code), body
+
+
+def _tts_probe_connect_error(url: str, exc: BaseException,
+                             timeout_s: float) -> tuple[bool, str]:
+    """把连接失败/超时翻成一句可读原因（设置窗按钮旁直接显示）。"""
+    reason = getattr(exc, "reason", exc)
+    text = str(reason)
+    lowered = text.lower()
+    if isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError) or (
+            "timed out" in lowered or "timeout" in lowered):
+        return False, f"连接超时（{timeout_s:.1f}s）：{url}"
+    return False, f"连不上 {url}：{text}"
+
+
+def _tts_probe_json(status: int, body: bytes, label: str) -> tuple[Optional[dict[str, Any]], str]:
+    """校验 HTTP 200 + 合法 JSON 对象；返回 ``(data, error)``。"""
+    if status != 200:
+        return None, f"{label} 返回 HTTP {status}"
+    try:
+        data = json.loads(body.decode("utf-8", "replace")) if body else {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, f"{label} 返回的不是合法 JSON"
+    if not isinstance(data, dict):
+        return None, f"{label} 的 JSON 不是对象"
+    return data, ""
+
+
+def probe_tts_service(backend: Any, endpoint: Any, *,
+                      timeout_s: float = TTS_PROBE_TIMEOUT_S) -> tuple[bool, str]:
+    """TTS 服务「测试连接」：**只做 GET 探活**，不加载模型、不启动任何服务。
+
+    口径与各后端客户端一致（不导入语音大模块，避免 UI 拉起重依赖）：
+
+    * ``irodori-v5``：``GET {endpoint}/health`` → ``status == "ok"`` 且
+      ``runtime.loaded == True``；服务在但模型没加载完时返回「服务在，但模型还没加载完」；
+    * ``irodori``（v4）：``GET {endpoint}/health`` → ``ok == True``；
+    * ``gsv``：``GET {endpoint}/`` → 任何 HTTP 响应都算在（连不上/超时才失败）。
+
+    返回 ``(ok, detail)``；设置窗在后台线程调用，结果只显示在按钮旁（不弹窗）。
+    """
+    name = str(backend or "").strip().lower()
+    url = str(endpoint or "").strip().rstrip("/")
+    if not url:
+        return False, "TTS 服务地址为空"
+    if not url.startswith(("http://", "https://")):
+        return False, f"服务地址必须以 http:// 或 https:// 开头（当前 {url!r}）"
+    timeout = max(0.1, float(timeout_s or TTS_PROBE_TIMEOUT_S))
+
+    if name in ("irodori-v5", "irodori5", "irodori-tts-v5"):
+        probe_url = url + "/health"
+        try:
+            status, body = _tts_http_get(probe_url, timeout)
+        except (urllib.error.URLError, OSError) as exc:
+            return _tts_probe_connect_error(probe_url, exc, timeout)
+        data, error = _tts_probe_json(status, body, "irodori v5 /health")
+        if error:
+            return False, error
+        if data.get("status") != "ok":
+            return False, f"irodori v5 /health status={data.get('status')!r}（期望 ok）"
+        runtime = data.get("runtime") if isinstance(data.get("runtime"), dict) else {}
+        if runtime.get("loaded") is not True:
+            return False, "服务在，但模型还没加载完"
+        checkpoint = runtime.get("checkpoint") or "?"
+        return True, f"irodori v5 就绪（模型已加载，checkpoint={checkpoint}）"
+
+    if name in ("irodori", "irodori-tts", "irodori-tts-v4"):
+        probe_url = url + "/health"
+        try:
+            status, body = _tts_http_get(probe_url, timeout)
+        except (urllib.error.URLError, OSError) as exc:
+            return _tts_probe_connect_error(probe_url, exc, timeout)
+        data, error = _tts_probe_json(status, body, "irodori /health")
+        if error:
+            return False, error
+        if data.get("ok") is not True:
+            return False, f"irodori /health ok={data.get('ok')!r}（期望 true）"
+        device = data.get("device") or "?"
+        return True, f"irodori v4 服务正常（device={device}）"
+
+    if name == "gsv":
+        probe_url = url + "/"
+        try:
+            status, _body = _tts_http_get(probe_url, timeout)
+        except (urllib.error.URLError, OSError) as exc:
+            return _tts_probe_connect_error(probe_url, exc, timeout)
+        return True, f"GSV 服务在（GET / 返回 HTTP {status}；任何 HTTP 响应都算在）"
+
+    return False, f"未知的 TTS 后端：{backend!r}（可选：{' / '.join(TTS_BACKENDS)}）"
 
 
 # --------------------------------------------------------------------------- #
@@ -643,19 +923,28 @@ def _build_editor(field: Field, *,
 
     if field.kind == "choice":
         combo = QComboBox()
-        combo.addItems([str(choice) for choice in field.choices])
+        labels = field.choice_labels if len(field.choice_labels) == len(field.choices) else ()
+        for index, choice in enumerate(field.choices):
+            display = labels[index] if labels else str(choice)
+            combo.addItem(display, str(choice))
 
         def _set_choice(value: Any) -> None:
             text = str(value if value is not None else "")
-            index = combo.findText(text)
+            index = combo.findData(text)
+            if index < 0:
+                index = combo.findText(text)
             if index < 0 and text:
                 # 当前磁盘值不在预设选项里（例如手改过 provider）→ 动态补一项，不丢用户配置
-                combo.addItem(text)
-                index = combo.findText(text)
+                combo.addItem(text, text)
+                index = combo.count() - 1
             if index >= 0:
                 combo.setCurrentIndex(index)
 
-        return combo, (lambda: str(combo.currentText())), _set_choice
+        def _choice_value() -> str:
+            data = combo.currentData()
+            return str(data) if data is not None else str(combo.currentText())
+
+        return combo, _choice_value, _set_choice
 
     if field.kind == "costume":
         # 选项来自 <models_dir>/<active_character>/ 的扫描结果（由 _build_page 现扫现传）；
@@ -681,6 +970,23 @@ def _build_editor(field: Field, *,
         return (editor,
                 (lambda: str(editor.toPlainText())),
                 (lambda value: editor.setPlainText("" if value is None else str(value))))
+
+    if field.kind == "str_list":
+        line = QLineEdit()
+        line.setPlaceholderText(field.placeholder)
+        line.setClearButtonEnabled(True)
+
+        def _parse_list() -> list[str]:
+            raw = str(line.text() or "").replace("，", ",")
+            return [part.strip() for part in raw.split(",") if part.strip()]
+
+        def _format_list(value: Any) -> None:
+            if isinstance(value, (list, tuple)):
+                line.setText(", ".join(str(item).strip() for item in value if str(item).strip()))
+            else:
+                line.setText("" if value is None else str(value))
+
+        return line, _parse_list, _format_list
 
     # kind == "str"（未知 kind 也回退成单行输入，不让 UI 崩）
     line = QLineEdit()
@@ -708,6 +1014,12 @@ class SettingsDialog(QDialog):
     """
 
     saved = Signal(dict)
+    #: TTS「测试连接」后台线程 → UI 线程（dict: ok/detail/backend/endpoint）。
+    tts_probe_done = Signal(dict)
+    #: TTS 缓存统计/清理后台线程 → UI 线程（dict: count/bytes/cleared）。
+    tts_cache_done = Signal(dict)
+    #: 「关于」页打开路径请求（测试/接线可监听，默认走 path_opener / QDesktopServices）。
+    path_open_requested = Signal(str)
 
     def __init__(
         self,
@@ -716,6 +1028,9 @@ class SettingsDialog(QDialog):
         parent: QWidget | None = None,
         on_save: Optional[Callable[[dict[str, Any]], Any]] = None,
         llm_probe: Optional[Callable[[str, str, str], Any]] = None,
+        tts_probe: Optional[Callable[[str, str], Any]] = None,
+        path_opener: Optional[Callable[[Path], Any]] = None,
+        tts_cache: Any = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("SettingsDialog")
@@ -727,6 +1042,7 @@ class SettingsDialog(QDialog):
         self.cfg = cfg
         self._on_save = on_save if on_save is not None else log_draft_payload
         self._llm_probe = llm_probe
+        self._path_opener = path_opener
         self._cfg_path = getattr(cfg, "path", None)
         #: 打开时的只读快照（key → 值）；保存时用它算 changed
         self._initial: dict[str, Any] = {}
@@ -744,6 +1060,17 @@ class SettingsDialog(QDialog):
         self.last_payload: Optional[dict[str, Any]] = None
         self._probe_button: Optional[QPushButton] = None
         self._probe_result: Optional[QLabel] = None
+        #: TTS「测试连接」：默认走模块级只读探活函数；测试/接线可注入 (backend, endpoint) -> (ok, detail)。
+        self._tts_probe = tts_probe
+        self._tts_probe_button: Optional[QPushButton] = None
+        self._tts_probe_result: Optional[QLabel] = None
+        self._tts_probe_running = False
+        self._tts_cache = tts_cache
+        self._tts_cache_clear_button: Optional[QPushButton] = None
+        self._tts_cache_stats_label: Optional[QLabel] = None
+        self._tts_cache_busy = False
+        self.skip_cache_clear_prompt = False
+        self._about_theme_label: Optional[QLabel] = None
         self._status: Optional[QLabel] = None
         #: 服装下拉（唯一一个 kind=costume 字段）；切角色/改模型根目录时就地重扫
         self._costume_combo: Optional[QComboBox] = None
@@ -761,8 +1088,12 @@ class SettingsDialog(QDialog):
             self._initial[key] = self._read_cfg(key)
 
         self._build_ui()
+        self.tts_probe_done.connect(self._on_tts_probe_done)
+        self.tts_cache_done.connect(self._on_tts_cache_done)
+        self._refresh_tts_cache_stats()
         self._wire_dirty_tracking()
         self._wire_costume_rescan()
+        self._wire_tts_autofill()
         self._dirty_baseline = self.field_values()
         self._refresh_dirty()
         # 宠物右键换装/换模型会由 pet 进程直接写 config；设置窗若一直开着，
@@ -892,6 +1223,9 @@ class SettingsDialog(QDialog):
             outer.addStretch(1)
             return card
 
+        if page.key == "about":
+            return self._build_about_page(card, outer, page)
+
         title = QLabel(page.title)
         title.setProperty("role", "h2")
         outer.addWidget(title)
@@ -954,12 +1288,189 @@ class SettingsDialog(QDialog):
             binder.set_value(self._initial[field.key])
             if field.kind == "costume":
                 self._refresh_costume_tooltip()
+            if field.key == "tts.style_caption":
+                # 「测试连接」紧挨 TTS 引擎/地址/风格三个字段；只探活，不加载模型、不启动服务。
+                form.addRow(self._build_tts_probe_row())
+            if field.key == "voice.cache.retention_days":
+                form.addRow(self._build_tts_cache_row())
         scroll.setWidget(host)
         outer.addWidget(scroll, 1)
 
         if page.key == "llm":
             outer.addWidget(self._build_probe_row())
         return card
+
+    def _about_snapshot(self) -> dict[str, str]:
+        """收集「关于」页的只读版本与路径摘要（全部只读，不写盘/不联网）。"""
+        try:
+            from shared.version import __version__ as app_version
+        except Exception:                                          # noqa: BLE001
+            app_version = "1.2.0"
+        root_dir = app_root()
+        cfg_raw = self._cfg_path if self._cfg_path else default_config_path()
+        cfg_file = Path(str(cfg_raw))
+        log_dir = root_dir / "_data" / "logs"
+        models_dir = str(self._read_cfg("models.models_dir") or "")
+        characters_dir = str(self._read_cfg("models.characters_dir") or "")
+        character = str(self._read_cfg("models.active_character") or "mashiro")
+        costume = str(self._read_cfg("models.active_costume") or "")
+        tts_backend = str(self._read_cfg("tts.backend") or "irodori-v5")
+        tts_endpoint = str(self._read_cfg("tts.endpoint") or "")
+        return {
+            "version": f"v{app_version}",
+            "theme": f"{resolve_theme(self.cfg)}（配置：{self._read_cfg('ui.theme')}）",
+            "character": f"{character} / {costume or '（未选服装）'}",
+            "tts": f"{tts_backend} · {tts_endpoint or '（默认地址）'}",
+            "config_path": str(cfg_file),
+            "config_dir": str(cfg_file.parent),
+            "app_root": str(root_dir),
+            "log_dir": str(log_dir),
+            "models_dir": str(resolve_path(models_dir)) if models_dir else str(root_dir),
+            "characters_dir": str(resolve_path(characters_dir)) if characters_dir else str(root_dir),
+        }
+
+    def _build_about_page(self, card: QFrame, outer: QVBoxLayout, page: Page) -> QWidget:
+        """构造「关于」页：只读展示版本、路径信息与打开目录/复制摘要契约。"""
+        info = self._about_snapshot()
+        title = QLabel(page.title)
+        title.setProperty("role", "h2")
+        outer.addWidget(title)
+        note = QLabel("本页展示当前版本、主题与关键目录（只读信息，不含运行日志）。")
+        note.setProperty("role", "hint")
+        note.setWordWrap(True)
+        outer.addWidget(note)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        host = QWidget()
+        col = QVBoxLayout(host)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(SPACING["md"])
+
+        def _make_info_card(heading: str, rows: list[tuple[str, str]],
+                            *, track_theme: bool = False) -> QFrame:
+            box = QFrame()
+            box.setProperty("role", "card")
+            box.setProperty("tone", "muted")
+            box_layout = QVBoxLayout(box)
+            box_layout.setContentsMargins(SPACING["md"], SPACING["md"],
+                                          SPACING["md"], SPACING["md"])
+            box_layout.setSpacing(SPACING["sm"])
+            h = QLabel(heading)
+            h.setProperty("role", "h3")
+            box_layout.addWidget(h)
+            form = QFormLayout()
+            form.setContentsMargins(0, 0, 0, 0)
+            form.setVerticalSpacing(SPACING["xs"])
+            form.setHorizontalSpacing(SPACING["md"])
+            form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            for label_text, value_text in rows:
+                k_label = QLabel(label_text)
+                k_label.setProperty("role", "hint")
+                v_label = QLabel(value_text)
+                v_label.setObjectName(
+                    "SettingsAboutTheme" if (track_theme and label_text == "当前主题") else "")
+                v_label.setWordWrap(True)
+                v_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                if track_theme and label_text == "当前主题":
+                    self._about_theme_label = v_label
+                form.addRow(k_label, v_label)
+            box_layout.addLayout(form)
+            return box
+
+        col.addWidget(_make_info_card("运行概况", [
+            ("应用版本", info["version"]),
+            ("当前主题", info["theme"]),
+            ("角色与服装", info["character"]),
+            ("TTS 引擎", info["tts"]),
+        ], track_theme=True))
+
+        col.addWidget(_make_info_card("目录与文件", [
+            ("配置文件", info["config_path"]),
+            ("应用根目录", info["app_root"]),
+            ("日志目录", info["log_dir"]),
+            ("模型目录", info["models_dir"]),
+            ("角色目录", info["characters_dir"]),
+        ]))
+
+        actions = QHBoxLayout()
+        actions.setSpacing(SPACING["sm"])
+        self.about_copy_button = QPushButton("复制路径信息")
+        self.about_copy_button.setObjectName("SettingsAboutCopy")
+        self.about_copy_button.setProperty("variant", "ghost")
+        self.about_open_config_button = QPushButton("打开配置目录")
+        self.about_open_config_button.setObjectName("SettingsAboutOpenConfig")
+        self.about_open_config_button.setProperty("variant", "ghost")
+        self.about_open_logs_button = QPushButton("打开日志目录")
+        self.about_open_logs_button.setObjectName("SettingsAboutOpenLogs")
+        self.about_open_logs_button.setProperty("variant", "ghost")
+        self.about_copy_button.clicked.connect(self._copy_about_info)
+        self.about_open_config_button.clicked.connect(
+            lambda: self._open_about_path(Path(info["config_dir"]), "配置目录"))
+        self.about_open_logs_button.clicked.connect(
+            lambda: self._open_about_path(Path(info["log_dir"]), "日志目录"))
+        actions.addWidget(self.about_copy_button)
+        actions.addWidget(self.about_open_config_button)
+        actions.addWidget(self.about_open_logs_button)
+        actions.addStretch(1)
+        col.addLayout(actions)
+        col.addStretch(1)
+
+        scroll.setWidget(host)
+        outer.addWidget(scroll, 1)
+        return card
+
+    def _copy_about_info(self) -> None:
+        info = self._about_snapshot()
+        lines = [
+            f"BandoriPet {info['version']}",
+            f"主题: {info['theme']}",
+            f"角色/服装: {info['character']}",
+            f"TTS: {info['tts']}",
+            f"配置文件: {info['config_path']}",
+            f"日志目录: {info['log_dir']}",
+            f"模型目录: {info['models_dir']}",
+            f"角色目录: {info['characters_dir']}",
+        ]
+        summary = "\n".join(lines)
+        try:
+            clipboard = QApplication.clipboard()
+            if clipboard is not None:
+                clipboard.setText(summary)
+        except Exception:                                          # noqa: BLE001
+            log.debug("[settings] 复制关于信息到剪贴板失败（忽略）", exc_info=True)
+        self.set_status("已复制版本与路径信息", tone="success")
+
+    def _open_about_path(self, target: Path, label: str) -> None:
+        target_str = str(target)
+        self.path_open_requested.emit(target_str)
+        if callable(self._path_opener):
+            try:
+                self._path_opener(target)
+                self.set_status(f"已请求打开{label}：{target_str}", tone="success")
+            except Exception as exc:                             # noqa: BLE001
+                self.set_status(f"打开{label}失败：{exc}", error=True)
+            return
+        if not target.exists():
+            self.set_status(f"{label}尚不存在：{target_str}", tone="warning")
+            return
+        ok = QDesktopServices.openUrl(QUrl.fromLocalFile(target_str))
+        if ok:
+            self.set_status(f"已打开{label}：{target_str}", tone="success")
+        else:
+            self.set_status(f"无法打开{label}：{target_str}", error=True)
+
+    def apply_theme(self, theme: str | None = None) -> None:
+        """主题切换后刷新「关于」页主题文本与状态标签属性样式。"""
+        if self._about_theme_label is not None:
+            resolved = theme if theme is not None else resolve_theme(self.cfg)
+            self._about_theme_label.setText(
+                f"{resolved}（配置：{self._read_cfg('ui.theme')}）")
+        for label in (self._status, self._tts_probe_result, self._probe_result):
+            if label is not None:
+                self._set_label_tone(label, str(label.property("tone") or ""))
+        self.update()
 
     def _build_probe_row(self) -> QWidget:
         """LLM 连通性「测试连接…」——**只留接口**：本批不联网、不在 UI 线程跑真 probe。"""
@@ -983,6 +1494,47 @@ class SettingsDialog(QDialog):
         self._probe_button.clicked.connect(self._on_probe_clicked)
         row.addWidget(self._probe_button)
         row.addWidget(self._probe_result, 1)
+        return holder
+
+    def _build_tts_probe_row(self) -> QWidget:
+        """TTS「测试连接」按钮 + 结果标签（后台线程探活；默认实现已接线，不弹窗）。"""
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING["sm"])
+        self._tts_probe_button = QPushButton("测试连接")
+        self._tts_probe_button.setObjectName("SettingsTtsProbe")
+        self._tts_probe_button.setProperty("variant", "ghost")
+        self._tts_probe_button.setToolTip(
+            "只做探活，不加载模型、不启动任何服务：irodori-v5/irodori 请求 GET {endpoint}/health，"
+            "gsv 请求 GET {endpoint}/；后台线程执行，超时约 2.5 秒，结果显示在按钮旁。")
+        self._tts_probe_result = QLabel("")
+        self._tts_probe_result.setProperty("role", "hint")
+        self._tts_probe_result.setWordWrap(True)
+        self._tts_probe_button.clicked.connect(self._on_tts_probe_clicked)
+        row.addWidget(self._tts_probe_button)
+        row.addWidget(self._tts_probe_result, 1)
+        return holder
+
+    def _build_tts_cache_row(self) -> QWidget:
+        """语音缓存统计 + 「清除语音缓存」按钮（后台线程读写，不阻塞 UI）。"""
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING["sm"])
+        self._tts_cache_clear_button = QPushButton("清除语音缓存")
+        self._tts_cache_clear_button.setObjectName("SettingsTtsCacheClear")
+        self._tts_cache_clear_button.setProperty("variant", "ghost")
+        self._tts_cache_clear_button.setToolTip(
+            "清空 data/tts_cache/ 下已缓存的合成语音与索引（需二次确认）；"
+            "清除后重播对应消息会重新合成。")
+        self._tts_cache_stats_label = QLabel("缓存统计中…")
+        self._tts_cache_stats_label.setProperty("role", "hint")
+        self._tts_cache_stats_label.setObjectName("SettingsTtsCacheStats")
+        self._tts_cache_stats_label.setWordWrap(True)
+        self._tts_cache_clear_button.clicked.connect(self._on_tts_cache_clear_clicked)
+        row.addWidget(self._tts_cache_clear_button)
+        row.addWidget(self._tts_cache_stats_label, 1)
         return holder
 
     # -- 页切换 ----------------------------------------------------------
@@ -1133,6 +1685,40 @@ class SettingsDialog(QDialog):
                 signal.connect(self._reload_costume_options)
             except Exception:                                # noqa: BLE001
                 log.warning("[settings] 服装下拉重扫接线失败：key=%s", key, exc_info=True)
+
+    def _wire_tts_autofill(self) -> None:
+        """TTS 引擎切换 → 地址为空或仍是任一后端默认地址时，自动填该后端默认地址。"""
+        binder = self._binders.get("tts.backend")
+        widget = getattr(binder, "widget", None)
+        if not isinstance(widget, QComboBox):
+            return
+        try:
+            widget.currentIndexChanged.connect(self._on_tts_backend_changed)
+        except Exception:                                    # noqa: BLE001
+            log.warning("[settings] TTS 地址自动填接线失败", exc_info=True)
+
+    def _on_tts_backend_changed(self, *_args: Any) -> None:
+        """切后端时只改「空地址/任一后端默认地址」，用户手填的自定义地址绝不覆盖。"""
+        if self._syncing_external:
+            return
+        backend = str(self._current_field_or_initial("tts.backend") or "").strip().lower()
+        default = TTS_BACKEND_DEFAULT_ENDPOINTS.get(backend)
+        if not default:
+            return
+        endpoint_binder = self._binders.get("tts.endpoint")
+        if endpoint_binder is None:
+            return
+        current = str(endpoint_binder.value() or "").strip()
+        known_defaults = {
+            value.rstrip("/") for value in TTS_BACKEND_DEFAULT_ENDPOINTS.values()
+        }
+        if current and current.rstrip("/") not in known_defaults:
+            return                                          # 用户自定义地址：保留
+        if current.rstrip("/") == default.rstrip("/"):
+            return
+        endpoint_binder.set_value(default)
+        log.info("[settings] 切换 TTS 引擎 → 自动填服务地址：backend=%s endpoint=%s",
+                 backend, default)
 
     def _has_unsaved_changes(self) -> bool:
         """控件当前值是否与「编辑基线」不同（基线 = 打开时/上次保存成功的控件值）。"""
@@ -1390,9 +1976,13 @@ class SettingsDialog(QDialog):
         page_key = self.current_page_key()
         page = _PAGE_BY_KEY.get(page_key)
         if page is None or not page.implemented:
-            self.set_status("本页未实现（批次 B），没有可恢复的字段", error=True)
+            self.set_status("本页未实现，没有可恢复的字段", error=True)
             return
-        for key in self._page_fields.get(page_key, []):
+        keys = self._page_fields.get(page_key, [])
+        if not keys:
+            self.set_status(f"「{page.title}」页为只读信息，无需恢复默认")
+            return
+        for key in keys:
             self._binders[key].set_value(dotted_get(DEFAULTS, key))
         if page_key == "character" and self._costume_combo is not None:
             # 角色/模型根目录可能刚被重置 → 选项已随 textChanged 重扫；同步 tooltip
@@ -1450,6 +2040,167 @@ class SettingsDialog(QDialog):
         if result_label is not None:
             result_label.setText(text)
             self._set_label_tone(result_label, "success" if ok else "error")
+
+    # -- TTS 测试连接（只读探活；后台线程，不加载模型、不启动服务、不弹窗）---
+    def _on_tts_probe_clicked(self) -> None:
+        if self._tts_probe_running:
+            return
+        backend = str(self.field_value("tts.backend") or "")
+        endpoint = str(self.field_value("tts.endpoint") or "")
+        probe = self._tts_probe if callable(self._tts_probe) else probe_tts_service
+        self._tts_probe_running = True
+        if self._tts_probe_button is not None:
+            self._tts_probe_button.setEnabled(False)
+        label = self._tts_probe_result
+        if label is not None:
+            label.setText("测试中…")
+            self._set_label_tone(label, "")
+
+        def _worker() -> None:
+            try:
+                result = probe(backend, endpoint)
+                if isinstance(result, tuple) and len(result) >= 2:
+                    ok, detail = bool(result[0]), str(result[1])
+                else:
+                    ok, detail = bool(result), ""
+                payload = {"ok": ok, "detail": detail,
+                           "backend": backend, "endpoint": endpoint}
+            except Exception as exc:                             # noqa: BLE001
+                payload = {"ok": False, "detail": f"{type(exc).__name__}: {exc}",
+                           "backend": backend, "endpoint": endpoint}
+            try:
+                self.tts_probe_done.emit(payload)
+            except RuntimeError:
+                log.debug("[settings] TTS 测试连接完成时设置窗已销毁（忽略）")
+
+        try:
+            threading.Thread(target=_worker, name="settings-tts-probe",
+                             daemon=True).start()
+        except Exception as exc:                                 # noqa: BLE001
+            self._tts_probe_running = False
+            if self._tts_probe_button is not None:
+                self._tts_probe_button.setEnabled(True)
+            if label is not None:
+                label.setText(f"失败：无法启动后台检测（{exc}）")
+                self._set_label_tone(label, "error")
+
+    def _on_tts_probe_done(self, payload: Any) -> None:
+        self._tts_probe_running = False
+        if self._tts_probe_button is not None:
+            self._tts_probe_button.setEnabled(True)
+        data = payload if isinstance(payload, dict) else {}
+        ok = bool(data.get("ok"))
+        detail = str(data.get("detail") or "").strip()
+        label = self._tts_probe_result
+        if label is not None:
+            text = ("成功：" if ok else "失败：") + (
+                detail or ("服务可用" if ok else "未知错误"))
+            label.setText(text)
+            self._set_label_tone(label, "success" if ok else "error")
+        log.info("[settings] TTS 测试连接（只探活）：backend=%s endpoint=%s ok=%s detail=%s",
+                 data.get("backend", ""), data.get("endpoint", ""), ok, detail)
+
+    # -- TTS 磁盘缓存统计与清理（后台线程，不阻塞 Qt 主线程）--------------
+    def _get_tts_cache(self) -> Any:
+        if self._tts_cache is None:
+            from host.voice.cache import TtsAudioCache
+
+            self._tts_cache = TtsAudioCache()
+        return self._tts_cache
+
+    def _refresh_tts_cache_stats(self) -> None:
+        cache = self._get_tts_cache()
+
+        def _worker() -> None:
+            try:
+                count, total_bytes = cache.stats()
+            except Exception:                                  # noqa: BLE001
+                count, total_bytes = 0, 0
+            try:
+                self.tts_cache_done.emit({
+                    "action": "stats",
+                    "count": int(count),
+                    "bytes": int(total_bytes),
+                })
+            except RuntimeError:
+                pass
+
+        try:
+            threading.Thread(target=_worker, name="settings-tts-cache-stats",
+                             daemon=True).start()
+        except Exception:                                      # noqa: BLE001
+            pass
+
+    def _on_tts_cache_clear_clicked(self) -> None:
+        if self._tts_cache_busy:
+            return
+        cache = self._get_tts_cache()
+        try:
+            count, total_bytes = cache.stats()
+        except Exception:                                      # noqa: BLE001
+            count, total_bytes = 0, 0
+        from host.voice.cache import format_cache_size
+
+        size_str = format_cache_size(total_bytes)
+        if not self.skip_cache_clear_prompt:
+            ans = QMessageBox.question(
+                self,
+                "清除语音缓存",
+                f"确定要清除全部语音缓存吗？（当前 {count} 条，{size_str}）\n"
+                "清除后重播对应消息将重新合成语音。",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+
+        self._tts_cache_busy = True
+        if self._tts_cache_clear_button is not None:
+            self._tts_cache_clear_button.setEnabled(False)
+        if self._tts_cache_stats_label is not None:
+            self._tts_cache_stats_label.setText("正在清除语音缓存…")
+
+        def _worker() -> None:
+            removed = 0
+            try:
+                removed = int(cache.clear())
+                new_count, new_bytes = cache.stats()
+            except Exception:                                  # noqa: BLE001
+                new_count, new_bytes = 0, 0
+            try:
+                self.tts_cache_done.emit({
+                    "action": "clear",
+                    "removed": removed,
+                    "count": int(new_count),
+                    "bytes": int(new_bytes),
+                })
+            except RuntimeError:
+                pass
+
+        try:
+            threading.Thread(target=_worker, name="settings-tts-cache-clear",
+                             daemon=True).start()
+        except Exception:                                      # noqa: BLE001
+            self._tts_cache_busy = False
+            if self._tts_cache_clear_button is not None:
+                self._tts_cache_clear_button.setEnabled(True)
+
+    def _on_tts_cache_done(self, payload: Any) -> None:
+        self._tts_cache_busy = False
+        if self._tts_cache_clear_button is not None:
+            self._tts_cache_clear_button.setEnabled(True)
+        if not isinstance(payload, dict):
+            return
+        from host.voice.cache import format_cache_size
+
+        count = int(payload.get("count") or 0)
+        total_bytes = int(payload.get("bytes") or 0)
+        size_str = format_cache_size(total_bytes)
+        if self._tts_cache_stats_label is not None:
+            self._tts_cache_stats_label.setText(f"已缓存 {count} 条（{size_str}）")
+        if payload.get("action") == "clear":
+            removed = int(payload.get("removed") or 0)
+            self.set_status(f"已清除语音缓存（{removed} 条）", tone="success")
 
     # -- 取消 / 关窗：有未保存更改先确认 ----------------------------------
     def _confirm_discard(self, action: str) -> bool:
@@ -1509,6 +2260,9 @@ def open_settings(
     parent: QWidget | None = None,
     on_save: Optional[Callable[[dict[str, Any]], Any]] = None,
     llm_probe: Optional[Callable[[str, str, str], Any]] = None,
+    tts_probe: Optional[Callable[[str, str], Any]] = None,
+    path_opener: Optional[Callable[[Path], Any]] = None,
+    tts_cache: Any = None,
 ) -> SettingsDialog:
     """**非模态**打开设置窗并返回对话框（不要用 ``exec()``，会阻塞事件循环）。
 
@@ -1516,7 +2270,9 @@ def open_settings(
     ``on_settings_saved`` 后由它用 ``ConfigManager`` 事务写盘。
     """
     cfg_obj = cfg if cfg is not None else ConfigManager()
-    dialog = SettingsDialog(cfg_obj, parent=parent, on_save=on_save, llm_probe=llm_probe)
+    dialog = SettingsDialog(cfg_obj, parent=parent, on_save=on_save, llm_probe=llm_probe,
+                            tts_probe=tts_probe, path_opener=path_opener,
+                            tts_cache=tts_cache)
     dialog.show()
     log.info("[settings] 非模态打开设置窗：cfg=%s（只读加载；保存经 on_save 接线落盘）",
              getattr(cfg_obj, "path", "?"))

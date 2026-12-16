@@ -180,21 +180,22 @@ def test_framework_and_pages() -> None:
               f"titles={[page.title for page in PAGES]}")
         enabled = [bool(dlg.pages.item(i).flags() & Qt.ItemFlag.ItemIsEnabled)
                    for i in range(6)]
-        check("three_pages_implemented_three_placeholder_enabled",
-              enabled == [True, True, True, False, False, False], f"enabled={enabled}")
+        check("all_six_pages_implemented_and_enabled",
+              enabled == [True, True, True, True, True, True], f"enabled={enabled}")
         check("stack_has_one_widget_per_page", dlg.stack.count() == 6,
               f"stack={dlg.stack.count()}")
         check("default_page_is_character", dlg.current_page_key() == "character",
               f"current={dlg.current_page_key()}")
         check("impl_page_keys", SettingsDialog.implemented_page_keys() ==
-              ["character", "llm", "voice"],
+              ["character", "llm", "voice", "senses", "chat", "about"],
               f"impl={SettingsDialog.implemented_page_keys()}")
         check("open_reads_user_name_from_config", dlg.field_value("persona.user_name") == "测试月",
               f"user_name={dlg.field_value('persona.user_name')!r}")
-        check("placeholder_page_cannot_be_selected", dlg.select_page("about") is False,
-              "select_page('about')=False（批次 B 占位）")
-        check("select_page_works", dlg.select_page("voice") is True
-              and dlg.current_page_key() == "voice",
+        check("unknown_page_cannot_be_selected", dlg.select_page("nonexistent") is False,
+              "select_page('nonexistent')=False")
+        check("select_page_works_for_all_pages",
+              all(dlg.select_page(key) is True and dlg.current_page_key() == key
+                  for key in ("voice", "senses", "chat", "about")),
               f"current={dlg.current_page_key()}")
         _close(dlg)
 
@@ -220,7 +221,7 @@ def test_framework_and_pages() -> None:
 def test_schema_covers_defaults() -> None:
     from host.ui.settings import FIELD_KINDS, PAGES, SettingsDialog, dotted_get
 
-    check("schema_has_32_fields", len(SettingsDialog.schema_keys()) == 32,
+    check("schema_has_62_fields", len(SettingsDialog.schema_keys()) == 62,
           f"fields={len(SettingsDialog.schema_keys())}")
     check("schema_keys_unique",
           len(set(SettingsDialog.schema_keys())) == len(SettingsDialog.schema_keys()),
@@ -239,15 +240,20 @@ def test_schema_covers_defaults() -> None:
             default = dotted_get(DEFAULTS, field.key)
             expected = {"int": int, "float": (int, float), "bool": bool,
                         "str": str, "secret": str, "choice": str, "costume": str,
-                        "multiline": str}[field.kind]
+                        "multiline": str, "str_list": (list, tuple)}[field.kind]
             if not isinstance(default, expected):
                 type_mismatch.append((field.key, type(default).__name__, field.kind))
     check("schema_default_types_match_kinds", type_mismatch == [], f"mismatch={type_mismatch}")
     restart_only = [field.key for page in PAGES if page.implemented for field in page.fields
                     if not field.needs_restart]
-    check("runtime_path_fields_are_costume_and_voice_mute",
-          restart_only == ["models.active_costume", "voice.mute"],
-          f"needs_restart=False 的字段={restart_only}（运行时 apply：服装即时换装 / 静音）")
+    check("runtime_path_fields_exact",
+          restart_only == [
+              "models.active_costume", "voice.mute",
+              "voice.cache.enabled", "voice.cache.retention_days",
+              "ui.theme", "ui.debug_turn_notes",
+              "ui.bubble_ttl_ms", "ui.bubble_sync_ttl_ms", "ui.bubble_after_speech_ms",
+          ],
+          f"needs_restart=False 的字段={restart_only}")
     api_key = next(field for page in PAGES if page.implemented for field in page.fields
                    if field.key == "brain.api_key")
     check("api_key_is_secret_field", api_key.kind == "secret",
@@ -257,9 +263,14 @@ def test_schema_covers_defaults() -> None:
     check("hotkey_field_only_config_string_with_pending_note",
           hotkey.kind == "str" and "热键监听尚未实现" in hotkey.pending,
           f"kind={hotkey.kind} pending={hotkey.pending[:36]}…")
-    # 6 个待拍板点：schema 里不能出现「主题」这类本批不该实现的东西
-    check("theme_not_in_schema", "ui.theme" not in SettingsDialog.schema_keys(),
-          "ui.theme 未接（主题待拍板）")
+    check("theme_exposed_in_chat_schema", "ui.theme" in SettingsDialog.schema_keys(),
+          "ui.theme 已在「聊天与显示」页暴露")
+    voice_speed = next(field for page in PAGES if page.implemented for field in page.fields
+                       if field.key == "voice.speed")
+    check("voice_speed_help_mentions_v5_fixed",
+          "irodori-v5" in voice_speed.help and "1.0" in voice_speed.help
+          and "style_caption" in voice_speed.help,
+          f"help={voice_speed.help!r}")
 
 
 # --------------------------------------------------------------------------- #
@@ -352,12 +363,13 @@ def test_save_draft_payload_and_no_disk_write() -> None:
               and payload["changed"]["voice.speed"] == 1.25,
               f"changed={payload.get('changed')}")
         check("payload_values_contains_all_implemented_fields",
-              len(payload.get("values") or {}) == 32, f"values={len(payload.get('values') or {})}")
+              len(payload.get("values") or {}) == 62, f"values={len(payload.get('values') or {})}")
         check("payload_needs_restart_marks",
               set(payload.get("needs_restart") or []) ==
               {"brain.model", "brain.api_key", "voice.speed"},
               f"needs_restart={payload.get('needs_restart')}")
-        check("payload_pages", payload.get("pages") == ["character", "llm", "voice"],
+        check("payload_pages",
+              payload.get("pages") == ["character", "llm", "voice", "senses", "chat", "about"],
               f"pages={payload.get('pages')}")
         check("dialog_accepted_and_closed",
               dlg.result() == int(QDialog.DialogCode.Accepted) and dlg.isVisible() is False,
@@ -391,8 +403,9 @@ def test_spy_cfg_proves_no_set_or_save() -> None:
     check("spy_cfg_callback_got_payload",
           len(payloads) == 1 and payloads[0]["changed"] == {"brain.model": "deepseek-chat"},
           f"payloads={len(payloads)}")
-    check("spy_cfg_used_readonly_get", len(spy.get_calls) == 32,
-          f"get_calls={len(spy.get_calls)}（只读 32 个 schema 键）")
+    check("spy_cfg_used_readonly_get",
+          set(SettingsDialog.schema_keys()).issubset(set(spy.get_calls)),
+          f"get_calls={len(spy.get_calls)}（只读覆盖全部 {len(SettingsDialog.schema_keys())} 个 schema 键）")
     _close(dlg)
 
 
@@ -674,12 +687,13 @@ def test_pending_decisions_interface_only() -> None:
     check("pending_decisions_all_six_listed",
           keys == ["theme", "hotkey", "apply_boundary", "pack", "crash_recovery", "clear_history"],
           f"keys={keys}")
-    check("pending_decisions_all_not_decided",
-          all(item["status"] == "待用户拍板" for item in PENDING_DECISIONS)
+    remaining_pending = [item for item in PENDING_DECISIONS if item["key"] != "theme"]
+    check("pending_decisions_remaining_five_not_decided",
+          all(item["status"] == "待用户拍板" for item in remaining_pending)
           and all(item["note"].strip() for item in PENDING_DECISIONS),
-          "6 项全部 status=待用户拍板 且有说明")
-    check("no_theme_implemented", "ui.theme" not in SettingsDialog.schema_keys(),
-          "主题未实现（待拍板）")
+          "除 theme 已支持外，其余 5 项仍为 status=待用户拍板")
+    check("theme_in_schema", "ui.theme" in SettingsDialog.schema_keys(),
+          "ui.theme 已在设置窗暴露")
     tray_src = inspect.getsource(tray_mod)
     settings_src = inspect.getsource(settings_mod)
     check("no_global_hotkey_listener_implemented",
@@ -768,6 +782,75 @@ def test_pet_ready_costume_wiring() -> None:
           "宠物在线时磁盘轮询不会把实际服装改回旧值")
 
 
+def test_senses_chat_about_pages() -> None:
+    """校验新补齐的后 3 页：感知与主动 / 聊天与显示 / 关于。"""
+    from host.ui.settings import SettingsDialog
+
+    app = _ensure_app()
+    tmp, _cfg_path, cfg = _make_cfg({
+        "senses": {"enabled": False, "interval_s": 5},
+        "proactive": {"quiet_hours": ["23:30", "07:30"], "per_day_cap": 4},
+        "ui": {"theme": "dark", "bubble_ttl_ms": 8000},
+        "pet": {"scale": 1.5, "always_on_top": False, "fps": 90},
+        "app": {"language": "ja_JP"},
+    })
+    opened_paths: list[Path] = []
+    payloads: list[dict] = []
+    try:
+        dlg = SettingsDialog(cfg, on_save=payloads.append, path_opener=opened_paths.append)
+        check("senses_values_loaded",
+              dlg.field_value("senses.enabled") is False
+              and dlg.field_value("senses.interval_s") == 5
+              and dlg.field_value("proactive.quiet_hours") == ["23:30", "07:30"]
+              and dlg.field_value("proactive.per_day_cap") == 4,
+              f"quiet_hours={dlg.field_value('proactive.quiet_hours')!r}")
+        check("chat_display_values_loaded",
+              dlg.field_value("ui.theme") == "dark"
+              and dlg.field_value("ui.bubble_ttl_ms") == 8000
+              and dlg.field_value("pet.scale") == 1.5
+              and dlg.field_value("pet.always_on_top") is False
+              and dlg.field_value("pet.fps") == 90
+              and dlg.field_value("app.language") == "ja_JP",
+              f"theme={dlg.field_value('ui.theme')!r} scale={dlg.field_value('pet.scale')}")
+
+        # quiet_hours 格式校验拦截
+        dlg.set_field_value("proactive.quiet_hours", ["25:99", "08:00"])
+        ok_bad = dlg.save()
+        check("quiet_hours_invalid_blocked",
+              ok_bad is False and any("proactive.quiet_hours" in err for err in dlg.last_errors),
+              f"errors={dlg.last_errors}")
+        dlg.set_field_value("proactive.quiet_hours", "01:00, 07:00")
+        dlg.set_field_value("ui.theme", "system")
+        ok_good = dlg.save()
+        payload = payloads[-1] if payloads else {}
+        check("senses_and_theme_save_payload",
+              ok_good is True
+              and payload.get("changed", {}).get("proactive.quiet_hours") == ["01:00", "07:00"]
+              and payload.get("changed", {}).get("ui.theme") == "system"
+              and "ui.theme" not in (payload.get("needs_restart") or [])
+              and "proactive.quiet_hours" in (payload.get("needs_restart") or []),
+              f"changed={payload.get('changed')} restart={payload.get('needs_restart')}")
+        _close(dlg)
+
+        # 关于页：只读展示 + 打开目录注入 + 恢复默认不报错
+        dlg_about = SettingsDialog(cfg, path_opener=opened_paths.append)
+        check("about_page_selectable", dlg_about.select_page("about") is True,
+              f"current={dlg_about.current_page_key()}")
+        dlg_about.about_open_config_button.click()
+        dlg_about.about_open_logs_button.click()
+        app.processEvents()
+        check("about_path_opener_called", len(opened_paths) == 2,
+              f"paths={[p.name for p in opened_paths]}")
+        dlg_about.reset_current_page()
+        check("about_reset_current_page_is_noop_hint",
+              "只读信息" in dlg_about._status.text()
+              and dlg_about._status.property("tone") != "error",
+              f"status={dlg_about._status.text()!r}")
+        _close(dlg_about)
+    finally:
+        _cleanup_tmp(tmp)
+
+
 # --------------------------------------------------------------------------- #
 def main() -> int:
     print("M5 批次 A 设置窗自证（offscreen Qt；临时配置在 app/_s6-tmp；不弹真窗/不出声/不联网）")
@@ -788,6 +871,7 @@ def main() -> int:
         test_pending_decisions_interface_only()
         test_real_config_not_touched_and_offscreen()
         test_pet_ready_costume_wiring()
+        test_senses_chat_about_pages()
     finally:
         for leftover in list(_CREATED_TMP):
             shutil.rmtree(leftover, ignore_errors=True)

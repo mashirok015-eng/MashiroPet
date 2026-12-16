@@ -101,7 +101,8 @@ DEFAULTS: dict[str, Any] = {
         "thinking": False, "action_tag_max_per_turn": 1, "timeout_s": 120,
         # P0-2（2026-12-01）：历史窗口 token 预算（成块淘汰；6 条保底优先，冲突会记
         # degraded 原因）。0 = 不按 token 截断历史（只受 history_limit 条数限制）。
-        "history_token_budget": 1200,
+        # 2026-12-16 放宽：从 1200 放宽到 8000，避免 32k 窗口内常规多轮对话提前截断至 ≤6 条。
+        "history_token_budget": 8000,
         # P0-2/P0-3：单轮输入**总预算**（system + 历史 + 动态块）。P0-3 起裁剪顺序为
         # 更早历史 → 事实/记忆块 → 压缩最近轮次；保底与总预算冲突时以总预算为准并记
         # degraded/reason。0 = 关闭本层封顶（窗口约束仍可生效，向后兼容）。
@@ -134,6 +135,8 @@ DEFAULTS: dict[str, Any] = {
     },
     "voice": {
         "enabled": True, "lang": "Japanese", "speed": 1.0, "emotion_speed": True,
+        # 单句上限（字）；<= 0 表示不分句：整段文本一次合成（由服务端处理长文本）。
+        # irodori-v5 后端不看此值、默认整段（整段同一个 style_caption，长文本由 V5 服务端分块）。
         "split_max_chars": 30, "device": "", "pause_while_speaking": True,
         # 静音：true 时 player 用 null sink（照常按时推进、照常发口型帧，只是不写设备）。
         # 给自证/CI/「不想被测试语音吵到」用。等价的环境变量：BANDORIPET_NO_AUDIO=1
@@ -165,6 +168,11 @@ DEFAULTS: dict[str, Any] = {
         # D-053（2026-11-19 23:10 用户要求回滚）：默认值**回滚为源码 0.55**；可配置开关保留，
         # 供载体会话（S2）单独做嘴部实验用（那时改 0.63 即可，无需改代码）。
         "lip_max_open": 0.55,
+        # TTS 磁盘缓存与重播（2026-12-16）：默认开启、保留 7 天，支持聊天窗重播与设置页清理。
+        "cache": {
+            "enabled": True,
+            "retention_days": 7,
+        },
     },
     "asr": {
         # 便携版默认「直接说话」：VAD 切出语音就转写，不需要先喊唤醒词。
@@ -192,9 +200,15 @@ DEFAULTS: dict[str, Any] = {
         "pause_while_replying": True,
     },
     "tts": {
-        "backend": "gsv", "endpoint": "http://127.0.0.1:9880", "voice_id": "mashiro",
+        # 2026-12-15 用户拍板：公开包默认 TTS 后端为 irodori-v5（OpenAI 兼容服务，
+        # 默认 127.0.0.1:8088）；用户可在设置窗「语音」页切回 gsv（9880）/ irodori
+        # （v4，9881）。三后端默认端口见 host/ui/settings.py 的
+        # TTS_BACKEND_DEFAULT_ENDPOINTS；`style_caption` 仅 v5 使用。
+        "backend": "irodori-v5", "endpoint": "http://127.0.0.1:8088",
+        "voice_id": "mashiro",
         "voices_file": "resources/tts/voices.json", "timeout_s": 120,
         "probe_cache_s": 30, "min_chars": 4,
+        "style_caption": "落ち着いた、ふつうの速さ、中くらいの音量、抑揚はふつう",
     },
     "senses": {
         "enabled": True, "interval_s": 2, "collect_title": True,
@@ -290,6 +304,22 @@ DEFAULTS: dict[str, Any] = {
         "enforce_floor": False,
     },
     "bus": {"host": "127.0.0.1", "port": 38480, "token": "bandoripet-local"},
+    # ---- M6 双端伴游（S8） ----
+    # 默认 enabled=False（不监听端口）；开启后启用 WSS / mDNS / 二维码配对（见 docs/dual-end-design.md）。
+    "companion": {
+        "enabled": False,
+        "host": "0.0.0.0",
+        "port": 38474,
+        "device_name": "MashiroPet Desktop",
+        "mdns": True,
+        "pairing_ttl_s": 120,
+        "max_devices": 1,
+        "tts_routing": "origin",
+        "bpat_format": "stream26",
+        "bpat_chunk_bytes": 32768,
+        "bpat_pace_s": 0.012,
+        "identity_dir": "_data/companion",
+    },
 }
 
 

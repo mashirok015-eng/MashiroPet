@@ -354,6 +354,34 @@ class UiIntegration(Integration):
         self.inbox.put({"k": "assistant_final", "text": body})
         log.info("[ui] 权威终稿提前送聊天窗（%d 字，TTS 之前）", len(body))
 
+    def _notify_tts_message_meta(
+        self,
+        *,
+        text: str,
+        cache_key: str,
+        style_caption: str,
+        speed: float,
+        spoken: bool,
+    ) -> None:
+        """TTS 播完后把可重播元数据推给聊天窗（含主动消息）。"""
+        if not text or not spoken:
+            return
+        self.inbox.put({
+            "k": "tts_message_meta",
+            "text": str(text),
+            "cache_key": str(cache_key or ""),
+            "style_caption": str(style_caption or ""),
+            "speed": float(speed or 1.0),
+            "spoken": True,
+        })
+
+    def _notify_replay_status(self, text: str, *, ok: bool = True) -> None:
+        self.inbox.put({
+            "k": "replay_status",
+            "text": str(text or ""),
+            "ok": bool(ok),
+        })
+
     # -- UI 控制入口（async；由 UiBridge 从 Qt 线程 submit 进来）------------
     async def apply_mute(self, muted: bool) -> dict[str, Any]:
         ev = apply_mute_runtime(self.cfg, self.tts, muted)
@@ -601,14 +629,14 @@ class UiBridge:
         self.app.setApplicationName("BandoriPet")
         self.app.setQuitOnLastWindowClosed(False)          # 关窗最小化到托盘，不退出进程
         # P0（design-ui-console §2.1）：QApplication 创建后立即应用全局主题。
-        # 颜色/尺度唯一真相源 = host/ui/tokens.py；ui.theme=light/dark/system（system 暂按 light）。
+        # 颜色/尺度唯一真相源 = host/ui/tokens.py；ui.theme=light/dark/system。
         # apply_theme 内部异常兜底，绝不影响窗口与业务；这里只记录实际主题便于排查。
         self.theme = "light"
         try:
             self.theme = apply_theme(self.app, cfg)
         except Exception:                                  # noqa: BLE001
             log.warning("[ui] 全局主题应用失败（继续用 Qt 默认样式；不影响业务）", exc_info=True)
-        log.info("[ui] 全局主题：%s（token 唯一源 host/ui/tokens.py；system 暂映射 light）",
+        log.info("[ui] 全局主题：%s（token 唯一源 host/ui/tokens.py；支持 light/dark/system）",
                  self.theme)
 
         self.inbox = Mailbox(maxsize=8192)
@@ -640,6 +668,8 @@ class UiBridge:
         self._memory_dialog: Any = None
         #: 控制台窗（v1.1.0）：非模态单例；关窗只隐藏，下次重新注入当前 assets 再显示。
         self._console_dialog: Any = None
+        #: 手机伴游配对窗（S8）：非模态单例。
+        self._pairing_dialog: Any = None
         #: 记忆库查询的请求序号（防旧结果覆盖新结果；Qt 线程只递增）
         self._memory_req_seq = 0
         self._memory_last_snapshot_req = ""
@@ -682,6 +712,7 @@ class UiBridge:
         self.chat.settings_requested.connect(self.open_settings)
         # 控制台（v1.1.0）：独立非模态窗；预览/恢复都经 asyncio 线程的 Integration。
         self.chat.console_requested.connect(self.open_console)
+        self.chat.replay_requested.connect(self.on_replay_requested)
         # 记忆库 v0 辅助入口（task-7）：托盘「记忆库…」（聊天窗按钮见 progress-S6m 待办：
         # 本轮已试做但因 test_ui_s6 的 UiBridge.run offscreen 用例既有偶发不稳定而回滚，单独复验后再加）。
         self.tray.open_chat_requested.connect(self.on_open_chat)
@@ -776,6 +807,14 @@ class UiBridge:
                 runtime_keys.append("models.active_costume")
                 needs_restart = [key for key in needs_restart
                                  if key != "models.active_costume"]
+        if "ui.theme" in updates:
+            try:
+                self.theme = apply_theme(self.app, self.cfg)
+                runtime_keys.append("ui.theme")
+                needs_restart = [key for key in needs_restart if key != "ui.theme"]
+                log.info("[settings.saved] 运行时主题已切换：theme=%s", self.theme)
+            except Exception:                                      # noqa: BLE001
+                log.warning("[settings.saved] 运行时切换主题失败（重启后生效）", exc_info=True)
         count = int(evidence.get("count", len(updates)))
         log.info("[settings.saved] event=settings.saved count=%d keys=%s "
                  "needs_restart=%s path=%s",
@@ -885,6 +924,53 @@ class UiBridge:
             log.debug("[ui] 控制台关闭：asyncio 线程未运行 → 无需恢复")
             return
         self._submit_coro(self.integration.stop_preview(), "console_stop_preview")
+
+    def open_pairing(self) -> None:
+        """S8：打开手机伴游配对二维码窗（需已启用 companion.enabled）。"""
+        if (self.integration is None or self.loop_thread is None
+                or not getattr(self.loop_thread, "running", False)):
+            self.chat.append_system("双端服务尚未就绪，请稍后再试。")
+            return
+        try:
+            bundle = self.loop_thread.submit(
+                self.integration.get_pairing_bundle(), timeout=5.0,
+            )
+        except Exception as exc:                                   # noqa: BLE001
+            log.warning("[ui.pairing] 获取配对信息失败：%s", exc)
+            self.chat.append_system(f"获取手机配对信息失败：{exc}")
+            return
+        if not bundle or not bundle.get("ok"):
+            reason = str((bundle or {}).get("error") or "未启用 companion.enabled")
+            self.chat.append_system(f"手机伴游未启用或不可用：{reason}")
+            return
+        from host.ui.pairing import open_pairing_dialog
+
+        def _refresh() -> dict[str, Any] | None:
+            if self.integration is None or self.loop_thread is None:
+                return None
+            return self.loop_thread.submit(self.integration.get_pairing_bundle(), timeout=5.0)
+
+        def _revoke() -> None:
+            if self.integration is not None and self.loop_thread is not None:
+                self._submit_coro(self.integration.revoke_companion_devices(), "companion_revoke")
+
+        dlg = self._pairing_dialog
+        if dlg is not None:
+            try:
+                dlg.set_bundle(bundle)
+                self._bring_to_front(dlg, "手机伴游配对（复用）")
+                return
+            except Exception:                                      # noqa: BLE001
+                log.debug("[ui.pairing] 复用配对窗失败（将新建）", exc_info=True)
+        dlg = open_pairing_dialog(
+            bundle,
+            on_refresh=_refresh,
+            on_revoke=_revoke,
+            parent=self.chat,
+            activate=True,
+        )
+        self._pairing_dialog = dlg
+        self._bring_to_front(dlg, "手机伴游配对")
 
     # ------------------------------------------------------------------ #
     # 记忆库（记忆库 v0 / task-7）：非模态只读窗；DB 查询全部经 asyncio 线程
@@ -1335,6 +1421,19 @@ class UiBridge:
             # TTS 开始前就拿到权威终稿 → 立刻校正聊天窗（否则要等语音播完的 turn_done）
             self._finish_stream(str(event.get("text") or ""))
             self._final_text_done = True
+        elif kind == "tts_message_meta":
+            self.chat.attach_replay_meta(
+                str(event.get("text") or ""),
+                cache_key=str(event.get("cache_key") or ""),
+                style_caption=str(event.get("style_caption") or ""),
+                speed=float(event.get("speed") or 1.0),
+                spoken=bool(event.get("spoken", True)),
+            )
+        elif kind == "replay_status":
+            self.chat.set_replay_status(
+                str(event.get("text") or ""),
+                ok=bool(event.get("ok", True)),
+            )
         elif kind == "update_progress":
             self.chat.append_system(str(event.get("text") or ""))
         elif kind == "update_checked":
@@ -1533,6 +1632,13 @@ class UiBridge:
             "interrupt",
         )
         self.chat.append_system("（已请求打断）")
+
+    def on_replay_requested(self, meta: Any) -> None:
+        if not self._ui_ready():
+            self.chat.append_system("还在启动中，稍等一下再重播…")
+            return
+        payload = dict(meta) if isinstance(meta, dict) else {"text": str(meta or "")}
+        self._submit_coro(self.integration.replay_tts(payload), "replay_tts")
 
     def on_chat_hidden(self) -> None:
         log.info("[ui] 聊天窗关闭 → 最小化到托盘（进程继续；托盘菜单可再打开）")
