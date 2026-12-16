@@ -54,6 +54,7 @@ log = logging.getLogger("proactive.rules")
 __all__ = [
     "BUILTIN_RULES", "BUILTIN_RULE_IDS", "Rule", "RuleError",
     "GREETING_KINDS", "greeting_kind", "is_greeting_rule",
+    "PROACTIVE_KIND_EMOTIONS", "emotion_for_cue",
     "load_rules", "parse_rules", "parse_hhmm", "format_hhmm",
     "in_time_window", "window_text",
 ]
@@ -77,7 +78,7 @@ MAX_PER_SESSION = 24
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
-#: 内置 5 条（与 ``resources/proactive/rules.json`` 内容一致；资源文件缺失/损坏时兜底）
+#: 内置 7 条（与 ``resources/proactive/rules.json`` 内容一致；资源文件缺失/损坏时兜底）
 BUILTIN_RULES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "morning", "kind": "morning",
@@ -138,6 +139,57 @@ BUILTIN_RULES: Tuple[Dict[str, Any], ...] = (
 )
 BUILTIN_RULE_IDS: Tuple[str, ...] = (
     "morning", "water", "sedentary", "late_night", "bedtime", "startup", "return")
+
+
+#: 主动规则 kind → 基础情绪兜底映射（与 ``host/brain/emotion.py::EMOTIONS`` 对齐，不耦合 ``host/voice/``）。
+#: Batch 2 接入 ``host/integrate.py::_run_proactive`` 时：先跑 ``infer_emotion_or_none(text, actions)``；
+#: 若返回空 ``{}``（无动作标签且未命中情绪关键词），再用 ``emotion_for_cue(cue)`` 取兜底情绪，
+#: 经 ``behavior_for(name)`` + ``refine_for_display(..., available_expressions=...)`` 驱动 ``pet.emotion``
+#: 与 V5 ``style_caption_for_emotion``（同时保留按文本补问句/感叹语气的能力）。
+PROACTIVE_KIND_EMOTIONS: Dict[str, str] = {
+    "morning": "soft",
+    "startup": "soft",
+    "return": "soft",
+    "water": "soft",
+    "sedentary": "soft",
+    "late_night": "concerned",
+    "bedtime": "tired",
+}
+
+
+def emotion_for_cue(cue_or_kind: Any, *, default: str = "soft") -> str:
+    """将主动触发（``ProactiveCue`` / ``Rule`` / ``kind`` 字符串）映射为 ``EMOTIONS`` 内的兜底情绪。
+
+    设计边界：本函数只做纯数据映射，不导入 ``host/voice/`` 或 ``host/brain/``。
+    * 已知内置 kind：``morning/startup/return/water/sedentary -> "soft"``、
+      ``late_night -> "concerned"``、``bedtime -> "tired"``；
+    * 非空未知 kind（如用户自定义规则）→ 回落 ``default``（默认 ``"soft"``）；
+    * ``None`` 或空串 → 返回 ``""``（交由调用方继续按空情绪处理）。
+
+    Batch 2 接入示例（``host/integrate.py::_run_proactive``）::
+
+        behavior = infer_emotion_or_none(text, [action] if action else [])
+        if not behavior:
+            fallback_name = emotion_for_cue(cue)
+            if fallback_name:
+                behavior = behavior_for(fallback_name)
+        if behavior:
+            emotion = refine_for_display(
+                behavior, [action] if action else [],
+                available_expressions=...,
+            )
+    """
+    if cue_or_kind is None:
+        return ""
+    if isinstance(cue_or_kind, str):
+        key = cue_or_kind.strip().lower()
+    else:
+        key = str(
+            getattr(cue_or_kind, "kind", "") or getattr(cue_or_kind, "rule_id", "") or ""
+        ).strip().lower()
+    if not key:
+        return ""
+    return PROACTIVE_KIND_EMOTIONS.get(key, str(default or "").strip().lower())
 
 
 def greeting_kind(rule: Rule) -> Optional[str]:
@@ -373,20 +425,20 @@ def load_rules(path: str | Path = DEFAULT_RULES_FILE) -> List[Rule]:
     """加载规则文件；文件缺失/JSON 坏/全非法 → ``BUILTIN_RULES`` 兜底（记 error）。"""
     target = _resolve_path(path)
     if not target.exists():
-        log.error("[proactive] 规则文件不存在：%s → 使用内置 5 条兜底", target)
+        log.error("[proactive] 规则文件不存在：%s → 使用内置 7 条兜底", target)
         return parse_rules(list(BUILTIN_RULES))
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except Exception as exc:                                     # noqa: BLE001
-        log.error("[proactive] 规则文件解析失败（%s）：%s → 使用内置 5 条兜底", target, exc)
+        log.error("[proactive] 规则文件解析失败（%s）：%s → 使用内置 7 条兜底", target, exc)
         return parse_rules(list(BUILTIN_RULES))
     try:
         rules = parse_rules(data)
     except RuleError as exc:
-        log.error("[proactive] 规则结构非法（%s）→ 使用内置 5 条兜底", exc)
+        log.error("[proactive] 规则结构非法（%s）→ 使用内置 7 条兜底", exc)
         return parse_rules(list(BUILTIN_RULES))
     if not rules:
-        log.error("[proactive] 规则文件里没有一条合法规则 → 使用内置 5 条兜底")
+        log.error("[proactive] 规则文件里没有一条合法规则 → 使用内置 7 条兜底")
         return parse_rules(list(BUILTIN_RULES))
     ids = [rule.id for rule in rules]
     log.info("[proactive] 规则已加载：%d 条（%s）", len(rules), "、".join(ids))

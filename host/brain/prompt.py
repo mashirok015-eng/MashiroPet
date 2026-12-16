@@ -230,6 +230,6 @@ def build_system_prompt(
 
 
 def strip_persona_noise(text: str) -> str:
-    """只给自证/调试用：看人设里有没有被污染的字眼（慌张/结巴等，S4 严禁加回）。"""
-    banned = ("容易慌", "紧张得", "结巴", "语速变快", "自己先慌")
+    """只给自证/调试用：看人设里有没有被污染的字眼（慌张描写等，S4 严禁加回）。"""
+    banned = ("容易慌", "紧张得", "语速变快", "自己先慌")
     return "\n".join(b for b in banned if re.search(b, str(text or "")))

@@ -515,14 +515,17 @@ class MemoryExtractor:
         *,
         source_message_id: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """落库一次抽取结果：outdated 删旧（带审计）+ memories 新增（过黑名单）+ 关系增量。
+        """落库一次抽取结果：outdated 删旧（带审计）+ memories 新增（过黑名单+带审计）+ 关系增量。
 
         * ``outdated``：按 content **全库**查（P0-5；旧实现只看 ``list_memories(limit=100)``，
           库上限 300 时低重要度旧句永远删不到），删除统一走
           :meth:`MemoryDB.delete_character_memory`（``source="extractor"``，审计落
           ``_data/memory-audit.jsonl``），不再用无审计的 ``delete_memory``。
         * ``memories``：复用 :func:`librarian.validate_memory_fields`（P1-7b，单一实现：
-          长度/kind/scope/注入黑名单），被拒条目计入 ``rejected``、**不静默入库**。
+          长度/kind/scope/注入黑名单），被拒条目计入 ``rejected``、**不静默入库**；
+          入库统一走 :meth:`MemoryDB.add_character_memory`（``source="extractor"``）落审计，
+          重复内容计入 ``skipped``（不重复落库/不写多余审计）；``trim_memories`` 淘汰同步落
+          ``op="trim"`` 审计。
         """
         key = self.user_key
         deleted = 0
@@ -551,6 +554,7 @@ class MemoryExtractor:
 
         added = 0
         rejected = 0
+        skipped = 0
         for item in parsed.get("memories") or ():
             scope = "global" if str(item.get("scope") or "").strip().lower() == "user" else "character"
             checked = validate_memory_fields(
@@ -565,16 +569,40 @@ class MemoryExtractor:
                 log.info("抽取记忆被校验拒绝：%s", "；".join(checked.get("errors") or [])[:160])
                 continue
             values = checked["values"]
-            owner = "__global__" if scope == "global" else character
-            if self.db.add_memory(
-                owner,
-                key,
-                str(values.get("kind") or "note"),
-                str(values.get("content") or ""),
-                int(values.get("importance") or 60),
-                source_message_id=source_message_id,
-            ):
-                added += 1
+            kind_val = str(values.get("kind") or "note")
+            content_val = str(values.get("content") or "")
+            imp_val = int(values.get("importance") or 60)
+            if hasattr(self.db, "add_character_memory"):
+                res = self.db.add_character_memory(
+                    character,
+                    key,
+                    kind=kind_val,
+                    content=content_val,
+                    importance=imp_val,
+                    scope=scope,
+                    source_message_id=source_message_id,
+                    source="extractor",
+                    trace="extractor.add",
+                    note="长期记忆抽取新增",
+                )
+                if res.get("ok"):
+                    added += 1
+                else:
+                    skipped += 1
+                    log.debug("抽取记忆未入库（%s）：reason=%s", scope, res.get("error") or "unknown")
+            else:
+                owner = "__global__" if scope == "global" else character
+                if self.db.add_memory(
+                    owner,
+                    key,
+                    kind_val,
+                    content_val,
+                    imp_val,
+                    source_message_id=source_message_id,
+                ):
+                    added += 1
+                else:
+                    skipped += 1
 
         rel = parsed.get("relationship") or {}
         if rel:
@@ -595,7 +623,7 @@ class MemoryExtractor:
             cap = int(self.cfg.get("memory.max_memories", 300) or 300)
         self.db.trim_memories(character, key, keep=cap)
         self.db.trim_memories("__global__", key, keep=cap)
-        return {"added": added, "deleted": deleted, "rejected": rejected}
+        return {"added": added, "deleted": deleted, "rejected": rejected, "skipped": skipped}
 
     # -- 兜底 ---------------------------------------------------------------
     def _fallback(self, character: str, user_text: str, result: Dict[str, Any]) -> None:

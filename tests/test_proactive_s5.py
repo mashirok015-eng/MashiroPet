@@ -7,7 +7,7 @@
 
 覆盖设计 ``docs/design-M4-senses-proactive.md`` §4/§5/§6 与 ``docs/TASKS.md`` S5 验收 2–8：
 
-* 规则文件校验（内置 5 条 + 坏规则逐条跳过 + 坏文件兜底）；
+* 规则文件校验（内置 7 条 + 坏规则逐条跳过 + 坏文件兜底）；
 * 冷却 / 每日上限 / 规则上限 / 静默时段（late_night 例外）/ 用户 3 分钟内交互抑制 / 说话中抑制；
 * ``NO_SPEAK`` 不耗冷却 + 同一规则连续 3 次 → 冷却 30 分钟；
 * 生成上下文 ``≤1200 字``、解析 1–2 句 + 0–1 动作、失败/隐私命中 → 预置文案；
@@ -146,10 +146,10 @@ def fake_cue(rule_id: str = "late_night", kind: str = "late_night",
 # 1. 规则加载 / 校验
 # --------------------------------------------------------------------------- #
 def test_load_real_rules_file() -> None:
-    """真实 resources/proactive/rules.json：内置 5 条 + 关键字段。"""
+    """真实 resources/proactive/rules.json：内置 7 条 + 关键字段。"""
     rules = load_rules(RULES_FILE)
     assert [rule.id for rule in rules] == list(BUILTIN_RULE_IDS), \
-        "规则 id/顺序应与内置 5 条一致：%r" % [r.id for r in rules]
+        "规则 id/顺序应与内置 7 条一致：%r" % [r.id for r in rules]
     by_id = {rule.id: rule for rule in rules}
     assert by_id["morning"].days == (0, 1, 2, 3, 4), "morning 应只工作日"
     assert by_id["morning"].daily == 1
@@ -184,7 +184,7 @@ def test_rule_validation_skips_bad_entries() -> None:
 
 
 def test_rules_fallback_builtin() -> None:
-    """规则文件缺失 / JSON 坏 / 空列表 → 内置 5 条兜底（M4 不会因配置坏而哑掉）。"""
+    """规则文件缺失 / JSON 坏 / 空列表 → 内置 7 条兜底（M4 不会因配置坏而哑掉）。"""
     tmp = scratch("fallback")
     assert [r.id for r in load_rules(tmp / "missing.json")] == list(BUILTIN_RULE_IDS)
     broken = tmp / "broken.json"
@@ -1198,6 +1198,134 @@ def test_host_persona_snippet_is_richer_than_160() -> None:
     assert "【人设片段】" in system, system
     assert len(system.split("【人设片段】", 1)[1]) > 160, system
     assert stats["chars"] <= 1200, stats
+
+
+def test_emotion_for_cue_all_rules_and_style_caption() -> None:
+    """主动情绪兜底映射：覆盖全部 7 条规则、合法 EMOTIONS、未知回落、与 V5 style_caption 联动。"""
+    from host.brain.emotion import EMOTIONS
+    from host.proactive.rules import PROACTIVE_KIND_EMOTIONS, emotion_for_cue
+    from host.voice.style_caption import DEFAULT_V5_STYLE, style_caption_for_emotion
+
+    rules = load_rules(RULES_FILE)
+    expected = {
+        "morning": "soft",
+        "startup": "soft",
+        "return": "soft",
+        "water": "soft",
+        "sedentary": "soft",
+        "late_night": "concerned",
+        "bedtime": "tired",
+    }
+    assert set(PROACTIVE_KIND_EMOTIONS) == set(expected)
+    for rule in rules:
+        emo_from_rule = emotion_for_cue(rule)
+        cue = fake_cue(rule.id, rule.kind, tone=rule.tone, urgency=rule.urgency)
+        emo_from_cue = emotion_for_cue(cue)
+        assert emo_from_rule == expected[rule.id], (rule.id, emo_from_rule)
+        assert emo_from_cue == emo_from_rule
+        assert emo_from_cue in EMOTIONS
+    # 字符串入参（大小写无关）+ 未知 kind 回落 + None/空串
+    assert emotion_for_cue("LATE_NIGHT") == "concerned"
+    assert emotion_for_cue("custom_care") == "soft"
+    assert emotion_for_cue("custom_care", default="") == ""
+    assert emotion_for_cue("") == ""
+    assert emotion_for_cue(None) == ""
+    # 与 V5 style_caption 联动：即使原文本未命中情绪关键词，也能保留情绪词 + 问句升调
+    late_emo = emotion_for_cue(fake_cue("late_night", "late_night"))
+    caption = style_caption_for_emotion(late_emo, "", text="……都这个点了，早点休息好不好？")
+    assert caption != DEFAULT_V5_STYLE
+    assert "心配そうな" in caption and "語尾を上げて" in caption, caption
+
+
+def test_parse_reply_trailing_fragment_and_stage_cleaning() -> None:
+    """_parse_reply 对齐尾部半截标签/星号/【旁白】清洗；_assemble_user 空弹性段不留孤立段头。"""
+    assert ProactiveGenerator._parse_reply("你好[smi") == ("你好", "")
+    assert ProactiveGenerator._parse_reply("你好[smile]呀[th") == ("你好呀", "smile")
+    assert ProactiveGenerator._parse_reply("「还忙吗[ab」") == ("还忙吗", "")
+    assert ProactiveGenerator._parse_reply("*轻轻叹气* ……记得喝水哦。[smile]") == (
+        "……记得喝水哦。", "smile"
+    )
+    assert ProactiveGenerator._parse_reply("【旁白】……早点休息吧。[微笑]") == (
+        "……早点休息吧。", ""
+    )
+    assert ProactiveGenerator._parse_reply("[smi") == ("", "")
+    assert ProactiveGenerator._parse_reply("*叹气*") == ("", "")
+
+    # 空段与被预算挤空的弹性段不留孤立段头
+    gen = ProactiveGenerator(FakeLLM("嗯。"), cfg_at(scratch("no-orphan")), max_context_chars=260)
+    cue = fake_cue("water", "water")
+    cue.snapshot = {"state": "coding"}
+    messages, stats = gen.build_messages(
+        cue, "当前：写代码", recent="", relationship="", scene_block=""
+    )
+    user_lines = messages[1]["content"].splitlines()
+    for orphan in ("【情境】", "【最近】", "【关系】", "【在意】", "【此刻】"):
+        assert orphan not in user_lines, "不应残留孤立段头 %s：%r" % (orphan, user_lines)
+    assert stats["chars"] <= 260
+
+
+def test_proactive_loop_zero_token_when_skipped() -> None:
+    """计数 FakeLLM：本地闸门连续跳过 N 次 tick 时 0 次调 LLM；仅命中 1 次时调用 1 次。"""
+    tmp = scratch("zero-token-loop")
+    inst = _make_capture_integration(tmp)
+    _attach_real_brain(inst, tmp)
+    inst._stop = asyncio.Event()
+    inst._tts_enabled = False
+    inst._tts_ready = False
+
+    cal = FakeCalendar(datetime(2026, 11, 19, 15, 0))
+    rule = make_rule(when={"states": ["coding"], "min_duration_min": 45}, interval_min=30, daily=3)
+    scheduler = Scheduler([rule], inst.cfg, clock=cal)
+    fake_llm = FakeLLM("……写一会儿代码了，记得喝口水哦。")
+    gen = ProactiveGenerator(fake_llm, inst.cfg, character=inst.character, display_name="仓田真白")
+    inst.proactive = scheduler
+    inst.proactive_gen = gen
+
+    tick_idx = 0
+    # 前 4 tick 不足 45min、第 5 tick 在说话中（跳过），第 6 tick 才满足条件命中
+    tick_inputs = [
+        (snap("coding", 5.0), False, 9999.0),
+        (snap("coding", 15.0), False, 9999.0),
+        (snap("coding", 25.0), False, 9999.0),
+        (snap("coding", 35.0), False, 9999.0),
+        (snap("coding", 45.0), True, 9999.0),
+        (snap("coding", 45.0), False, 9999.0),
+    ]
+    observed_calls: List[int] = []
+
+    class StepSenses:
+        def snapshot(self) -> Dict[str, Any]:
+            idx = min(tick_idx, len(tick_inputs) - 1)
+            return dict(tick_inputs[idx][0])
+
+        def state_block(self, *, extra: str = "") -> str:
+            return "当前：写代码｜连续活跃 45 分钟"
+
+        def scene_block(self) -> str:
+            return "时段：下午（15:00）\n现在：正在写代码"
+
+    inst.senses = StepSenses()
+    inst._is_busy = lambda include_turn=True: tick_inputs[min(tick_idx, len(tick_inputs) - 1)][1]
+    inst._interaction_age_s = lambda: tick_inputs[min(tick_idx, len(tick_inputs) - 1)][2]
+
+    async def fast_sleep(_seconds: float) -> None:
+        nonlocal tick_idx
+        observed_calls.append(len(fake_llm.calls))
+        tick_idx += 1
+        cal.advance(1)
+        if tick_idx >= len(tick_inputs):
+            inst._stop.set()
+        await asyncio.sleep(0)
+
+    inst._sleep_or_stop = fast_sleep  # type: ignore[assignment]
+
+    async def scenario() -> None:
+        await asyncio.wait_for(inst._proactive_loop(), timeout=2.0)
+
+    asyncio.run(scenario())
+    assert observed_calls[:-1] == [0, 0, 0, 0, 0], "前 5 次跳过 tick 必须 0 次调 LLM：%r" % observed_calls
+    assert observed_calls[-1] == 1, "命中 1 次 tick 应恰好调 1 次 LLM：%r" % observed_calls
+    assert len(fake_llm.calls) == 1
 
 
 # --------------------------------------------------------------------------- #

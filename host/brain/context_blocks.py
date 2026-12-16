@@ -58,7 +58,9 @@ TITLE_NOW = "现在"
 TITLE_SUMMARY = "之前发生过什么"
 TITLE_REFERENCE = "刚查到的资料"
 
-DEFAULT_WINDOW_BUDGET = 1200
+#: 历史窗口默认 token 预算（从 1200 放宽到 4000，减少短窗口对正常对话的提前成块淘汰；
+#: 0 = 关闭小窗口预截断；运行时可在 config.json 的 brain.history_token_budget 设为 8000 或 0）。
+DEFAULT_WINDOW_BUDGET = 4000
 #: 单轮输入总预算（system + 历史 + 动态块）。真白人设 A+soul≈9,053 字 ≈ 4.3k tok，
 #: 再留 ~1.2k 历史 + 动态块，默认 8,000 够用且不挤爆常见 32k 上下文模型。
 #: 0 / 负数 = 不启用总预算（只做历史窗口，向后兼容）。
@@ -558,7 +560,7 @@ def assemble(
             history_tokens=current_tokens,
             window_budget=window_budget,
             total_budget=cap,
-            system_tokens=base_system_tokens,
+            system_tokens=fixed_tokens,
             dynamic_tokens=0,
             dynamic_dropped=dynamic_dropped,
             degrade_reason=reason,
@@ -569,7 +571,7 @@ def assemble(
         )
 
     # ---- 固定部分放得下（但当前输入可能自己就超限）：正常裁剪 --------------
-    reasons: List[str] = [win.reason] if win.reason else []
+    reasons: List[str] = []
     kept_pool = list(pool)
     keep_recent = min(HISTORY_FLOOR, len(kept_pool) + (1 if current_message else 0))
     pool_keep = max(0, keep_recent - (1 if current_message else 0))
@@ -641,6 +643,11 @@ def assemble(
     elif win.floor_conflict:
         log.info("总预算内让步：%s", win.reason)
 
+    # 32k 窗口模式下若最终总预算完全装得下（est <= hard_limit），小窗口撞到 HISTORY_FLOOR
+    # 只是正常让步，不作为降级失败标为 degraded；context_window_tokens=0 旧模式或总预算仍超限时保留。
+    if win.floor_conflict and (window <= 0 or hard_limit <= 0 or est > hard_limit):
+        reasons.insert(0, win.reason)
+
     dyn_text = blocks_as_text(dynamic_blocks)
     messages = [{"role": "system", "content": system_text}]
     messages.extend(kept_history)
@@ -676,7 +683,7 @@ def assemble(
         history_tokens=history_tokens,
         window_budget=window_budget,
         total_budget=cap,
-        system_tokens=base_system_tokens,
+        system_tokens=fixed_tokens,
         dynamic_tokens=dynamic_tokens,
         dynamic_dropped=dynamic_dropped,
         degrade_reason="; ".join(reasons),

@@ -193,11 +193,45 @@ def _noop_loop():
                            "stop": lambda s: None})()
 
 
+def _load_test_manifest():
+    from pet.modelinfo import ModelManifest, costume_has_model, load_manifest
+    from shared.config import ConfigManager
+
+    candidates: list[str] = ["resources/models_patched"]
+    try:
+        configured = str(ConfigManager().get("models.models_dir", "") or "").strip()
+        if configured:
+            candidates.append(configured)
+    except Exception:                                  # noqa: BLE001
+        pass
+    candidates.append("resources/models")
+
+    for models_dir in candidates:
+        if costume_has_model("mashiro", "casual_winter-2023", models_dir):
+            return load_manifest("mashiro", "casual_winter-2023", models_dir)
+
+    return ModelManifest(
+        character="mashiro",
+        costume="casual_winter-2023",
+        model_path="resources/models_patched/mashiro/casual_winter-2023/model.json",
+        model_format="moc",
+        motion_names=(
+            "angry01", "bye01", "cry01", "idle01", "kandou01", "kime01",
+            "nf01", "nf03", "sad01", "smile01", "smile02", "smile03",
+            "surprised01", "thinking01", "uziuzi01",
+        ),
+        expression_names=(
+            "angry01", "cry01", "default", "idle01", "kime01", "sad01",
+            "serious01", "smile01", "smile02", "smile03", "surprised01",
+        ),
+        hit_areas=("body", "head"),
+    )
+
+
 def _setup(*, scale: float):
     from pet.bridge import PetBridge
-    from pet.modelinfo import load_manifest
 
-    manifest = load_manifest("mashiro", "casual_winter-2023", "D:/mashiro dsh/dig/models")
+    manifest = _load_test_manifest()
     renderer = _FakeRenderer()
     window = _FakeWindow(renderer, scale=scale)
     bridge = PetBridge(

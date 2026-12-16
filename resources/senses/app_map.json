@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_comment": "M4 感知分类映射（D-049）。exe 名一律小写比较；title_keywords 区分大小写原样包含匹配。只用于本地分类，不进 LLM。",
+  "_comment": "M4 感知分类映射（D-049）。exe 名一律小写比较；title_keywords 不区分大小写包含匹配。只用于本地分类，不进 LLM。",
   "idle": {
     "idle_after_s": 300,
     "away_after_s": 900

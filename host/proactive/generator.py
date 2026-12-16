@@ -58,7 +58,13 @@ DEFAULT_TOPICS_FILE = "resources/proactive/topics.json"
 TOPICS_MAX_CHARS = 80
 
 _ACTION_RE = re.compile(r"\[\s*([A-Za-z_][A-Za-z0-9_]{0,31})\s*\]")
-_STAGE_RE = re.compile(r"[（(][^）)]{0,40}[）)]")
+_STAGE_RE = re.compile(
+    r"[（(][^（）()]{0,60}[）)]"
+    r"|\*[^*\n]{0,40}\*"
+    r"|【[^【】]{1,20}】"
+)
+_SQUARE_RE = re.compile(r"\[[^\[\]\n]{1,24}\]")
+_TAIL_TAG_FRAGMENT_RE = re.compile(r"\[[A-Za-z0-9_.\-]*[ \t\r\n]*$")
 _SENTENCE_END_RE = re.compile(r"[。！？!?…]+")
 _QUOTES = "\"'“”‘’「」『』『』"
 _NO_SPEAK_RE = re.compile(r"^[\s\-—_:：\"'“”‘’「」]*NO[_ ]?SPEAK[\s。.!！?？~～]*$", re.I)
@@ -475,7 +481,7 @@ class ProactiveGenerator:
         """按预算拼 user 内容：不够时优先缩最长的弹性段（最近 > 关系 > 此刻）。"""
         items = [[label, text, cap] for label, text, cap in sections]
         def _total() -> int:
-            return sum(len(label) + len(text) + 1 for label, text, _cap in items)
+            return sum(len(label) + len(text) + 1 for label, text, _cap in items if text)
         while _total() > budget:
             flexible = [item for item in items if item[0] in (
                 "【最近】", "【关系】", "【此刻】", "【情境】", "【在意】")]
@@ -494,8 +500,11 @@ class ProactiveGenerator:
             target[1] = target[1][:new_len]
             if len(target[1]) <= 8:
                 target[1] = ""
-        return "\n".join(("%s%s" % (label, text)).rstrip("：") if text else label
-                         for label, text, _cap in items)
+        return "\n".join(
+            ("%s%s" % (label, text)).rstrip("：")
+            for label, text, _cap in items
+            if text
+        )
 
     def _cue_hint(self, cue: ProactiveCueLike) -> str:
         urgency_text = {"high": "重要", "normal": "自然", "low": "轻"}.get(
@@ -647,17 +656,21 @@ class ProactiveGenerator:
         # 动作标签（最多 1 个；白名单外丢弃）
         raw_actions = _ACTION_RE.findall(text)
         text = _ACTION_RE.sub("", text)
+        # 对齐 brain/postprocess.clean_reply：清残留中文/编造方括号标签与尾部未闭合 [tag
+        text = _SQUARE_RE.sub("", text)
+        text = _TAIL_TAG_FRAGMENT_RE.sub("", text)
         action = ""
         allowed = [str(x) for x in (allowed_actions or []) if str(x)]
         for tag in raw_actions:
             if not allowed or tag in allowed:
                 action = tag
                 break
-        # 去掉括号动作描写（模型常写成「（她叹了口气）……」；人设要求只说话）
+        # 去掉括号/星号/【】旁白描写（模型常写成「（她叹了口气）……」或「*叹气*」）
         text = _STAGE_RE.sub("", text)
         # 去掉说话人前缀（「真白：」）与引号
         text = re.sub(r"^\s*[\w\u4e00-\u9fff]{1,12}\s*[:：]\s*", "", text)
         text = _collapse(text).strip(_QUOTES + " ")
+        text = _TAIL_TAG_FRAGMENT_RE.sub("", text)
         text = _collapse(text)
         if not text or text.upper().strip(" .。!！") == "NO_SPEAK":
             return "", ""
@@ -667,6 +680,7 @@ class ProactiveGenerator:
             text = text[: ends[1].end()]
         if len(text) > MAX_LINE_CHARS:
             text = text[: MAX_LINE_CHARS - 1] + "…"
+        text = _TAIL_TAG_FRAGMENT_RE.sub("", text)
         return text.strip(), action
 
     @staticmethod

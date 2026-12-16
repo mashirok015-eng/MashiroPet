@@ -13,10 +13,10 @@
    ``enforce_floor=true`` 时三值默认 100，并由 ``floors`` 施加下限保护。
    配置见 ``relationship.*``；:func:`baseline_from_config` / :func:`apply_floor` 是本层纯函数，
    真值写入与持久化在 :mod:`host.memory.db`（``ensure_relationship_baseline`` / ``floors``）。
-4. **动作 → mood（9 mood 枚举，旧首脑第十七轮 2026-11-24 定稿）**：:func:`mood_from_actions`
-   从 actions 末尾往前扫，返回**最后一个可映射动作**的 mood（映射不到 → ``""``）；映射目标
-   是已有的 9 个 mood（与 ``mood_events``/UI 分档标签对齐），**不新增 mood 枚举**，
-   13 情绪展示层（``host.brain.emotion``）完全不动。
+4. **动作 → mood（13 个 MOOD_LABELS 中的 9 种动作目标 mood，旧首脑第十七轮 2026-11-24 定稿）**：
+   :func:`mood_from_actions` 从 actions 末尾往前扫，返回**最后一个可映射动作**的 mood（映射不到 → ``""``）；
+   映射目标属于已有的 13 个 ``MOOD_LABELS``（动作表仅映射到其中 9 种，与 ``mood_events``/UI 分档标签对齐），
+   **不新增 mood 枚举**，13 情绪展示层（``host.brain.emotion``）完全不动。
 
 注入格式（块标题由 :mod:`host.brain.context_blocks` 给，这里只给正文）
 --------------------------------------------------------------------
@@ -101,9 +101,9 @@ _DISTRESS_TERMS = ("难过", "伤心", "痛苦", "害怕", "焦虑", "压力", "
 _NEGATIVE_DIRECT_TERMS = ("讨厌你", "烦死你", "闭嘴", "滚", "笨蛋", "没用", "失望", "生气了")
 _APOLOGY_TERMS = ("对不起", "抱歉", "不好意思", "我错了")
 
-#: 原版 ``relationship_memory.py:141-160`` 的 **9 mood / 18 动作**映射（旧首脑第十七轮核校：
-#: 不是 13 情绪；逐字照抄）。取值规则：从 actions 末尾往前扫，**最后一个可映射的动作生效**；
-#: 一个都映射不上 → ``""``（不是 ``calm``）。
+#: 原版 ``relationship_memory.py:141-160`` 的 **9 种动作目标 mood / 18 动作**映射（旧首脑第十七轮核校：
+#: ``MOOD_LABELS`` 共 13 个，此处仅列出动作可映射到的 9 种；逐字照抄）。取值规则：从 actions 末尾往前扫，
+#: **最后一个可映射的动作生效**；一个都映射不上 → ``""``（不是 ``calm``）。
 _ACTION_MOOD = {
     "smile": "happy", "wink": "happy",
     "gattsu": "excited", "jaan": "excited",
@@ -117,8 +117,8 @@ _ACTION_MOOD = {
     "sleep": "tired",
 }
 
-#: **我们模型独有动作组** → 上面 9 个 mood 的补映射（旧首脑第十七轮给的口径；
-#: **不新增 mood 枚举**，13 情绪展示层不动）。原版没有的组才放这里：
+#: **我们模型独有动作组** → 上面 9 种动作目标 mood 的补映射（旧首脑第十七轮给的口径；
+#: **不新增 mood 枚举**，``MOOD_LABELS`` 维持 13 个，13 情绪展示层不动）。原版没有的组才放这里：
 #: * ``kime``（决め颜）：旧首脑倾向 soft/excited，先按 **soft** 实现（可调，progress-S4 有记）；
 #: * ``uziuzi``（含 uziuzi01–04：不安/害羞/伤心扭捏）→ ``thoughtful``；
 #: * 方向变体 ``nf_left/nf_right/nnf_left/nnf_right`` → ``thoughtful``（与 nf/nnf 同族）；
@@ -266,7 +266,8 @@ def _action_mood_candidates(action: Any) -> Tuple[str, ...]:
 def mood_from_actions(actions: Sequence[str]) -> str:
     """动作 → mood（照原版 ``_mood_from_actions`` 语义：**从末尾往前扫，最后一个可映射的生效**）。
 
-    * 只用已有 **9 个 mood**（happy/excited/soft/sad/annoyed/thoughtful/shy/surprised/tired），
+    * 只映射为 ``MOOD_LABELS``（共 13 个）中的 9 种动作目标 mood
+      （happy/excited/soft/sad/annoyed/thoughtful/shy/surprised/tired），
       **不新增枚举**；13 情绪展示层（``host.brain.emotion``）不动；
     * 我们组名已补映射：``kime→soft``、``uziuzi(01–04)→thoughtful``、``nf/nnf 方向变体→thoughtful``；
     * 无匹配 / 空列表 → 返回 ``""``（原版空串；兜底由 ``analyze_interaction`` 的文本规则决定）。

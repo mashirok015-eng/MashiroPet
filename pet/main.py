@@ -144,7 +144,8 @@ def build_bridge(args: argparse.Namespace) -> tuple[PetBridge, str]:
     widget = getattr(renderer, "widget", None)
     if widget is not None and hasattr(widget, "set_lip_sync_max_open"):
         try:
-            lip_max_open = float(cfg.get("voice.lip_max_open", 0.55) or 0.55)
+            raw_max_open = ConfigManager().get("voice.lip_max_open", 0.55)
+            lip_max_open = float(0.55 if raw_max_open is None or raw_max_open == "" else raw_max_open)
             widget.set_lip_sync_max_open(lip_max_open)
             log.info("口型上限 lip_max_open=%.2f（voice.lip_max_open）", lip_max_open)
         except Exception:                              # noqa: BLE001

@@ -795,7 +795,7 @@ def test_config_prompt_budget_defaults_backward_compatible() -> None:
     path.write_text(json.dumps({"brain": {"history_limit": 40}}, ensure_ascii=False), encoding="utf-8")
     try:
         cfg = ConfigManager(path)
-        assert cfg.get("brain.history_token_budget") == 1200
+        assert cfg.get("brain.history_token_budget") == 8000
         assert cfg.get("brain.prompt_total_budget") == 0          # 2026-12-08 起默认不封顶（窗口决定）
         assert cfg.get("persona.max_chars") == 12000
         assert cfg.get("persona.user_info_max_chars") == 2000
@@ -892,6 +892,105 @@ def test_prompt_total_budget_floor_conflict_logged() -> None:
         assert any("history_floor" in m and "保底" in m for m in handler.messages), handler.messages
     finally:
         logger.removeHandler(handler)
+
+
+def test_system_prompt_cache_invalidates_on_custom_enabled() -> None:
+    """运行期切换 ``persona.llm_custom_system_prompt_enabled`` 时 system 缓存必须失效。"""
+    tmp = scratch("sys-cache")
+    runner = _runner(tmp)
+    try:
+        runner.cfg.set("persona.llm_custom_system_prompt", "专属关系指令", save=False)
+        runner.cfg.set("persona.llm_custom_system_prompt_enabled", True, save=False)
+        first = runner.system_prompt()
+        assert "【最高优先级用户自定义系统指令】" in first.text
+
+        runner.cfg.set("persona.llm_custom_system_prompt_enabled", False, save=False)
+        second = runner.system_prompt()
+        assert second is not first
+        assert "【最高优先级用户自定义系统指令】" not in second.text
+
+        runner.cfg.set("persona.llm_custom_system_prompt_enabled", True, save=False)
+        third = runner.system_prompt()
+        assert third is not second
+        assert "【最高优先级用户自定义系统指令】" in third.text
+    finally:
+        runner.db.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_prompt_all_nine_sections_and_prompt_json_common_rules() -> None:
+    """九段全启用顺序正确，且 ``resources/prompt.json`` 的 ``common_rules`` 含禁括号规则。"""
+    from host.brain.actions import load_prompt_json
+
+    pdata = load_prompt_json()
+    assert isinstance(pdata, dict) and pdata.get("common_rules")
+    rules = prompt_mod.resolve_common_rules(pdata)
+    assert "绝对严禁使用" in rules and "（）" in rules
+
+    vocab = build_vocabulary(
+        character_id="mashiro",
+        ready_payload={"model_format": "moc3", "motion_names": ["mtn_smile01_C"]},
+        prompt_data=pdata,
+    )
+    tmp = scratch("nine-sec")
+    try:
+        cfg = cfg_at(tmp)
+        cfg.set("persona.user_name", "测试用户", save=False)
+        cfg.set("persona.llm_custom_system_prompt_enabled", True, save=False)
+        cfg.set("persona.llm_custom_system_prompt", "高优自定义", save=False)
+        cfg.set("persona.pov_mode", "custom", save=False)
+        cfg.set("persona.pov_custom_prompt", "视角补全", save=False)
+
+        built = prompt_mod.build_system_prompt(
+            character="mashiro",
+            persona_text="人设正文\n",
+            vocab=vocab,
+            cfg=cfg,
+            display_name="仓田真白",
+            event_context="今天是Live前夜",
+            outfit_context="当前服装：舞台礼服",
+            prompt_data=pdata,
+        )
+        assert [s.name for s in built.sections] == [
+            "1 人设", "2 角色指令", "3 特殊事件", "4 行为约束",
+            "5 服装", "6 模型格式", "7 最高优先级", "8 用户身份", "9 用户视角",
+        ]
+        assert built.text.startswith("人设正文\n")
+        assert "【今日特殊事件】\n今天是Live前夜" in built.text
+        assert "当前服装：舞台礼服" in built.text
+        assert "绝对严禁使用" in built.text
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_prompt_common_prefix_stability_across_turns() -> None:
+    """连续多轮时，system 与非末条历史消息前缀必须逐字节稳定（前缀缓存友好）。"""
+    resolver = lambda content: prompt_mod.tag_for_text(content, ("smile", "thinking"))
+    rows_t1 = [
+        {"role": "user", "content": "第一句"},
+        {"role": "assistant", "content": "第一句回复"},
+        {"role": "user", "content": "第二句"},
+        {"role": "assistant", "content": "第二句回复"},
+        {"role": "user", "content": "第三句"},
+    ]
+    rows_t2 = rows_t1 + [
+        {"role": "assistant", "content": "第三句回复"},
+        {"role": "user", "content": "第四句"},
+    ]
+    dyn_t1 = context_blocks.build_dynamic_blocks(now="时间1", memory="记忆1", user_name="用户")
+    dyn_t2 = context_blocks.build_dynamic_blocks(now="时间2", memory="记忆2", user_name="用户")
+
+    t1 = context_blocks.assemble(
+        system_text="SYS", dynamic=dyn_t1, history_rows=rows_t1,
+        history_tag_resolver=resolver, context_window_tokens=32768, total_budget=0,
+    )
+    t2 = context_blocks.assemble(
+        system_text="SYS", dynamic=dyn_t2, history_rows=rows_t2,
+        history_tag_resolver=resolver, context_window_tokens=32768, total_budget=0,
+    )
+    assert t1.messages[0] == t2.messages[0]
+    assert t1.messages[1:-1] == t2.messages[1:len(t1.messages) - 1]
+    assert "时间1" in t1.messages[-1]["content"] and "时间2" in t2.messages[-1]["content"]
 
 
 # --------------------------------------------------------------------------- #

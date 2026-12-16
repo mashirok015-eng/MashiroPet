@@ -259,7 +259,8 @@ class MemoryDB:
         #: v2 审计 jsonl / 备份目录（默认 ``app/_data/...``；测试传临时路径，绝不碰真实运行时文件）
         self.audit_path = Path(audit_path) if audit_path is not None else default_memory_audit_path()
         self.backup_dir = Path(backup_dir) if backup_dir is not None else default_memory_backup_dir()
-        #: v2 写 API 串行锁（UI 写入在 asyncio 线程、抽取写入在 executor 线程；新增写路径自己加锁）
+        #: v2 写 API 与全部直接写库/审计方法共用同一把可重入锁（UI 写入在 asyncio 线程、
+        #: 抽取写入在 executor 线程；``RLock`` 支持同线程内嵌套调用而不死锁）。
         self._write_lock = threading.RLock()
         self.conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=2.0)
         self.conn.row_factory = sqlite3.Row
@@ -270,22 +271,23 @@ class MemoryDB:
 
     # -- 生命周期 -----------------------------------------------------------
     def _migrate(self) -> None:
-        self.conn.executescript(DDL)
-        self._add_column("messages", "source", "TEXT NOT NULL DEFAULT ''")
-        self._add_column("messages", "display_name", "TEXT NOT NULL DEFAULT ''")
-        self._add_column("turn_traces", "first_token_ms", "INTEGER")
-        self._add_column("turn_traces", "trace", "TEXT")
-        # v2（task-23）：pinned 小迁移——幂等（PRAGMA table_info 判缺列才 ALTER）；
-        # 老库升级保留全部数据，新库 DDL 已带该列 → 这里是 no-op。
-        self._add_column("character_memories", "pinned", "INTEGER NOT NULL DEFAULT 0")
-        row = self.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        if row is None:
-            self.conn.execute("INSERT INTO meta(key, value) VALUES('schema_version', ?)", (SCHEMA_VERSION,))
-        elif str(row["value"]) != SCHEMA_VERSION:
-            log.info("brain.db schema_version %s -> %s（character_memories.pinned 小迁移，幂等）",
-                     row["value"], SCHEMA_VERSION)
-            self.conn.execute("UPDATE meta SET value=? WHERE key='schema_version'", (SCHEMA_VERSION,))
-        self.conn.commit()
+        with self._write_lock:
+            self.conn.executescript(DDL)
+            self._add_column("messages", "source", "TEXT NOT NULL DEFAULT ''")
+            self._add_column("messages", "display_name", "TEXT NOT NULL DEFAULT ''")
+            self._add_column("turn_traces", "first_token_ms", "INTEGER")
+            self._add_column("turn_traces", "trace", "TEXT")
+            # v2（task-23）：pinned 小迁移——幂等（PRAGMA table_info 判缺列才 ALTER）；
+            # 老库升级保留全部数据，新库 DDL 已带该列 → 这里是 no-op。
+            self._add_column("character_memories", "pinned", "INTEGER NOT NULL DEFAULT 0")
+            row = self.conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+            if row is None:
+                self.conn.execute("INSERT INTO meta(key, value) VALUES('schema_version', ?)", (SCHEMA_VERSION,))
+            elif str(row["value"]) != SCHEMA_VERSION:
+                log.info("brain.db schema_version %s -> %s（character_memories.pinned 小迁移，幂等）",
+                         row["value"], SCHEMA_VERSION)
+                self.conn.execute("UPDATE meta SET value=? WHERE key='schema_version'", (SCHEMA_VERSION,))
+            self.conn.commit()
 
     def _add_column(self, table: str, column: str, decl: str) -> None:
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(%s)" % table)}
@@ -294,10 +296,11 @@ class MemoryDB:
             self.conn.commit()
 
     def close(self) -> None:
-        try:
-            self.conn.close()
-        except Exception:                            # noqa: BLE001
-            pass
+        with self._write_lock:
+            try:
+                self.conn.close()
+            except Exception:                            # noqa: BLE001
+                pass
 
     def __enter__(self) -> "MemoryDB":
         return self
@@ -312,32 +315,36 @@ class MemoryDB:
         2026-11-23 用户要求：聊天窗「开启新聊天」= 换一个新 conversation（上下文从零），
         长期记忆库按 character/user_key 全局存储，不受会话切换影响。
         """
-        cur = self.conn.execute(
-            "INSERT INTO conversations(character, title, window_floor, created_at, updated_at) "
-            "VALUES(?,?,0,?,?)",
-            (character, str(title or ""), _now(), _now()),
-        )
-        self.conn.commit()
-        return int(cur.lastrowid)
-
-    def ensure_conversation(self, character: str, title: str = "") -> int:
-        row = self.conn.execute(
-            "SELECT id FROM conversations WHERE character=? ORDER BY id DESC LIMIT 1",
-            (character,),
-        ).fetchone()
-        if row is not None:
-            self.conn.execute(
-                "UPDATE conversations SET updated_at=? WHERE id=?", (_now(), int(row["id"]))
+        with self._write_lock:
+            now = _now()
+            cur = self.conn.execute(
+                "INSERT INTO conversations(character, title, window_floor, created_at, updated_at) "
+                "VALUES(?,?,0,?,?)",
+                (character, str(title or ""), now, now),
             )
             self.conn.commit()
-            return int(row["id"])
-        cur = self.conn.execute(
-            "INSERT INTO conversations(character, title, window_floor, created_at, updated_at) "
-            "VALUES(?,?,0,?,?)",
-            (character, title, _now(), _now()),
-        )
-        self.conn.commit()
-        return int(cur.lastrowid)
+            return int(cur.lastrowid)
+
+    def ensure_conversation(self, character: str, title: str = "") -> int:
+        with self._write_lock:
+            now = _now()
+            row = self.conn.execute(
+                "SELECT id FROM conversations WHERE character=? ORDER BY id DESC LIMIT 1",
+                (character,),
+            ).fetchone()
+            if row is not None:
+                self.conn.execute(
+                    "UPDATE conversations SET updated_at=? WHERE id=?", (now, int(row["id"]))
+                )
+                self.conn.commit()
+                return int(row["id"])
+            cur = self.conn.execute(
+                "INSERT INTO conversations(character, title, window_floor, created_at, updated_at) "
+                "VALUES(?,?,0,?,?)",
+                (character, title, now, now),
+            )
+            self.conn.commit()
+            return int(cur.lastrowid)
 
     def conversation(self, conv_id: int) -> Dict[str, Any]:
         row = self.conn.execute("SELECT * FROM conversations WHERE id=?", (conv_id,)).fetchone()
@@ -355,23 +362,25 @@ class MemoryDB:
         actions: Optional[Sequence[str]] = None,
         usage: Optional[Dict[str, Any]] = None,
     ) -> int:
-        cur = self.conn.execute(
-            "INSERT INTO messages(conv_id, role, content, source, display_name, actions_json, "
-            "llm_usage_json, created_at) VALUES(?,?,?,?,?,?,?,?)",
-            (
-                conv_id,
-                role,
-                str(content),
-                str(source),
-                str(display_name),
-                json.dumps(list(actions or []), ensure_ascii=False),
-                json.dumps(dict(usage or {}), ensure_ascii=False),
-                _now(),
-            ),
-        )
-        self.conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (_now(), conv_id))
-        self.conn.commit()
-        return int(cur.lastrowid)
+        with self._write_lock:
+            now = _now()
+            cur = self.conn.execute(
+                "INSERT INTO messages(conv_id, role, content, source, display_name, actions_json, "
+                "llm_usage_json, created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    conv_id,
+                    role,
+                    str(content),
+                    str(source),
+                    str(display_name),
+                    json.dumps(list(actions or []), ensure_ascii=False),
+                    json.dumps(dict(usage or {}), ensure_ascii=False),
+                    now,
+                ),
+            )
+            self.conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (now, conv_id))
+            self.conn.commit()
+            return int(cur.lastrowid)
 
     def _rows(self, sql: str, args: Sequence[Any] = ()) -> List[Dict[str, Any]]:
         return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
@@ -385,19 +394,20 @@ class MemoryDB:
 
     def window(self, conv_id: int, size: int = 40, step: int = 10) -> List[Dict[str, Any]]:
         """取出该进上下文的消息；必要时**一次性**前移 floor（保护前缀缓存）。"""
-        conv = self.conversation(conv_id)
-        floor = int(conv.get("window_floor") or 0)
-        rows = self.fetch_window_rows(conv_id, floor)
-        if size > 0 and len(rows) > size + max(0, step):
-            drop = len(rows) - size
-            new_floor = int(rows[drop - 1]["id"])
-            self.conn.execute(
-                "UPDATE conversations SET window_floor=?, updated_at=? WHERE id=?",
-                (new_floor, _now(), conv_id),
-            )
-            self.conn.commit()
-            rows = rows[drop:]
-        return rows
+        with self._write_lock:
+            conv = self.conversation(conv_id)
+            floor = int(conv.get("window_floor") or 0)
+            rows = self.fetch_window_rows(conv_id, floor)
+            if size > 0 and len(rows) > size + max(0, step):
+                drop = len(rows) - size
+                new_floor = int(rows[drop - 1]["id"])
+                self.conn.execute(
+                    "UPDATE conversations SET window_floor=?, updated_at=? WHERE id=?",
+                    (new_floor, _now(), conv_id),
+                )
+                self.conn.commit()
+                rows = rows[drop:]
+            return rows
 
     def recent_messages(self, conv_id: int, limit: int = 20) -> List[Dict[str, Any]]:
         rows = self._rows(
@@ -451,33 +461,34 @@ class MemoryDB:
         error: Optional[str] = None,
         trace: str = "",
     ) -> int:
-        cur = self.conn.execute(
-            "INSERT INTO turn_traces(character, conv_id, trigger_msg_id, reply_msg_id, segments_json, "
-            "memory_refs_json, prompt_tokens, cache_hit, cache_miss, output_tokens, model, latency_ms, "
-            "first_token_ms, outcome, error, trace, created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                character,
-                int(conv_id),
-                trigger_msg_id,
-                reply_msg_id,
-                json.dumps(list(segments or []), ensure_ascii=False),
-                json.dumps(list(memory_refs or []), ensure_ascii=False),
-                prompt_tokens,
-                cache_hit,
-                cache_miss,
-                output_tokens,
-                model,
-                latency_ms,
-                first_token_ms,
-                outcome,
-                error,
-                str(trace or ""),
-                _now(),
-            ),
-        )
-        self.conn.commit()
-        return int(cur.lastrowid)
+        with self._write_lock:
+            cur = self.conn.execute(
+                "INSERT INTO turn_traces(character, conv_id, trigger_msg_id, reply_msg_id, segments_json, "
+                "memory_refs_json, prompt_tokens, cache_hit, cache_miss, output_tokens, model, latency_ms, "
+                "first_token_ms, outcome, error, trace, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    character,
+                    int(conv_id),
+                    trigger_msg_id,
+                    reply_msg_id,
+                    json.dumps(list(segments or []), ensure_ascii=False),
+                    json.dumps(list(memory_refs or []), ensure_ascii=False),
+                    prompt_tokens,
+                    cache_hit,
+                    cache_miss,
+                    output_tokens,
+                    model,
+                    latency_ms,
+                    first_token_ms,
+                    outcome,
+                    error,
+                    str(trace or ""),
+                    _now(),
+                ),
+            )
+            self.conn.commit()
+            return int(cur.lastrowid)
 
     def get_trace(self, trace_id: int) -> Dict[str, Any]:
         rows = self._rows("SELECT * FROM turn_traces WHERE id=?", (int(trace_id),))
@@ -577,8 +588,9 @@ class MemoryDB:
             ensure_ascii=False, sort_keys=True,
         )
         meta_key = self._relationship_floors_key(character, user_key)
-        if self.meta_get(meta_key, "") != payload:
-            self.meta_set(meta_key, payload)
+        with self._write_lock:
+            if self.meta_get(meta_key, "") != payload:
+                self.meta_set(meta_key, payload)
         return normalized
 
     def _write_relationship(
@@ -648,38 +660,39 @@ class MemoryDB:
         * 写一条 ``mood_events``（event_type 可传 ``baseline_init``），便于追溯。
         """
         key = user_key or DEFAULT_USER_KEY
-        current = self.get_relationship_state(character, key)
-        if floors is None:
-            floors = self.relationship_floors(character, key) or None
-        floor_map = self._normalize_floors(floors)
-        values: Dict[str, int] = {}
-        for metric, provided in (("affection", affection), ("trust", trust),
-                                 ("familiarity", familiarity)):
-            target = current.get(metric, 0) if provided is None else provided
-            try:
-                target = int(target)
-            except (TypeError, ValueError):
-                target = int(current.get(metric, 0) or 0)
-            values[metric] = max(0, min(100, max(target, floor_map[metric])))
-        nxt: Dict[str, Any] = {
-            **values,
-            "mood": str(mood or current.get("mood") or "calm"),
-            "mood_intensity": _clamp(
-                current.get("mood_intensity") if mood_intensity is None else mood_intensity,
-                0, 100, 20,
-            ),
-        }
-        summary = str(current.get("summary") or "") if preserve_summary else ""
-        self._write_relationship(character, key, summary=summary, **nxt)
-        self._insert_mood_event(
-            character, key, event_type=event_type,
-            affection_delta=values["affection"] - int(current.get("affection") or 0),
-            trust_delta=values["trust"] - int(current.get("trust") or 0),
-            familiarity_delta=values["familiarity"] - int(current.get("familiarity") or 0),
-            state=nxt, reason=reason,
-        )
-        self.conn.commit()
-        return self.get_relationship_state(character, key)
+        with self._write_lock:
+            current = self.get_relationship_state(character, key)
+            if floors is None:
+                floors = self.relationship_floors(character, key) or None
+            floor_map = self._normalize_floors(floors)
+            values: Dict[str, int] = {}
+            for metric, provided in (("affection", affection), ("trust", trust),
+                                     ("familiarity", familiarity)):
+                target = current.get(metric, 0) if provided is None else provided
+                try:
+                    target = int(target)
+                except (TypeError, ValueError):
+                    target = int(current.get(metric, 0) or 0)
+                values[metric] = max(0, min(100, max(target, floor_map[metric])))
+            nxt: Dict[str, Any] = {
+                **values,
+                "mood": str(mood or current.get("mood") or "calm"),
+                "mood_intensity": _clamp(
+                    current.get("mood_intensity") if mood_intensity is None else mood_intensity,
+                    0, 100, 20,
+                ),
+            }
+            summary = str(current.get("summary") or "") if preserve_summary else ""
+            self._write_relationship(character, key, summary=summary, **nxt)
+            self._insert_mood_event(
+                character, key, event_type=event_type,
+                affection_delta=values["affection"] - int(current.get("affection") or 0),
+                trust_delta=values["trust"] - int(current.get("trust") or 0),
+                familiarity_delta=values["familiarity"] - int(current.get("familiarity") or 0),
+                state=nxt, reason=reason,
+            )
+            self.conn.commit()
+            return self.get_relationship_state(character, key)
 
     def apply_relationship_delta(
         self,
@@ -701,30 +714,31 @@ class MemoryDB:
         好感/信任/熟悉度降下来）→ 满值时的负 delta **不会**让数值回落；``mood`` 仍动态。
         """
         key = user_key or DEFAULT_USER_KEY
-        current = self.get_relationship_state(character, key)
-        if floors is None:
-            floors = self.relationship_floors(character, key) or None
-        floor_map = self._normalize_floors(floors)
-        nxt: Dict[str, Any] = {
-            "affection": _clamp(max(int(current["affection"]) + int(affection_delta),
-                                    floor_map["affection"]), 0, 100, 50),
-            "trust": _clamp(max(int(current["trust"]) + int(trust_delta),
-                                floor_map["trust"]), 0, 100, 50),
-            "familiarity": _clamp(max(int(current["familiarity"]) + int(familiarity_delta),
-                                      floor_map["familiarity"]), 0, 100, 0),
-            "mood": (mood or current["mood"] or "calm"),
-            "mood_intensity": _clamp(
-                current["mood_intensity"] if mood_intensity is None else mood_intensity, 0, 100, 20
-            ),
-        }
-        self._write_relationship(character, key, summary=str(current.get("summary") or ""), **nxt)
-        self._insert_mood_event(
-            character, key, event_type=event_type,
-            affection_delta=int(affection_delta), trust_delta=int(trust_delta),
-            familiarity_delta=int(familiarity_delta), state=nxt, reason=reason,
-        )
-        self.conn.commit()
-        return self.get_relationship_state(character, key)
+        with self._write_lock:
+            current = self.get_relationship_state(character, key)
+            if floors is None:
+                floors = self.relationship_floors(character, key) or None
+            floor_map = self._normalize_floors(floors)
+            nxt: Dict[str, Any] = {
+                "affection": _clamp(max(int(current["affection"]) + int(affection_delta),
+                                        floor_map["affection"]), 0, 100, 50),
+                "trust": _clamp(max(int(current["trust"]) + int(trust_delta),
+                                    floor_map["trust"]), 0, 100, 50),
+                "familiarity": _clamp(max(int(current["familiarity"]) + int(familiarity_delta),
+                                          floor_map["familiarity"]), 0, 100, 0),
+                "mood": (mood or current["mood"] or "calm"),
+                "mood_intensity": _clamp(
+                    current["mood_intensity"] if mood_intensity is None else mood_intensity, 0, 100, 20
+                ),
+            }
+            self._write_relationship(character, key, summary=str(current.get("summary") or ""), **nxt)
+            self._insert_mood_event(
+                character, key, event_type=event_type,
+                affection_delta=int(affection_delta), trust_delta=int(trust_delta),
+                familiarity_delta=int(familiarity_delta), state=nxt, reason=reason,
+            )
+            self.conn.commit()
+            return self.get_relationship_state(character, key)
 
     def ensure_relationship_baseline(
         self,
@@ -744,26 +758,27 @@ class MemoryDB:
         返回 ``{"updated", "character", "user_key", "floors", "before", "after"}``（供启动日志用）。
         """
         key = user_key or DEFAULT_USER_KEY
-        floor_map = self._persist_relationship_floors(character, key, floors)
-        current = self.get_relationship_state(character, key)
-        before = {metric: int(current.get(metric) or 0) for metric in RELATIONSHIP_METRIC_KEYS}
-        raisable = [metric for metric in RELATIONSHIP_METRIC_KEYS
-                    if floor_map[metric] > before[metric]]
-        if not raisable:
-            return {"updated": False, "character": character, "user_key": key,
-                    "floors": floor_map, "before": before, "after": dict(before)}
-        after_state = self.update_relationship_state(
-            character, key,
-            affection=max(before["affection"], floor_map["affection"]),
-            trust=max(before["trust"], floor_map["trust"]),
-            familiarity=max(before["familiarity"], floor_map["familiarity"]),
-            event_type="baseline_init",
-            reason="恋人关系基线（用户 2026-11-20 指示：好感/信任/熟悉度拉满且只升不降）",
-            floors=floor_map,
-        )
-        after = {metric: int(after_state.get(metric) or 0) for metric in RELATIONSHIP_METRIC_KEYS}
-        return {"updated": True, "character": character, "user_key": key,
-                "floors": floor_map, "before": before, "after": after}
+        with self._write_lock:
+            floor_map = self._persist_relationship_floors(character, key, floors)
+            current = self.get_relationship_state(character, key)
+            before = {metric: int(current.get(metric) or 0) for metric in RELATIONSHIP_METRIC_KEYS}
+            raisable = [metric for metric in RELATIONSHIP_METRIC_KEYS
+                        if floor_map[metric] > before[metric]]
+            if not raisable:
+                return {"updated": False, "character": character, "user_key": key,
+                        "floors": floor_map, "before": before, "after": dict(before)}
+            after_state = self.update_relationship_state(
+                character, key,
+                affection=max(before["affection"], floor_map["affection"]),
+                trust=max(before["trust"], floor_map["trust"]),
+                familiarity=max(before["familiarity"], floor_map["familiarity"]),
+                event_type="baseline_init",
+                reason="恋人关系基线（用户 2026-11-20 指示：好感/信任/熟悉度拉满且只升不降）",
+                floors=floor_map,
+            )
+            after = {metric: int(after_state.get(metric) or 0) for metric in RELATIONSHIP_METRIC_KEYS}
+            return {"updated": True, "character": character, "user_key": key,
+                    "floors": floor_map, "before": before, "after": after}
 
     def recent_mood_events(self, character: str, user_key: str = DEFAULT_USER_KEY, limit: int = 5) -> List[Dict[str, Any]]:
         return self._rows(
@@ -785,20 +800,23 @@ class MemoryDB:
         body = " ".join(str(content or "").split()).strip()
         if len(body) < 2:
             return False
-        try:
-            self.conn.execute(
-                "INSERT INTO character_memories(character, user_key, kind, content, importance, "
-                "source_message_id, created_at) VALUES(?,?,?,?,?,?,?)",
-                (character, user_key or DEFAULT_USER_KEY, str(kind or "note"), body,
-                 _clamp(importance, 1, 100, 50), source_message_id, _now()),
-            )
-            self.conn.commit()
-            return True
-        except sqlite3.IntegrityError:
-            return False                              # UNIQUE(character,user_key,content)
-        except sqlite3.Error as exc:                  # pragma: no cover
-            log.warning("写记忆失败：%s", exc)
-            return False
+        with self._write_lock:
+            try:
+                self.conn.execute(
+                    "INSERT INTO character_memories(character, user_key, kind, content, importance, "
+                    "source_message_id, created_at) VALUES(?,?,?,?,?,?,?)",
+                    (character, user_key or DEFAULT_USER_KEY, str(kind or "note"), body,
+                     _clamp(importance, 1, 100, 50), source_message_id, _now()),
+                )
+                self.conn.commit()
+                return True
+            except sqlite3.IntegrityError:
+                self.conn.rollback()
+                return False                              # UNIQUE(character,user_key,content)
+            except sqlite3.Error as exc:                  # pragma: no cover
+                self.conn.rollback()
+                log.warning("写记忆失败：%s", exc)
+                return False
 
     def list_memories(
         self,
@@ -821,20 +839,22 @@ class MemoryDB:
         )
 
     def delete_memory(self, memory_id: int) -> bool:
-        cur = self.conn.execute("DELETE FROM character_memories WHERE id=?", (int(memory_id),))
-        self.conn.commit()
-        return cur.rowcount > 0
+        with self._write_lock:
+            cur = self.conn.execute("DELETE FROM character_memories WHERE id=?", (int(memory_id),))
+            self.conn.commit()
+            return cur.rowcount > 0
 
     def delete_memory_by_content(self, character: str, user_key: str, content: str) -> int:
         body = " ".join(str(content or "").split()).strip()
         if not body:
             return 0
-        cur = self.conn.execute(
-            "DELETE FROM character_memories WHERE character=? AND user_key=? AND content=?",
-            (character, user_key or DEFAULT_USER_KEY, body),
-        )
-        self.conn.commit()
-        return int(cur.rowcount or 0)
+        with self._write_lock:
+            cur = self.conn.execute(
+                "DELETE FROM character_memories WHERE character=? AND user_key=? AND content=?",
+                (character, user_key or DEFAULT_USER_KEY, body),
+            )
+            self.conn.commit()
+            return int(cur.rowcount or 0)
 
     def find_memory_ids_by_content(
         self,
@@ -877,25 +897,50 @@ class MemoryDB:
         ).fetchone()
         return int(row["c"])
 
-    def trim_memories(self, character: str, user_key: str, keep: int = MAX_MEMORIES_DEFAULT) -> int:
+    def trim_memories(
+        self,
+        character: str,
+        user_key: str,
+        keep: int = MAX_MEMORIES_DEFAULT,
+        *,
+        source: str = "extractor",
+        trace: str = "extractor.trim",
+        note: str = "超过容量上限自动淘汰",
+    ) -> int:
         """超过上限时按「重要性最低、最旧」删（``memory.max_memories``）。
 
         v2（task-23 / Q5）：**置顶（pinned=1）条目永不参与淘汰**——只从 ``pinned=0`` 里删；
         若未置顶条目不足以降到上限，则少删（宁可超一点，也不丢用户手写/置顶内容）。
+        每条被淘汰的记录会写入审计 ``memory-audit.jsonl``（``op="trim"``，失败不阻塞）。
         """
-        total = self.count_memories(character, user_key)
-        if total <= keep:
-            return 0
-        extra = total - keep
-        ids = [r["id"] for r in self._rows(
-            "SELECT id FROM character_memories WHERE character=? AND user_key=? "
-            "AND COALESCE(pinned, 0)=0 ORDER BY importance ASC, id ASC LIMIT ?",
-            (character, user_key or DEFAULT_USER_KEY, extra),
-        )]
-        for memory_id in ids:
-            self.conn.execute("DELETE FROM character_memories WHERE id=?", (int(memory_id),))
-        self.conn.commit()
-        return len(ids)
+        key = user_key or DEFAULT_USER_KEY
+        with self._write_lock:
+            total = self.count_memories(character, key)
+            if total <= keep:
+                return 0
+            extra = total - keep
+            victim_rows = self._rows(
+                "SELECT * FROM character_memories WHERE character=? AND user_key=? "
+                "AND COALESCE(pinned, 0)=0 ORDER BY importance ASC, id ASC LIMIT ?",
+                (character, key, extra),
+            )
+            if not victim_rows:
+                return 0
+            for row in victim_rows:
+                self.conn.execute("DELETE FROM character_memories WHERE id=?", (int(row["id"]),))
+            self.conn.commit()
+            for row in victim_rows:
+                self._append_audit(
+                    "trim",
+                    before=memory_snapshot_row(row),
+                    after=None,
+                    source=source,
+                    trace=trace,
+                    note=note,
+                    user_key=key,
+                    extra={"keep": int(keep), "total_before": int(total)},
+                )
+            return len(victim_rows)
 
     # -- 记忆库只读查询（task-7 / v0）---------------------------------------
     # 只供 host/memory/librarian.py 的只读 API 用：**不写库、不改表、不迁移**，
@@ -1069,15 +1114,16 @@ class MemoryDB:
         }
         if extra:
             record.update({str(k): v for k, v in dict(extra).items()})
-        try:
-            path = Path(self.audit_path)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-            return True
-        except Exception as exc:                                     # noqa: BLE001
-            log.warning("记忆审计写入失败（不阻塞主操作）：%r", exc)
-            return False
+        with self._write_lock:
+            try:
+                path = Path(self.audit_path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+                return True
+            except Exception as exc:                              # noqa: BLE001
+                log.warning("记忆审计写入失败（不阻塞主操作）：%r", exc)
+                return False
 
     def read_memory_audit(self, limit: int = 100) -> List[Dict[str, Any]]:
         """读审计 jsonl 末尾 N 条（升序返回；坏行跳过；文件不存在 = ``[]``）。"""
@@ -1237,7 +1283,7 @@ class MemoryDB:
                 self.conn.commit()
             except sqlite3.IntegrityError:
                 self.conn.rollback()
-                return {"ok": False, "id": None,
+                return {"ok": False, "id": None, "duplicate": True,
                         "error": "已存在相同内容的记忆（同 owner/user_key/content 唯一）"}
             except sqlite3.Error as exc:                             # pragma: no cover
                 self.conn.rollback()
@@ -1547,43 +1593,44 @@ class MemoryDB:
 
         成功 ``{ok:True, path, count}``；失败 ``{ok:False, error}``（调用方应拒绝后续写）。
         """
-        rows = self.export_memory_rows(character, user_key, scope=scope)
-        created = _now()
-        payload = {
-            "version": 1,
-            "kind": "mashiro-memories",
-            "created_at": created,
-            "created_utc": _utc_stamp(),
-            "character": str(character or ""),
-            "user_key": str(user_key or DEFAULT_USER_KEY),
-            "scope": str(scope or "all"),
-            "count": len(rows),
-            "note": str(note or ""),
-            "memories": rows,
-        }
-        try:
-            backup_dir = Path(self.backup_dir)
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            stamp = time.strftime("%Y%m%d-%H%M%S")
-            path = backup_dir / ("%s%s.json" % (MEMORY_BACKUP_PREFIX, stamp))
-            suffix = 1
-            while path.exists():
-                path = backup_dir / ("%s%s-%d.json" % (MEMORY_BACKUP_PREFIX, stamp, suffix))
-                suffix += 1
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp.replace(path)
-            log.info("[memory] 记忆备份已写入：%s（%d 条，scope=%s）", path, len(rows), scope)
-            self._append_audit("backup", source=source, trace=trace,
-                               note=note or "记忆库备份",
-                               user_key=str(user_key or DEFAULT_USER_KEY),
-                               extra={"path": str(path), "count": len(rows),
-                                      "scope": str(scope or "all")})
-            return {"ok": True, "path": str(path), "count": len(rows),
-                    "created_at": created, "scope": str(scope or "all")}
-        except Exception as exc:                                     # noqa: BLE001
-            log.warning("[memory] 记忆备份失败（fail-closed，调用方应拒绝写）：%r", exc)
-            return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc), "count": len(rows)}
+        with self._write_lock:
+            rows = self.export_memory_rows(character, user_key, scope=scope)
+            created = _now()
+            payload = {
+                "version": 1,
+                "kind": "mashiro-memories",
+                "created_at": created,
+                "created_utc": _utc_stamp(),
+                "character": str(character or ""),
+                "user_key": str(user_key or DEFAULT_USER_KEY),
+                "scope": str(scope or "all"),
+                "count": len(rows),
+                "note": str(note or ""),
+                "memories": rows,
+            }
+            try:
+                backup_dir = Path(self.backup_dir)
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                path = backup_dir / ("%s%s.json" % (MEMORY_BACKUP_PREFIX, stamp))
+                suffix = 1
+                while path.exists():
+                    path = backup_dir / ("%s%s-%d.json" % (MEMORY_BACKUP_PREFIX, stamp, suffix))
+                    suffix += 1
+                tmp = path.with_name(path.name + ".tmp")
+                tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                tmp.replace(path)
+                log.info("[memory] 记忆备份已写入：%s（%d 条，scope=%s）", path, len(rows), scope)
+                self._append_audit("backup", source=source, trace=trace,
+                                   note=note or "记忆库备份",
+                                   user_key=str(user_key or DEFAULT_USER_KEY),
+                                   extra={"path": str(path), "count": len(rows),
+                                          "scope": str(scope or "all")})
+                return {"ok": True, "path": str(path), "count": len(rows),
+                        "created_at": created, "scope": str(scope or "all")}
+            except Exception as exc:                                     # noqa: BLE001
+                log.warning("[memory] 记忆备份失败（fail-closed，调用方应拒绝写）：%r", exc)
+                return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc), "count": len(rows)}
 
     def _prepare_import_rows(
         self,
@@ -1746,43 +1793,47 @@ class MemoryDB:
         return str(row["value"]) if row else default
 
     def kv_set(self, key: str, value: str) -> None:
-        self.conn.execute(
-            "INSERT INTO settings_kv(key, value) VALUES(?,?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (str(key), str(value)),
-        )
-        self.conn.commit()
+        with self._write_lock:
+            self.conn.execute(
+                "INSERT INTO settings_kv(key, value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(key), str(value)),
+            )
+            self.conn.commit()
 
     def meta_get(self, key: str, default: str = "") -> str:
         row = self.conn.execute("SELECT value FROM meta WHERE key=?", (str(key),)).fetchone()
         return str(row["value"]) if row else default
 
     def meta_set(self, key: str, value: str) -> None:
-        self.conn.execute(
-            "INSERT INTO meta(key, value) VALUES(?,?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (str(key), str(value)),
-        )
-        self.conn.commit()
+        with self._write_lock:
+            self.conn.execute(
+                "INSERT INTO meta(key, value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(key), str(value)),
+            )
+            self.conn.commit()
 
     # -- usage sessions -----------------------------------------------------
     def open_usage_session(self, character: str = "") -> int:
-        cur = self.conn.execute(
-            "INSERT INTO usage_sessions(character, started_at, seconds) VALUES(?,?,0)",
-            (character, _now()),
-        )
-        self.conn.commit()
-        return int(cur.lastrowid)
+        with self._write_lock:
+            cur = self.conn.execute(
+                "INSERT INTO usage_sessions(character, started_at, seconds) VALUES(?,?,0)",
+                (character, _now()),
+            )
+            self.conn.commit()
+            return int(cur.lastrowid)
 
     def close_usage_session(self, session_id: int) -> None:
-        row = self.conn.execute("SELECT started_at FROM usage_sessions WHERE id=?", (session_id,)).fetchone()
-        if row is None:
-            return
-        seconds = max(0, _now() - int(row["started_at"]))
-        self.conn.execute(
-            "UPDATE usage_sessions SET ended_at=?, seconds=? WHERE id=?", (_now(), seconds, session_id)
-        )
-        self.conn.commit()
+        with self._write_lock:
+            row = self.conn.execute("SELECT started_at FROM usage_sessions WHERE id=?", (session_id,)).fetchone()
+            if row is None:
+                return
+            seconds = max(0, _now() - int(row["started_at"]))
+            self.conn.execute(
+                "UPDATE usage_sessions SET ended_at=?, seconds=? WHERE id=?", (_now(), seconds, session_id)
+            )
+            self.conn.commit()
 
 
 def open_db(path: str | Path) -> MemoryDB:

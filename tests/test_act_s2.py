@@ -98,11 +98,48 @@ class FakeScheduler:
         return len(self._pending)
 
 
+def _load_test_manifest():
+    from pet.modelinfo import ModelManifest, costume_has_model, load_manifest
+    from shared.config import ConfigManager
+
+    candidates: list[str] = ["resources/models_patched"]
+    try:
+        configured = str(ConfigManager().get("models.models_dir", "") or "").strip()
+        if configured:
+            candidates.append(configured)
+    except Exception:                                  # noqa: BLE001
+        pass
+    candidates.append("resources/models")
+
+    for models_dir in candidates:
+        if costume_has_model("mashiro", "casual_winter-2023", models_dir):
+            return load_manifest("mashiro", "casual_winter-2023", models_dir)
+
+    return ModelManifest(
+        character="mashiro",
+        costume="casual_winter-2023",
+        model_path="resources/models_patched/mashiro/casual_winter-2023/model.json",
+        model_format="moc",
+        motion_names=(
+            "angry01", "bye01", "cry01", "idle01", "kandou01", "kime01",
+            "nf01", "nf02", "nf03", "nf_left01", "nf_right01",
+            "nnf01", "nnf_right01", "sad01", "sad02", "serious01",
+            "smile01", "smile02", "smile03", "surprised01", "thinking01",
+            "uziuzi01", "uziuzi02", "uziuzi03", "uziuzi04",
+        ),
+        expression_names=(
+            "angry01", "cry01", "default", "idle01", "kime01", "sad01",
+            "serious01", "smile01", "smile02", "smile03", "surprised01",
+        ),
+        hit_areas=("body", "head"),
+    )
+
+
 def _setup(*, motion_finished: bool = True, on_motion_finished=None,
            hold_last_frame: bool = True, idle_expression: str = "",
            hold_max_ms: int = HOLD_MAX_MS_DEFAULT, rng=None,
            eye_diag_enabled: bool = False):
-    manifest = load_manifest("mashiro", "casual_winter-2023", "D:/mashiro dsh/dig/models")
+    manifest = _load_test_manifest()
     renderer = StubRenderer()
     renderer.motion_finished = motion_finished
     # D-047：hold 快照读取用（未设置的参数会被当成 None → 不锁）
@@ -349,7 +386,10 @@ def test_hold_blink_is_smooth() -> None:
     验收：60 fps 抽样下 `EYE_L_OPEN` 相邻帧 Δmax ≤0.15（修前实测 0.48）、无 0↔1 硬切、
     确实眨眼（出现 0）、渐变有足够档位（≥5 个不同值）。
     """
-    executor, renderer, sched, _manifest = _setup(motion_finished=True)
+    import random
+
+    executor, renderer, sched, _manifest = _setup(
+        motion_finished=True, rng=random.Random(42))
     executor.play_action("smile02", source="test")
     sched.advance(POLL_START_MS)                       # 进 hold
     check("进入 hold 面部锁", executor.holds_face_locked, 1)
@@ -371,8 +411,15 @@ def test_hold_blink_is_smooth() -> None:
 
 
 def test_hold_blink_single_close_open_invariant() -> None:
-    """task-18 不变量：12s hold 内每次眨眼 = 一次连续闭合+睁开；相邻两次间隔 ≥2s、无 <1s 双眨。"""
-    executor, renderer, sched, _manifest = _setup(motion_finished=True)
+    """task-18 不变量：12s hold 内每次眨眼 = 一次连续闭合+睁开；相邻两次间隔 ≥2s、无 <1s 双眨。
+
+    固定随机种子并将 hold_max_ms 设到 20000ms，与 10s hold 上限边界解耦，
+    防止 _end_hold 在第 10 秒强制解锁时截断正在闭合中的眨眼曲线。
+    """
+    import random
+
+    executor, renderer, sched, _manifest = _setup(
+        motion_finished=True, hold_max_ms=20000, rng=random.Random(42))
     executor.play_action("smile02", source="test")
     sched.advance(POLL_START_MS)
     check("进入 hold", executor.holds_face_locked, 1)
@@ -873,6 +920,34 @@ def test_hold_max_after_temp_expression_restores_smile01() -> None:
           renderer.calls_named("set_expression")[-1].args[0], "smile01")
 
 
+def test_hold_max_timeout_forces_clean_end_mid_blink() -> None:
+    """hold_max_ms 到期即使正处于眨眼闭合中，也必须干净解锁并重置眨眼相位与常态表情。"""
+    import random
+
+    executor, renderer, sched, _manifest = _setup(
+        motion_finished=True,
+        idle_expression="smile01",
+        hold_max_ms=3000,
+        rng=random.Random(42),
+    )
+    executor.apply_idle_expression()
+    executor.clear_expression("host action")
+    executor.play_action("[smile]", source="chat")
+    sched.advance(POLL_START_MS)
+    check("进入 hold", executor.holds, 1)
+
+    # 强制模拟 hold 末期正处于 closing 眨眼半途
+    executor._hold_blink_phase = "closing"
+    executor._hold_blink_factor = 0.42
+    sched.advance(3000 + HOLD_TICK_MS)
+
+    check("hold 超时已解锁快照", executor._hold_snapshot, {})
+    check("眨眼相位重置为 idle", executor._hold_blink_phase, "idle")
+    check("眨眼系数重置为 1.0", executor._hold_blink_factor, 1.0)
+    check_true("触发强制回 idle", executor.idle_restores >= 1)
+    check("恢复常态表情 smile01", executor.current_expression, "smile01")
+
+
 def main() -> int:
     import logging
 
@@ -908,6 +983,7 @@ def main() -> int:
     test_click_no_expression_and_no_hold_keeps_smile01()
     test_hold_max_restores_persistent_expression()
     test_hold_max_after_temp_expression_restores_smile01()
+    test_hold_max_timeout_forces_clean_end_mid_blink()
 
     if FAILS:
         print(f"FAIL ({len(FAILS)}):")

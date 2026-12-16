@@ -135,8 +135,9 @@ class TurnRunner:
 
     @property
     def window_budget(self) -> int:
-        return int(self._cfg_get("brain.history_token_budget", context_blocks.DEFAULT_WINDOW_BUDGET)
-                   or context_blocks.DEFAULT_WINDOW_BUDGET)
+        """历史窗口 token 预算；``0`` = 关闭小窗口预截断（只受 32k/总预算约束）。"""
+        return max(0, self._cfg_int("brain.history_token_budget",
+                                    context_blocks.DEFAULT_WINDOW_BUDGET))
 
     def _cfg_int(self, key: str, default: int) -> int:
         """读整数配置；``0`` 是有效值（很多「0 = 关闭」的开关），不能走 ``or default``。"""
@@ -233,7 +234,8 @@ class TurnRunner:
         vocab = self.vocabulary()
         identity = UserIdentity.from_config(self.cfg)
         key = (persona.fingerprint, tuple(vocab.tags), vocab.format,
-               identity.user_name, identity.custom_prompt, identity.pov_prompt, identity.pov_mode)
+               identity.user_name, identity.custom_enabled, identity.custom_prompt,
+               identity.pov_prompt, identity.pov_mode)
         if self._system is not None and key == self._system_key:
             return self._system
         built = prompt_mod.build_system_prompt(

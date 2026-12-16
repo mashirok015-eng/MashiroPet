@@ -310,6 +310,98 @@ def test_old_history_dropped_before_facts() -> None:
     assert tighter.est_input_tokens <= tighter.budget_plan["hard_limit"]
 
 
+# --------------------------------------------------------------------------- #
+# 6. history_token_budget=0 / 32k 窗口内不误标 degraded / scale!=1.0 口径
+# --------------------------------------------------------------------------- #
+def test_history_token_budget_zero_disables_small_window() -> None:
+    """``brain.history_token_budget=0`` 不得被 ``or DEFAULT_WINDOW_BUDGET`` 吞掉。"""
+    from host.brain.selfcheck_s4 import FakeLLM
+
+    tmp = scratch("win-zero")
+    runner = None
+    try:
+        with FakeLLM(["好的。"]) as fake:
+            runner = make_runner(tmp, fake)
+            runner.cfg.set("brain.history_token_budget", 0, save=False)
+            assert runner.window_budget == 0
+
+            conv_id = runner.db.ensure_conversation("mashiro")
+            for index in range(5):
+                runner.db.insert_message(conv_id, "user", f"第{index}轮问题：" + "问" * 280)
+                runner.db.insert_message(conv_id, "assistant", f"第{index}轮回答：" + "答" * 280)
+
+            done = run_turn(runner, "最后再问一句")
+            assert done.get("outcome") == "ok", done
+            assert len(fake.requests) == 1
+            sent = fake.requests[0]["body"]["messages"]
+            # system(1) + 历史(10) + 当前输入(1) = 12，小窗口=0 时不应按 1200 裁掉
+            assert len(sent) == 12, len(sent)
+            plan = trace_plan(runner, done["trace_id"])["budget_plan"]
+            assert plan["dropped_old"] == 0, plan
+            assert plan["reason"] == "", plan
+    finally:
+        if runner is not None:
+            runner.db.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_32k_window_floor_conflict_not_marked_degraded() -> None:
+    """32k 窗口总预算装得下时，小窗口撞保底不算降级；旧模式(window=0)仍保留原因。"""
+    assert context_blocks.DEFAULT_WINDOW_BUDGET >= 4000
+    rows = [{"role": "user", "content": "长" * 400} for _ in range(6)]
+
+    built = context_blocks.assemble(
+        system_text="SYS",
+        history_rows=rows,
+        window_budget=1200,
+        total_budget=0,
+        context_window_tokens=32768,
+    )
+    assert built.est_input_tokens <= built.budget_plan["hard_limit"]
+    assert built.degraded is False
+    assert built.degrade_reason == "", built.degrade_reason
+    assert built.budget_plan["reason"] == "", built.budget_plan
+    assert len(built.messages) - 1 == 6
+
+    # context_window_tokens=0 旧模式下仍保留 history_floor 降级原因（兼容 P0-2）
+    legacy = context_blocks.assemble(
+        system_text="SYS",
+        history_rows=rows,
+        window_budget=1200,
+        total_budget=8000,
+        context_window_tokens=0,
+    )
+    assert legacy.degraded is True
+    assert "history_floor" in legacy.degrade_reason, legacy.degrade_reason
+
+
+def test_scaled_system_tokens_matches_est_input_tokens() -> None:
+    """``estimate_scale != 1.0`` 时 ``AssembledPrompt.system_tokens`` 应与校准口径一致。"""
+    persona = "人设档案内容" * 100
+    rows = [
+        {"role": "user", "content": "你好" * 20},
+        {"role": "assistant", "content": "嗯。" * 15},
+        {"role": "user", "content": "今天怎么样"},
+    ]
+    dyn = context_blocks.build_dynamic_blocks(
+        now="现在是下午。", memory="记得喜欢红茶。", user_name="用户")
+    scaled = context_blocks.assemble(
+        system_text="系统指令\n\n" + persona,
+        system_sections=[
+            Segment(name="2 角色指令", text="系统指令", source="test"),
+            Segment(name="1 人设", text=persona, source="persona"),
+        ],
+        dynamic=dyn,
+        history_rows=rows,
+        total_budget=100000,
+        estimate_scale=1.25,
+    )
+    assert scaled.est_input_tokens == (
+        scaled.system_tokens + scaled.history_tokens + scaled.dynamic_tokens)
+    assert scaled.system_tokens == scaled.budget_plan["system"] + scaled.budget_plan["core"]
+    assert scaled.base_input_tokens < scaled.est_input_tokens
+
+
 def main() -> int:
     failed = 0
     for name, fn in sorted(globals().items()):
