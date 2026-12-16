@@ -1,9 +1,10 @@
-﻿# MashiroPet · 桌面 Live2D 电子伴侣
+# MashiroPet · 桌面 Live2D 电子伴侣
 
-> 当前版本：**v1.2.0**（2026-12-08）
+> 当前版本：**v1.3.0**（2026-12-16）
 
-> **v1.2.0 更新**：74 套服装（新增 266/340/345 期）· 修复换装/启动原生崩溃（根因：崩溃日志跨线程 dump）·
-> 表情残留与候选动态化 · 聊天空态提示修复 · 上下文预算 32k + 超限降级 · 用户操作日志 · 启动器状态刷新与配色对齐。
+> **v1.3.0 更新**：默认接入 **Irodori-TTS v5**（`mashiro_v5_lora1500`，整段合成 + 13 情绪与台词语气映射 + 解耦 GSV `voices.json`）·
+> **TTS 磁盘缓存 + 聊天框 `▶` 语音重播**（默认 7 天自动清理 + 设置窗一键清理）· **`3-启动语音.cmd` 自动配套分卷模型包与本机 Irodori 引擎** ·
+> 设置窗补齐全部页面与浅色/深色/跟随系统主题切换 · 主动消息补齐情绪语气 · 历史上下文预算放宽与记忆库并发写锁审计 · S8 双端伴游服务与联调工具。
 
 一个跑在 Windows 桌面上的 **Live2D 电子伴侣**：透明置顶、可拖可点、会说话、有记忆、能感知你在做什么，并主动开口。
 
@@ -11,7 +12,7 @@
 > 角色设计 / Live2D 模型 / 贴图 / 动作 / 语音版权归 Bushiroad / Craft Egg / BanG Dream! Project 等原权利方所有，**本仓库与便携包不含任何角色模型与音频素材**，需使用者自备；公共 Release 另附**个人同人用途**的模型包/语音包（`personal-fan-use-only`），**请勿再分发、请勿商用**（见 [素材准备](#素材准备重要)、`docs/SETUP.md` 与 `NOTICE.md`）。
 > 本项目与任何官方实体无关联、无授权、无背书。
 
-> 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.2.0）。
+> 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.3.0）。
 > 每轮进展与下一步：[docs/PROGRESS.md](docs/PROGRESS.md)（含来源/commit/验证/后续方向）。
 > 新会话交接：[docs/HANDOFF-NEXT-SESSION.md](docs/HANDOFF-NEXT-SESSION.md)（九工作流/排查/派活/GitHub 发布）。
 > Live2D 下载器：[docs/LIVE2D-DOWNLOADER-GUIDE.md](docs/LIVE2D-DOWNLOADER-GUIDE.md)（74 套/路径/超时重试）。
@@ -26,10 +27,10 @@
 | 服装 | 74 套服装右键切换、持久化、换装保持缩放/置顶、换装稳定（重建 Lua 引擎状态 + 单帧重试）、首次换装缓存加速 |
 | 对话 | LLM 对话（OpenAI 兼容接口，默认 DeepSeek）、流式输出到气泡/聊天窗、动作标签解析、情绪→动作/表情映射、历史补标签 |
 | 记忆库 v2 | 长期记忆抽取与注入、关系（好感/信任/熟悉度/心情）、可编辑记忆窗（新增/编辑/删除/置顶/导入导出/审计）、注入预览 |
-| 语音·说 | GPT-SoVITS 合成（外部 HTTP 服务）、逐句切分/翻译、口型同步、气泡时长≈语音、连续播放、打断、静音 |
+| 语音·说 | TTS 合成（默认 Irodori v5 整段合成 + 13 情绪语气映射，可切 Irodori v4 / GPT-SoVITS）、`data/tts_cache/` 磁盘缓存（默认 7 天清理）与聊天框 `▶` 重播、口型同步、连续播放、打断、静音 |
 | 语音·听 | 常听 ASR（SenseVoice CPU 默认 / faster-whisper 回退）、VAD 判停、可选 KWS 唤醒词、用户话术上屏、回合期间暂停采集 |
 | 感知 / 主动 | 前台窗口/进程/空闲感知、情景段落、主动问候规则（morning / water / sedentary / late_night / bedtime / startup / return）、本地零 token 判定 |
-| 界面 | 聊天窗、记忆库窗、设置窗（部分）、日志看板（live_server） |
+| 界面 | 聊天窗（含语音重播）、记忆库窗、设置窗（全页 + 浅色/深色/跟随系统主题）、双端配对窗、日志看板（live_server） |
 | 更新 | 聊天窗「检查更新」：GitHub Release 查询 → SHA256 校验 → 解压新目录 → 旧数据迁移（不含旧模型包）→ 迁移报告 |
 | 工程 | host + pet 双进程、单实例守卫、跨进程契约 v3、完整测试与自检脚本、日志落盘 |
 
@@ -59,7 +60,7 @@
 | Python | **3.12**（64 位）；必须用项目 venv（`setup.cmd` 会创建） |
 | 显卡 | 非必须。Live2D 用 OpenGL 渲染；NVIDIA GPU 可加速 SenseVoice Vulkan（可选） |
 | LLM | 任意 OpenAI 兼容接口（默认 DeepSeek），需要自己的 API key |
-| TTS（可选） | 独立安装 [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) v2/v2Pro，通过 `127.0.0.1:9880` 提供 HTTP 合成 |
+| TTS（可选） | 默认自备 Irodori-TTS v5（OpenAI 兼容，`127.0.0.1:8088`）；也可切换 Irodori v4（9881）或独立安装 [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) v2/v2Pro（9880）提供 HTTP 合成 |
 | ASR（可选） | 默认 faster-whisper（首次联网自动下载模型）；推荐 SenseVoice GGUF（需自备模型文件） |
 
 > 即使什么都不配置，`run.cmd --ui --spawn-pet` 也能启动；只是没有模型/对话/语音。
@@ -69,11 +70,11 @@
 ## 快速开始
 
 > **从 GitHub 下载的用户**：有两种用法
-> 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.1.0-win64-portable.zip`，
->    解压 → 双击 **`1-启动与设置.cmd`**（向导 1→5 步：填 API key、导入模型/语音包、GSV、ASR）→
->    点「✅ 启动桌宠」；以后每次双击 **`1-启动与设置.cmd`** 再点绿色按钮，要语音先双击 **`3-启动语音.cmd`**，
+> 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.3.0-win64-portable.zip`，
+>    解压 → 双击 **`1-启动与设置.cmd`**（向导按步骤配置 API key、导入模型包，可选 ASR；默认 TTS 为 `irodori-v5` 8088）→
+>    需要语音时先双击 **`3-启动语音.cmd`**（自动配套统一分卷模型包与本机 Irodori 引擎），再双击 **`1-启动与设置.cmd`** 点绿色按钮启动桌宠；
 >    只换 key 双击 **`4-换API.cmd`**。
->    详见包内 **`使用说明.md`**（或仓库 [`docs/PORTABLE-GUIDE.md`](docs/PORTABLE-GUIDE.md)）。
+>    详见包内 **`使用说明.md`**（或仓库 [`docs/PORTABLE-GUIDE.md`](docs/PORTABLE-GUIDE.md)）及 [`docs/TTS-BACKENDS.md`](docs/TTS-BACKENDS.md)。
 > 2. **源码版**：按下面步骤安装，或看 **[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)**。
 >
 > 发布者上传流程见 [`docs/GITHUB-RELEASE-GUIDE.md`](docs/GITHUB-RELEASE-GUIDE.md)。
@@ -137,9 +138,11 @@ run.cmd --ui --spawn-pet --voice
 | 对话 | `brain.api_key`（+ `brain.base_url/model`） |
 | 记忆库 | 无额外依赖；记忆抽取走 `brain.aux_model` |
 | 主动问候/情景感知 | 无额外依赖（纯本地）；主动开口时调 1 次 aux LLM |
-| 语音输出 | GPT-SoVITS api_v2 + `resources/tts/voices.json`（权重/参考音频） |
+| 语音输出 | 默认 Irodori-TTS v5 服务（`irodori-v5`，8088，自备或按 Release 分卷指引下载，见 [docs/TTS-BACKENDS.md](docs/TTS-BACKENDS.md)）；可选 GPT-SoVITS（9880）需要 `api_v2` + `resources/tts/voices.json`（权重/参考音频） |
 | 语音输入 | 麦克风；默认 faster-whisper（联网下载）或自备 SenseVoice GGUF |
-| 换装 59 套 | 每套一套完整模型目录（见 SETUP） |
+| 换装 74 套 | 每套一套完整模型目录（见 SETUP） |
+
+> **TTS 默认后端为 `irodori-v5`（Irodori-TTS v5，默认 `http://127.0.0.1:8088`）**。可在设置窗「语音」页的「TTS 引擎」切换为 `irodori`（v4，9881）或 `gsv`（GPT-SoVITS，9880），并用「测试连接」探活；切换后需重启。自备 Irodori v5 服务与模型下载方式见 [docs/TTS-BACKENDS.md](docs/TTS-BACKENDS.md)（模型很大，走 Release/大文件，不进 git）。
 
 ---
 
@@ -217,7 +220,7 @@ notepad resources\characters\仓田真白\用户信息.md
 | `schemas/` | 清单契约：`model-package.schema.json` / `voice-package.schema.json`（打包工具校验用） |
 | `docs/` | 架构/契约/任务/交接/验收文档；`docs/SETUP.md` 是完整配置指南 |
 | `run.cmd` / `run-voice.cmd` | 启动器（`run-voice.cmd` = 带语音输入）；首次运行会从 example 生成 config.json |
-| `start-tts.cmd` | 启动 GPT-SoVITS api_v2（端口 9880） |
+| `start-tts.cmd` / `start-irodori-v5.ps1` | 自动配套统一分卷模型包与本机 Irodori 引擎并启动 Irodori-TTS v5（端口 8088；便携版里是 `3-启动语音.cmd`，旧 GPT-SoVITS 保留为 `start-tts-gsv.cmd`） |
 | `setup.cmd` | 一次性安装：创建 `.venv` + 安装依赖 + 环境探针 + 生成 config.json |
 | `换API.cmd` / `set-api.ps1` / `API-KEY.example.txt` | **换 LLM API Key**：把 key 填进 `API-KEY.txt`（模板复制）→ 双击 `换API.cmd` 写入 `config.json` 的 `brain.api_key`，重启生效；不重跑首次配置。便携版里是 `4-换API.cmd` |
 | `requirements.txt` | Python 依赖 |
@@ -238,10 +241,10 @@ notepad resources\characters\仓田真白\用户信息.md
 ```powershell
 # 模型包：<models_dir>/mashiro/* → dist/*.modelpkg.zip|.zst
 .venv\Scripts\python.exe tools\pack.py model build --src resources\models_patched\mashiro --format both
-.venv\Scripts\python.exe tools\pack.py model verify  dist\mashiro-models-1.0.0.modelpkg.zip
-.venv\Scripts\python.exe tools\pack.py model install dist\mashiro-models-1.0.0.modelpkg.zst --dest resources\models_patched
+.venv\Scripts\python.exe tools\pack.py model verify  dist\mashiro-models-1.1.0.modelpkg.zip
+.venv\Scripts\python.exe tools\pack.py model install dist\mashiro-models-1.1.0.modelpkg.zst --dest resources\models_patched
 
-# 语音包：voices.json 的一个音色（+ 参考音频，可选权重）→ dist/*.voicepkg.zip
+# 语音包（仅 GPT-SoVITS 方案使用）：voices.json 的一个音色（+ 参考音频，可选权重）→ dist/*.voicepkg.zip
 .venv\Scripts\python.exe tools\pack.py voice build   --voice-id mashiro
 .venv\Scripts\python.exe tools\pack.py voice verify  dist\mashiro-voice-1.0.0.voicepkg.zip
 .venv\Scripts\python.exe tools\pack.py voice install dist\mashiro-voice-1.0.0.voicepkg.zip --set-default
@@ -284,7 +287,7 @@ run.cmd --no-tts
 
 - **启动一闪就退**：用 `setup.cmd` 创建 venv，并确认 `python --version` 是 3.12；`run.cmd` 会先做 `import PySide6, OpenGL, lupa.luajit21` 自检。
 - **模型不显示 / 换装菜单为空**：检查 `config.json` 的 `models.models_dir`；目录下每套服装要有 `model.json`。
-- **没有声音**：`start-tts.cmd` 需指向你自己的 GPT-SoVITS 安装（`GSV_DIR` 或环境变量 `MASHIRO_GSV_DIR`）；9880 未就绪时会自动退化成纯文字。
+- **没有声音**：默认需要自备 Irodori v5 服务（8088，见 [docs/TTS-BACKENDS.md](docs/TTS-BACKENDS.md)）；若要改用 GSV，在设置窗「语音 → TTS 引擎」切到 `gsv`，并让 `start-tts.cmd` 指向你自己的 GPT-SoVITS 安装（`GSV_DIR` 或环境变量 `MASHIRO_GSV_DIR`，9880）。TTS 服务未就绪时会自动退化成纯文字。
 - **没有识别/麦克风**：`host\voice\selfcheck_s3a.py --devices` 看设备；首次 faster-whisper 需要联网下载模型。
 - **lupa 报 `require("ffi")` 失败**：说明 venv 里装的是普通 lupa 而不是带 LuaJIT 的 wheel；重跑 `setup.cmd`，或用 Python 3.12 64 位重建 venv。
 - **双实例**：`run.cmd` 有单实例守卫，第二份会提示已有实例在运行。

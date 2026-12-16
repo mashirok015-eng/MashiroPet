@@ -1,7 +1,19 @@
-# 模型资产代际对照：当前 59 套 vs 本地代际 73 套
+# 模型资产代际对照：当前 74 套现状与 59 套 vs 本地 73 套历史记录
+
+> **现状对齐说明（2026-12-07 / v1.2.0 更新）**：
+> * 2026-12-07（commit `82022f8`）已按 Bestdori `026_*` 资源树（74 服装 + 1 个共享 `general`）将
+>   `resources/models_patched/mashiro/` 补齐至 **74 套**（在 2026-12-01 的 59 套基础上补齐了
+>   本地代际 14 个独立 MOC 及 `event_272_story_01` 共 15 套，保留 `dream_festival_5_ur`）；
+> * [`docs/asset-inventory.json`](asset-inventory.json) 与安装记录 `resources/models_patched/.mashiropet/mashiro.json`
+>   （`mashiro-models-1.1.0.modelpkg.zip`）已同步更新为 **74 套 / 3,593 文件 / 122,502,705 B / 148 贴图槽 / `missing_files=0`**；
+> * `resources/outfit.json` 已补齐 74/74 条中文显示名（其中 `live_event_318_ur` / `326_r` / `334_ur` 缺官方活动副标题，
+>   `340_ur` / `345_sr` 为按日文标题意译，见 `docs/LIVE2D-DOWNLOADER-GUIDE.md` §4.2）；
+> * 下文保留 2026-12-01「59 套 vs 本地 73 套」的原始代际对比记录，供追溯 `dream_festival_5_ur` 与各期来源。
+
+---
 
 > 生成：2026-12-01（D7 资产/换装，P1-8）。**只写文本，不复制任何资产字节**。
-> 机器可读证据：本仓库 [`docs/asset-inventory.json`](asset-inventory.json)（59 套逐套 sha/size/计数）。
+> 机器可读证据：本仓库 [`docs/asset-inventory.json`](asset-inventory.json)（已于 2026-12-07 更新为 74 套逐套 sha/size/计数；下文表为 2026-12-01 时 59 套基线快照）。
 > 朋友资料包证据：`_data/friend_research_20261129_v2/06_ASSET_COMPARE.md`（只读，v2）。
 > 口径：本文的「当前」= 仓库 `resources/models_patched/mashiro/`（59 套，安装记录
 > `resources/models_patched/.mashiropet/mashiro.json` 显示来源包

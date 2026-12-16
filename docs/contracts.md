@@ -1,7 +1,7 @@
 # 总线契约（权威定义）
 
 > **当前版本：`PROTOCOL_VERSION = 3`**（2026-11-20 用户批准新增 `pet.menu`；v2 于 2026-11 冻结）。代码在 `app/shared/contracts.py`；**两者必须一致**。
-> 改这里 → 改代码 → `PROTOCOL_VERSION += 1` → 在 `docs/progress-lead.md` 记一笔。
+> 改这里 → 改代码 → `PROTOCOL_VERSION += 1` → 在 `docs/PROGRESS.md` 记一笔。
 > 传输：`127.0.0.1` 上的 TCP，一行一条 JSON（`\n` 结尾），单行上限 1 MiB。
 > 鉴权：连接后第一条必须是 `hello`，带 `token`；不对就回 `pet.error{bad_token}` 并断开。
 
@@ -9,7 +9,7 @@
 
 ```jsonc
 {
-  "v": 2,                       // 协议版本，必须相等
+  "v": 3,                       // 协议版本，必须相等
   "type": "pet.action",         // 必须在已知类型表里
   "ts": 1790410845.901,         // 秒级时间戳，只用于日志对齐，不参与逻辑
   "payload": { },               // 对象；字段见下
@@ -22,7 +22,7 @@
 用途是「这条动作是哪个 turn 产生的」。`make(..., trace=...)` 构造，`new_trace()` 生成。
 
 > **便利参数（2026-11 追加，S4 申请）**：`pet_action` / `pet_bubble` / `pet_emotion` 三个构造函数接受可选 `trace=`。
-> 它只写信封、不改 payload，所以**线上形状与版本号都不变**（仍是 2）。
+> 它只写信封、不改 payload，所以**线上形状与版本号都不变**（不引发版本号递增；当前为 3）。
 
 ## 2. 类型总表（21 个）
 
@@ -162,7 +162,7 @@ pet                          host
 2. 同步改本文件；
 3. `PROTOCOL_VERSION += 1`；
 4. 跑三条：`python -m shared.contracts`、`python tests/test_contracts_schema.py`、`python tests/m0_smoke.py`；
-5. 在 `docs/progress-lead.md` 记「改了什么、为什么、谁受影响」。
+5. 在 `docs/PROGRESS.md` 记「改了什么、为什么、谁受影响」。
 
 ### 版本历史
 

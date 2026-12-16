@@ -35,7 +35,7 @@
    - `dist/mashiro-models-1.1.0.modelpkg.zst`（30.4 MB）
    - `dist/mashiro-models-1.1.0.manifest.json`
    - 校验：`74 套服装 / 3593 文件 / 114.7 MiB`，`model verify` exit 0；
-6. 重打本预览包：**`1.2.0-ui-preview6`**（74 套模型随私用/评测目录）。
+6. 重打本预览包：**`1.2.0-ui-preview6`**（74 套模型随本地评测目录）。
 7. 新增下载器指南：`docs/LIVE2D-DOWNLOADER-GUIDE.md`。
 
 ## 本包/项目运行方式
@@ -59,6 +59,6 @@ cd D:\MashiroPet
 
 ## 注意
 
-- 模型/贴图/音频受版权保护，**不要上传 GitHub 公开 Release**；本包是本地评测/私用包。
+- 模型/贴图/音频受版权保护，**不要上传 GitHub 公开 Release**；本包是本地评测包。
 - 旧 `mashiro-models-1.0.0`（71 套）保留作历史，不要原地覆盖；新版本号用 `1.1.0`。
 - 预览包 `1.2.0-ui-preview5` 是旧 71 套；本包替换为 `preview6`。

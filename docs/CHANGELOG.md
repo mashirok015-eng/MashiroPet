@@ -1,9 +1,22 @@
-﻿# 版本日志（CHANGELOG）
+# 版本日志（CHANGELOG）
 
 本文件是**仓库内**的版本历史；`dist/release/RELEASE-NOTES.md` 是随 Release 上传的发布说明（不进 git）。
-版本号与 git tag 对应：`v1.0.0` → `v1.1.0`。
+版本号与 git tag 对应：`v1.0.0` → `v1.3.0`。
 
 > 每轮开发进展与下一步统一记在 [`docs/PROGRESS.md`](PROGRESS.md)；本文件只写“已发版”的版本历史。
+
+---
+
+## v1.3.0（2026-12-16）
+
+**Irodori-TTS v5 默认后端 + 语音磁盘缓存/重播 + 一键配套脚本 + 全页设置/主题与 S8 双端（正式发版）**
+
+- **Irodori-TTS v5 默认引擎**：默认切换至 `irodori-v5`（OpenAI 兼容 `127.0.0.1:8088`，`mashiro_v5_lora1500`），整段一次合成；13 情绪 + 台词标点/括号/口吃自动派生 `style_caption`；与 GSV `voices.json` 彻底解耦，补探活 30s 缓存与打断异常分类；保留 Irodori v4（9881）与 GPT-SoVITS（9880）随时切换/回滚。
+- **语音磁盘缓存与聊天框重播**：合成音频原子缓存至 `data/tts_cache/`，聊天框已发声消息（含主动消息）支持 `▶` 按钮与右键「重播语音」（保留 Live2D 口型与静音开关，缓存缺失时按原情绪重新合成）；支持设置窗一键清除缓存与默认 7 天自动过期清理。
+- **一键语音配套脚本**：新增 `start-irodori-v5.ps1` 与新版 `3-启动语音.cmd`（`start-tts.cmd`），自动扫描并配对 Release 统一分卷模型包（`mashiro_v5_lora1500` + `Semantic-DACVAE` + `voices`）与用户本机 Irodori 引擎，首次未扫到支持拖拽目录记住路径并自动对齐 `config.json`。
+- **对话、主动、记忆与桌宠修复**：`brain.history_token_budget` 放宽至 `8000` 并修正 32k 窗口内降级标记；主动消息接入 `emotion_for_cue()` 情绪语气；`MemoryDB` 全量 26 个写方法加 `RLock` 与新增/淘汰审计；修复 `pet/main.py` 中 `voice.lip_max_open` 配置读取与人设侧车 17 条 `kind` 校验。
+- **UI 全页设置、主题切换与 S8 双端**：设置窗补齐 `senses` / `chat` / `about` 页与 TTS「测试连接」，新增 `light` / `dark` / `system` 运行时主题切换；新增 S8 局域网双端伴游服务（`host/companion/*` + 二维码配对窗 + `tools/s8_probe.py` 测试台，默认关闭）。
+- **工具与工程门禁**：新增 74 套 Live2D 可播性扫描 `tools/playability_sweep.py`、轻量 GitHub Actions CI，`release_preflight.py` 支持分卷包连续性与校验和检查。
 
 ---
 
@@ -17,6 +30,28 @@
 - 预算升级：32k 窗口 + 输出预留 + 分类预算 + 超限降级为「人设+当前输入」+ usage 校准；
 - 新增用户操作日志（仅元数据，保留 30 天）；启动器保存 key 后立即刷新状态、配色对齐桌宠 UI；
 - 验证：全量 **68/68 PASS**；`release_preflight --tag v1.2.0` 通过。
+
+---
+## Unreleased（UI 预览 `1.2.0-ui-preview12`，2026-12-16）
+- **按训练审阅补语气/语流**：`style_caption_for_emotion(emotion, fallback, text)` 按台词自动加 `語尾を上げて`（？）/`感嘆を込めて`（！）/`心の中のつぶやき`（整句括号）/`口ごもりがちな`（真结巴才加）；`shy`/`hurt` 不再固定口吃；`excited` 改用 `嬉しそうな`（`楽しげな`=笑）；组合校准到训练集常见写法；v5 下 `speed` 固定 1.0。
+- 冒烟：`irodori-tts-v5` + `pet.ready`。
+
+---
+## Unreleased（UI 预览 `1.2.0-ui-preview11`，2026-12-16）
+- **情绪 → V5 style_caption**：brain 13 情绪映射为训练口径日文风格串（happy→「嬉しそうな、やや早口、大きめの声、抑揚ゆたか」等），未知/calm 回落 `tts.style_caption`；日志 `[voice] 情绪 → style_caption：…`。
+- preview11 冒烟：`TTS 后端：irodori-tts-v5` → `TTS 就绪` → `pet.ready`。
+- 备注：本轮仅做本地预览构建，公开上传包未改。
+
+---
+## Unreleased（UI 预览 `1.2.0-ui-preview10`，2026-12-15 晚）
+- **TTS 默认改为 Irodori-TTS v5**（`mashiro_v5_lora1500`，OpenAI 兼容服务 8088）；GSV / Irodori v4 仍可切回。
+- **不分句**：v5 回复整段一次合成（避免逐句 style_caption 造成情绪起伏）；`voice.split_max_chars<=0`
+  也可强制不分句；GSV 仍按句。
+- **设置窗**：新增「TTS 引擎」下拉（GPT-SoVITS·9880 / Irodori v4·9881 / Irodori v5·8088）、
+  地址自动填、「测试连接」探活（不加载模型）、`tts.style_caption`。
+- **默认/纠偏**：`config.example.json` 默认 v5；backend 与 endpoint 明显不匹配时按后端默认端口纠正并 WARNING。
+- 文档：`docs/TTS-BACKENDS.md` 重写；README TTS 段更新；启动向导第 4 步提示默认引擎。
+- 验证：定向测试全绿；preview10 冒烟 `TTS 就绪：irodori-tts-v5`、`exit=0`。
 
 ---
 ## Unreleased（UI 预览 `1.2.0-ui-preview8`，2026-12-08 深夜）

@@ -16,7 +16,7 @@
 
 | 文件 | 作用 | 大小（v1.0.0） |
 |---|---|---|
-| `mashiro-models-1.0.0.modelpkg.zip` | **模型包**：仓田真白 59 套服装（Cubism 2.1） | ≈ 69 MB |
+| `mashiro-models-1.0.0.modelpkg.zip` | **模型包**：仓田真白 74 套服装（Cubism 2.1；早期 v1.0.0 为 59 套） | ≈ 69 MB |
 | `mashiro-models-1.0.0.modelpkg.zst` | 模型包（运行时归档，省空间；换装菜单受限，见 §3.3） | ≈ 24 MB |
 | `mashiro-voice-1.0.0.voicepkg.zip` | **语音包**：GPT-SoVITS v2ProPlus 权重 + 8 条参考音频 + 参数 | ≈ 314 MB |
 | `SHA256SUMS.txt` | 上述文件的校验和（防下载损坏/被改） | 1 KB |
@@ -84,7 +84,7 @@ setup.cmd
 .venv\Scripts\python.exe tools\pack.py model verify mashiro-models-1.0.0.modelpkg.zip
 ```
 
-看到 `OK · 59 套服装 / 2816 个文件 / 92.7 MiB` 即正常；失败说明下载损坏，重新下载（或用 `SHA256SUMS.txt` 核对）。
+看到 `OK · 74 套服装`（早期 v1.0.0 为 `59 套服装 / 2816 个文件 / 92.7 MiB`）即正常；失败说明下载损坏，重新下载（或用 `SHA256SUMS.txt` 核对）。
 
 ### 3.2 安装（推荐 ZIP / 目录形式）
 
@@ -95,7 +95,7 @@ setup.cmd
 安装结果：
 
 ```
-resources\models_patched\mashiro\<59 套服装>\model.json …
+resources\models_patched\mashiro\<74 套服装>\model.json …
 resources\models_patched\.mashiropet\mashiro.json   ← 安装记录（运行时忽略）
 ```
 
@@ -103,7 +103,7 @@ resources\models_patched\.mashiropet\mashiro.json   ← 安装记录（运行时
 
 | 形式 | 换装菜单（右键 → 服装） | 体积 | 适用 |
 |---|---|---|---|
-| **ZIP / 目录形式** | ✅ 59 套都能切 | 93 MB | **推荐**，完整功能 |
+| **ZIP / 目录形式** | ✅ 74 套都能切 | 93 MB | **推荐**，完整功能 |
 | `.zst` 归档 | ❌ 空（运行时枚举只扫目录） | 24 MB | 只要固定一套服装、省空间/省文件数 |
 
 `.zst` 安装：
@@ -118,7 +118,7 @@ resources\models_patched\.mashiropet\mashiro.json   ← 安装记录（运行时
 ```powershell
 .venv\Scripts\python.exe pet\selfcheck.py --report
 # 期望：report: PASS，motion_names 35、expression_names 11
-run.cmd --ui --spawn-pet     # 应出现桌宠；右键 → 服装 能看到 59 套
+run.cmd --ui --spawn-pet     # 应出现桌宠；右键 → 服装 能看到 74 套
 ```
 
 ---
@@ -312,10 +312,12 @@ run.cmd --seconds 20                 # 冒烟 20 秒自动退出
 
 ### 6.4 验收清单
 
-- [ ] 桌宠出现、可拖动/缩放，右键 → 服装 有 59 套且能切换；
+- [ ] 桌宠出现、可拖动/缩放，右键 → 服装 有 74 套且能切换；
 - [ ] 聊天窗能输入、有回复、有动作/表情、气泡正常；
 - [ ] 说话后聊天窗出现「你：…」（ASR）；
 - [ ] 回复有声音 + 口型（TTS；9880 在线时）；
+- [ ] 已发声的回复末尾有 `▶` 重播按钮，点击或右键「重播语音」可重播（并同步口型）；
+- [ ] 设置 →「语音」页可查看语音缓存条数/大小、调整保留天数（默认 7 天）或点「清除语音缓存」；
 - [ ] 日志 `_data\logs\run-*.log` / `console-*.log` 无报错。
 
 ---
@@ -343,7 +345,7 @@ run.cmd --seconds 20                 # 冒烟 20 秒自动退出
 ## 8. 附录 A：自己制作/更新包（打包者用）
 
 ```powershell
-# 模型包（源目录 = resources\models_patched\mashiro\，59 套）
+# 模型包（源目录 = resources\models_patched\mashiro\，74 套）
 .venv\Scripts\python.exe tools\pack.py model build --src resources\models_patched\mashiro `
     --format both --id mashiro-models --version 1.0.0 --source-date-epoch 1764000000
 

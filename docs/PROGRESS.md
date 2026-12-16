@@ -1,3 +1,67 @@
+## 2026-12-16 深夜 · v1.3.0 正式发版（便携包 + Irodori v5 统一分卷包 + Release 预检）
+
+- 更新 `README.md`、`docs/CHANGELOG.md`（`v1.3.0`）、`docs/九维评测-现状与改进计划.md`（§11.14）、`docs/HANDOFF-NEXT-SESSION.md`；整理未推送提交历史确保公开仓库无内部冗余记录。
+- 构建 `MashiroPet-1.3.0-win64-portable.zip` 与统一分卷语音模型包 `mashiro-irodori-v5-1.0.0.7z.001..`（单卷 ≤2 GB，含 `mashiro_v5_lora1500`、`Semantic-DACVAE-Japanese-32dim`、`voices/mashiro.wav` + `voices.json` 及 `mashiro-irodori-v5-1.0.0.manifest.json`），打标签 `v1.3.0`，执行 `tools/release_preflight.py --tag v1.3.0` 预检并上传 GitHub Release `v1.3.0`。
+
+---
+
+## 2026-12-16 晚 · Irodori-TTS v5 自动配套启动脚本（`preview15`）
+
+- **语音服务一键配套脚本**：
+  - 新增 `start-irodori-v5.ps1`（纯 ASCII，兼容 PowerShell 5.1）并更新 `start-tts.cmd`（便携包内 `3-启动语音.cmd`），原 GPT-SoVITS 脚本保留为 `start-tts-gsv.cmd`。
+  - 支持自动发现本机 Irodori-TTS / `Irodori-TTS-Server`（合并目录与独立安装两种布局）与统一分卷解压后的 Mashiro v5 语音模型包（`mashiro_v5_lora1500/`、`Semantic-DACVAE-Japanese-32dim/weights.pth`、`voices/`）；首次未自动扫到时支持拖拽文件夹一次记住到 `irodori-v5-paths.json`（已入 `.gitignore`），自动对齐 `config.json`（`tts.backend=irodori-v5`、`127.0.0.1:8088`）并防止 `8088` 重复双开。
+  - 更新 `packaging/stage_portable.ps1`（同步分发 `start-irodori-v5.ps1`）、`.gitignore`（忽略 `irodori-v5-paths.json` 与 `resources/tts/irodori-v5/`）、`docs/PORTABLE-GUIDE.md`、`docs/TTS-BACKENDS.md`，新增 `tests/test_start_irodori_v5_script.py`（3/3 PASS）。
+- **预览包 `preview15` 与旧评测包清理**：
+  - 构建并组装 `dist\eval\MashiroPet-1.2.0-ui-preview15\MashiroPet-portable`（74 套服装 + `3-启动语音.cmd` / `start-irodori-v5.ps1`）；便携包内 `-DryRun` 退出 0；无弹窗冻结冒烟 `MashiroPetPet.exe --no-gui`（`exit=0`，`exit=clean`）与离屏 `MashiroPet.exe --ui`（`exit=0`，`irodori-tts-v5` 预热 1935 ms 就绪）均通过。
+  - 已清理 `dist/eval/` 下旧包 `MashiroPet-1.2.0`、`preview12`、`preview13`（`preview14` 因当前正在运行中仅剩占用文件，退出后可删除）。
+
+---
+
+## 2026-12-16 下午（续2） · 语音缓存与聊天框重播 + 公开文档清理（`preview14`）
+
+- **语音磁盘缓存与聊天框重播**：
+  - 新增 `host/voice/cache.py`（`TtsAudioCache`、`make_cache_key`、`combine_wavs`、`inspect_wav`、`format_cache_size`），音频以 `<app_root>/data/tts_cache/<key>.wav` + `index.json` 原子落盘（仅完整合成写入，打断/异常不写）。
+  - `shared/config.py` & `config.example.json` 新增 `voice.cache.enabled`（默认 `true`）与 `voice.cache.retention_days`（默认 `7`，启动及每 6 小时后台自动清理）。
+  - `host/integrate.py`、`host/ui/chat.py`、`host/ui/app.py`、`host/ui/settings.py`：聊天框已发声助手消息（含主动消息）末尾新增 `▶` 按钮与右键「重播语音」，优先走本地缓存经原 player 播放（保留口型与静音开关），未命中时用原情绪重新合成；设置「语音」页新增开关、保留天数、条数/大小展示与「清除语音缓存」二次确认按钮。
+  - 新增 `tests/test_voice_cache_replay.py`（26/26 PASS，`exit=0`）并注册到 `tools/run_all_tests.py`；同步 `tests/test_settings_s6.py`、`docs/TTS-BACKENDS.md`、`docs/USER-GUIDE.md`。
+- **公开文档隐私清理**：清理 `CHANGELOG.md`、`HANDOFF-NEXT-SESSION.md`、`LIVE2D-74-NOTES.md`、`PROGRESS.md`、`九维评测-现状与改进计划.md` 中的私有本地包与内部测试记录（私有构建流程迁至未入库 `_data/private-notes/HANDOFF-PRIVATE.md`）。
+- **预览包重打与冻结冒烟（`preview14`）**：`dist\eval\MashiroPet-1.2.0-ui-preview14\MashiroPet-portable`（`VERSION=1.2.0-ui-preview14`，74 套服装 + 配置/数据迁移）；`MashiroPetPet.exe --no-gui`（`exit=0`，`exit=clean`）与离屏 `MashiroPet.exe --ui`（`exit=0`，`irodori-tts-v5` 预热 2566ms 就绪、`[host] bye`）均正常退出；已清理临时 `_data\pyi-release` 与 `dist\portable`。
+
+---
+
+## 2026-12-16 下午（续） · 多维度并行收口与 S8 双端重启（优先级 B→C→E→A→D）
+
+> 统筹：首脑协调 **11 个维度智能体**（D1–D9 + S6 UI + S8 双端）分两批（并行切片 + 串行共享汇合点）落地，未做 git commit/push、未删 `dist/release` 旧目录、未起停 8088 服务。
+
+### 已落地改动
+
+- **D4 / D9（TTS v5 解耦与便携包开箱可用）**：
+  - `host/voice/irodori.py` + `host/voice/service_speak.py`：`IrodoriV5Client` / `IrodoriClient` 通过占位 `VoiceProfile` 彻底脱离对 `resources/tts/voices.json` 的强依赖（干净公开便携包默认 `irodori-v5` 不再报错无声）；补齐 `probe` 30s 缓存（`_probe_impl`）与打断 `RequestException → GsvAborted` 分类；`_cfg_get` 兼容嵌套 dict。
+  - `docs/PORTABLE-GUIDE.md`、`docs/GITHUB-RELEASE-GUIDE.md`、`packaging/stage_portable.ps1`、`tools/portable_setup.py`、`tools/release_preflight.py`、`README.md`、`docs/TTS-BACKENDS.md`：写入未来 `<= 2 GB/卷` 分卷 Release 规范；便携包带入 `TTS-BACKENDS.md`；向导按 `tts.backend` 分流不再误报缺 GSV `voices.json`；清理 `1.1.0`/`59 套` 漂移。
+- **D3（Pet 载体 P0 Bug 与测试确定性）**：
+  - `pet/main.py:147`：修复未定义 `cfg` 导致 `voice.lip_max_open` 静默失效；
+  - `tests/test_act_s2.py` / `test_fit_race_s2.py` / `test_click_s2.py`：固定 `rng` 与 hold 边界根除 `test_act_s2` 时序 flake，移除 `"D:/mashiro dsh/dig/models"` 硬编码；新增 `tests/test_v5_bus_e2e_d3.py` 覆盖 V5 整段下 `PetBridge` 气泡/口型/打断离线端到端。
+- **D2 / D1（Prompt 预算放宽 + 人设侧车 kind）**：
+  - `shared/config.py` / `config.example.json` / `host/brain/turn.py` / `host/brain/context_blocks.py`：`brain.history_token_budget` 放宽至 `8000`（`DEFAULT_WINDOW_BUDGET=4000`，修 `window_budget` 吞 `0` Bug），32k 窗口装得下时不再误标 `degraded=True`，修正 `system_prompt` 缓存键漏 `custom_enabled` 及 `system_tokens` 校准口径，同步 `resources/prompt.json` 禁括号规则。
+  - `resources/characters/仓田真白/persona_citations.json` + `tools/check_persona_citations.py` + `tests/test_persona_citations_d1.py`：补齐 17 条 `1.4 kind`（`fact/tendency/example`）校验并接入自动测试；清理 `host/brain/prompt.py::strip_persona_noise` 过时 `"结巴"` 条目。
+- **D5（主动消息情绪与语音语气）**：
+  - `host/proactive/rules.py` / `__init__.py` / `generator.py` + `host/integrate.py::_run_proactive`：新增 `emotion_for_cue()` 兜底映射并接通 `available_expressions`，使主动开口在 V5 下具备情绪词与 `derive_delivery` 问句/感叹语气；加固 `_parse_reply` 尾部半截标签/旁白清洗；清理 `app_map.json` 与 5→7 条注释漂移。
+- **D6（记忆库并发锁与审计）**：
+  - `host/memory/db.py` / `extractor.py` / `relationship.py` + `tests/test_memory_audit_lock_s4m.py`：将 `RLock` 覆盖至全部 26 个写库方法；`extractor.apply` 新增与 `trim_memories` 淘汰统一落 `memory-audit.jsonl`；补齐 9 表 v1→v2 全库升级兼容测试。
+- **D7 / D8（可播性工具 + 工程审计/CI）**：
+  - 新增 `tools/playability_sweep.py` 与 `tests/test_playability_sweep_d7.py`（74 套 × 10 动作 `manifest`/`live` 双模式），清理 `59 套` 文案漂移。
+  - 更新 `tools/run_all_tests.py` `ORDER`（72 项显式编排 + `discover_tests` 兜底新测试共 77 个 `test_*.py`）、`NOTICE.md`（补充 Irodori-TTS/SenseVoice）、`docs/contracts.md`（example/ref 同步）、新增轻量 `.github/workflows/ci.yml`。
+- **S6 UI + S8 双端重启**：
+  - `host/ui/{settings,chat,theme,tokens,memory,console,app}.py`：补齐设置窗 `senses` / `chat` / `about` 后 3 页；实现 `ui.theme`（`light/dark/system` + 注册表检测 + 运行时即时切换）；修复 `voice.speed` 帮助与聊天窗按钮 tooltip；同步 `acceptance-ui.md` / `design-ui-console.md` 与 `tests/test_ui_tokens.py`。
+  - 新增 `host/companion/{__init__,protocol,security,audio_bpat,server}.py`、`host/ui/pairing.py`、`docs/dual-end-design.md`、`tests/test_companion_s8.py`，并在 `requirements.txt`、`shared/config.py`（默认 `companion.enabled=false`）、`host/voice/service_speak.py`（`subscribe_wav`）、`host/integrate.py` 与 `host/ui/app.py`（`open_pairing`）完成接线。
+
+### 验证说明（已实跑全绿）
+
+- **全量回归 79/79 PASS（耗时 196.6s，`exit=0`）**：`.\.venv\Scripts\python.exe -X utf8 tools\run_all_tests.py --md _data\handoff-regression.md`（日志 `D:\MashiroPet\_data\test-runs\20261216-141749`，报告 `_data/handoff-regression.md`）。
+- **专项自检全绿**：`tools/check_persona_citations.py`（17/17 PASS）、`tools/asset_inventory.py --check`（74 套 / 3593 文件 / 116.83 MB 一致）、`tools/playability_sweep.py --mode manifest`（74/74 套、740/740 动作 PASS，`260.3ms`）、`tools/release_preflight.py --docs`（OK）。
+- **预览包重打与冻结冒烟（`preview13`）**：修复 `packaging/MashiroPet.spec` `HIDDEN_COMPANION` 仅注入 `a_host`（避免 `a_setup` 报错），打出并组装 `dist\eval\MashiroPet-1.2.0-ui-preview13\MashiroPet-portable`（`VERSION=1.2.0-ui-preview13`，74 套服装 + 配置/数据/TTS 参考音清单迁移完成）。无弹窗冻结冒烟实测：`MashiroPetPet.exe --no-gui --seconds 2 --port 0`（`exit=0`，`manifest_error=-`，`exit=clean`）与离屏 `MashiroPet.exe --ui --seconds 3 --port 0`（`exit=0`，`[ui] 全局主题：dark`、`[ui] 启动完成：已就绪`、`[host] bye`）均正常退出；已清理临时 `_data\pyi-release` 与 `dist\portable`。
+
+---
 ## 2026-12-07 · Live2D 74 套补齐 + 下载器指南
 
 **commit**：`82022f8`
@@ -40,6 +104,152 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 - 代码/配置：`pet/modelinfo.py`、`resources/outfit.json`、`docs/LIVE2D-DOWNLOADER-GUIDE.md`
 
 ---
+## 2026-12-16 下午 · 清理旧产物 + 交接文件重写
+
+- 清理旧文件（用户要求腾空间）：释放约 **27 GB**（25.5 GB 旧构建/旧包 + 1.5 GB 剩余 pyi 临时），
+  D: 剩 **61.4 GB**。详见 `docs/HANDOFF-NEXT-SESSION.md` §11。原 `D:\Irodori-TTS-5` /
+  `D:\Irodori-TTS-4` 与 8088 服务均未动。
+- 重写 `docs/HANDOFF-NEXT-SESSION.md`（2026-12-16 版）：九维评测各维现状（D1–D9，≈93/100 未复评）、
+  九工作流状态、TTS 现状（Irodori v5 / lora1500 / 不分句 / 情绪→style_caption / 训练审阅已落地）、
+  设置窗与切换工具、排查、发版、纪律、清理记录。
+- 当前 git：main 领先 origin 12 commit（未 push）；8088 加载 lora1500。
+- 全量回归仍待（V5 占显存，先停服务再跑）；最近全量 70/70（12-14），之后新增 3 个测试定向全绿。
+
+---
+## 2026-12-16 · 训练审阅落地 + preview12
+
+- 依据 `_data/tts-emotion-mapping-handoff/TRAINING-REVIEW.md`：
+  `style_caption_for_emotion(emotion, fallback, text)` 按台词自动加语气/语流；
+  `shy`/`hurt` 去掉固定 `口ごもりがちな`（改文本判断）；`excited` 改 `嬉しそうな`；
+  `sad/surprised/tired/concerned/shy` 组合按训练集常见写法校准；v5 下 `speed` 固定 1.0。
+- preview12 冒烟：`TTS 后端：irodori-tts-v5` + `pet.ready`；8088 加载 lora1500。
+- 测试：`test_voice_style_caption_s3b`、`test_voice_gsv_s3b` 73、`test_voice_irodori_v5_s3b`、
+  `test_settings_tts_s6` 62 全绿。
+
+---
+## 2026-12-16 · preview11（情绪映射）
+
+- PyInstaller 重建（含 `style_caption` 情绪映射）→ stage `1.2.0-ui-preview11` →
+  `dist\eval\MashiroPet-1.2.0-ui-preview11`（74 套模型、config、data、voices 迁自 preview10）。
+- preview11 启动冒烟：`TTS 后端：irodori-tts-v5` → `TTS 就绪` → `pet.ready`（进程已随中断结束）。
+- 本轮仅做本地预览构建，公开上传包未改。
+
+---
+## 2026-12-16 · 情绪 → V5 style_caption 映射
+
+- 新增 `host/voice/style_caption.py`：13 个 brain 情绪 → V5 训练口径日文 `style_caption`
+  （happy→嬉しそうな…、calm/未知→默认「落ち着いた…」）；词汇全部来自 `USAGE_V5.md §5`。
+- 管线：`host/integrate.py::_speak_or_skip` 从 `done["emotion"]["emotion"]` 取情绪 →
+  `style_caption_for_emotion` → `_speak_reply(style_caption=…)` → `SpeakRequest.style_caption` →
+  `IrodoriV5Client.tts(style_caption=…)`；日志 `[voice] 情绪 → style_caption：…`。
+- `SpeakRequest` 新增 `style_caption` 字段（默认空）；GSV/v4 忽略；v5 后台按请求覆盖默认 caption。
+- 测试：`test_voice_style_caption_s3b`（13 情绪词表校验）、`test_voice_gsv_s3b` 73 条
+  （含 happy 映射/未知回落）、`test_voice_irodori_v5_s3b`（单次覆盖）；全绿。
+- 注意：正在运行的 preview10 本地构建是旧构建，不含本映射；需重打 preview11 才能生效。
+
+---
+## 2026-12-15 深夜 · V5 TTS 换回 1500 步模型
+
+- 用户决定：**lora1500 定版**。主项目 `D:\Irodori-TTS-5\models\mashiro_v5_lora1500\` 与部署
+  `_data\irodori-run5\models\mashiro_v5_lora1500\` 均已就位；两处 `work\start_tts_server.ps1` 的
+  `IRODORI_CHECKPOINT` 已由用户改为 1500（`USAGE_V5.md` 也已同步为 1500 定版）。
+- 重启 8088 服务后 `/health` 证实：`runtime.checkpoint=...\mashiro_v5_lora1500\model.safetensors`；
+  `status=ok`、`loaded=true`、`model_precision=bf16`。
+- 文档中的 5000 引用改为 1500：`docs/TTS-BACKENDS.md`、`docs/CHANGELOG.md`、
+  `docs/九维评测-现状与改进计划.md` §11.10、`host/voice/irodori.py` docstring、
+  `tests/test_settings_tts_s6.py` 的文档断言；历史 PROGRESS 条目保留原记录。
+
+---
+## 2026-12-15 晚 · preview10 打包
+
+- 重打 PyInstaller → `stage_portable.ps1 -Version "1.2.0-ui-preview10"`（zip 182.4 MB，7-Zip OK）。
+- `dist\eval\MashiroPet-1.2.0-ui-preview10\MashiroPet-portable`：从 preview9 迁入 74 套模型、`config.json`、
+  `data\`（记忆库）、`resources\tts\voices.json`；`tts.backend=irodori-v5 / 8088`。
+- 冒烟（8088 在跑）：`TTS 后端：irodori-tts-v5` → `预热完成 1290 ms` → `TTS 就绪` → `pet.ready` → `exit=0`。
+- 全量回归未跑（V5 占显存 5.5 GB），只跑了定向测试（全绿）；等停掉 V5 再跑全量。
+
+---
+## 2026-12-15 晚 · TTS 不分句（整段一次合成）+ 设置窗 TTS 引擎入口 + 默认 irodori-v5
+
+**commit**：本轮 `feat(voice/ui): TTS 不分句整段合成 + 设置窗引擎选择/测试连接 + 默认 irodori-v5`
+
+- **不分句**（`host/integrate.py::_speak_reply`）：`irodori-v5` 后端**默认整段一次合成**（不再按句切；
+  避免每句各自 style_caption 导致整段情绪起伏）；`voice.split_max_chars <= 0` 也可强制不分句
+  （旧 `or 30` 会把 0 当 30，已修）；GSV / irodori v4 仍按句（默认不变）。日志：`[voice] 不分句：整段一次合成`。
+- **设置窗**（`host/ui/settings.py`）：新增「TTS 引擎」下拉（GPT-SoVITS·9880 / Irodori v4·9881 /
+  Irodori v5·8088；切引擎自动填默认地址，手填地址保留）、`tts.endpoint` 校验、`tts.style_caption` 文本、
+  **测试连接**按钮（后台线程，只 GET `/health` 或 GSV `/`，不加载模型/不起服务/不弹窗）；
+  `voice.split_max_chars` 下限改 0。
+- **默认值**：`shared/config.py` 与 `config.example.json` 的 `tts.backend` 默认改 `irodori-v5`、
+  endpoint `http://127.0.0.1:8088`；新增 `tts.style_caption` 默认；已有用户 config 不改。
+- **构造层纠偏**：`create_tts_backend` 新增 `canonical_tts_backend` / `resolve_tts_endpoint`：
+  endpoint 为空或仍是**别的后端**默认端口时按后端默认地址纠正并 WARNING（不写 config）。
+- **文档**：`docs/TTS-BACKENDS.md` 重写（含用户自备 Irodori v5、模型走 Release/大文件不进 git）；
+  `README` TTS 段补充；`tools/portable_setup.py` 第 4 步提示默认引擎是 Irodori v5。
+- **测试**：`test_voice_gsv_s3b` 72 条（新增不分句 4 条：v5 整段/边界/gsv 仍分句/长请求打断）、
+  `test_settings_tts_s6` 62 项、`test_tts_endpoint_guard_s3b`；既有 voice/ui/settings 回归全绿。
+
+---
+## 2026-12-15 · 接入 Irodori-TTS v5（lora5000）
+
+**commit**：本轮 `feat(voice): Irodori-TTS v5 后端（OpenAI 兼容接口，lora5000）`
+
+- 原 `D:\Irodori-TTS-5` **只读不动**；新建工作副本 `_data/irodori-run5`（6.3 GB：代码 + `mashiro_v5_lora5000` +
+  codec + modernbert，不带 outputs/其它 LoRA），并把副本里的 `work\start_tts_server.ps1` 根路径指向副本。
+- 服务：官方 OpenAI 兼容服务端（`Irodori-TTS-Server`）→ `127.0.0.1:8088`；`/health` 显示
+  checkpoint=`mashiro_v5_lora5000`；bf16，加载 40.9 s，显存约 5.5/8.1 GB（含桌面占用）。
+- 新增 `IrodoriV5Client` / `IrodoriV5SpeakBackend`（`name=irodori-tts-v5`）：
+  `GET /health` 探活、`POST /v1/audio/speech`（`model=irodori-tts`、`voice=mashiro`、`response_format=wav`、
+  `irodori.style_caption` 默认 `落ち着いた、ふつうの速さ、中くらいの音量、抑揚はふつう`，可由
+  `tts.style_caption` 覆盖）。
+- `create_tts_backend` 增加 `tts.backend ∈ {gsv, irodori, irodori-v5}`；`tools/switch_tts.py` 同步支持
+  `irodori-v5`（默认 endpoint 8088）。当前本机配置：`tts.backend=irodori-v5`、`endpoint=http://127.0.0.1:8088`。
+- 验证：`IrodoriV5Client` probe ok、1.36 s 短句；`/v1/audio/speech` 5.16 s 音频 / 3.4 s；app 启动日志
+  `TTS 后端：irodori-tts-v5`、`预热完成 1399 ms`、`TTS 就绪`；离线测试
+  `test_voice_irodori_v5_s3b` / `test_switch_tts` / `test_voice_irodori_s3b` / `test_voice_gsv_s3b(68)` 全绿。
+- 注意：v4 的 9881 与 v5 的 8088 不要同时开；`启动TTS服务.bat` 在原目录会写缓存，所以用副本里的
+  `work\start_tts_server.ps1` 或自行 `PYTHONDONTWRITEBYTECODE=1`。
+
+---
+## 2026-12-14 · 接入 Irodori-TTS v4（原生后端，可切回 GSV）
+
+**commit**：本轮 `feat(voice): Irodori-TTS 原生后端（tts.backend=irodori）`
+
+### 背景
+
+用户用 Irodori-TTS 炼了 `mashiro_lora3500.safetensors`（3.06 GB，LoRA 已并入底座），要求把输出 TTS 换成它。
+原工程 `D:\Irodori-TTS-4` **只读不动**，集成在 `_data/irodori-run` 工作副本里做。
+
+### 做了什么
+
+- **工作副本**：`_data/irodori-run`（11.3 GB 复制，原目录零改动）；新增常驻服务
+  `mashiro_tts_server.py`（端口 9881）：加载一次模型，`POST /tts {text,speed}` → 48 kHz 单声道 wav，
+  `GET /health`；另有 GSV 兼容端点（历史兼容，原生后端已不需要）。
+- **原生后端**：`host/voice/irodori.py`
+  - `IrodoriClient(GsvClient)`：只覆盖 `tts / probe / available / set_weights / set_refer_audio`，
+    播放/口型/打断/探针缓存全部复用 S3b 公共管线；
+  - `IrodoriSpeakBackend(GsvSpeakBackend)`：`name="irodori-tts-v4"`；
+  - `create_tts_backend` 按 `tts.backend` 分发（`gsv` 默认 / `irodori`），可随时切回。
+- **配置（本机）**：`tts.backend=irodori`、`tts.endpoint=http://127.0.0.1:9881`；备份
+  `config.json.bak-irodori`。
+- **启动器**：`_data/irodori-run/启动Irodori语音.cmd`。
+
+### 验证
+
+- `IrodoriClient`：probe ok（cuda）、单句 2.5 s、返回 RIFF wav；
+- app 启动日志：`[voice] TTS 后端：irodori-tts-v4 endpoint=http://127.0.0.1:9881`、
+  `[speak] 权重已设：irodori: 合并模型已内置音色`、`预热完成 2109 ms`、`TTS 就绪`；
+- 新增 `tests/test_voice_irodori_s3b.py`（本地假 HTTP，5 项），
+  `test_voice_gsv_s3b` 68 条 / `test_voice_accept_s3b` 36 项仍全绿；
+- 修 `test_chat_ui_v110` 里写死的 `v1.1.0`（版本已到 1.2.0）。
+
+### 注意
+
+- irodori 服务必须常驻；没起时 TTS 探针会失败 → 自动降级为纯文字（不崩）。
+- 8 GB 显存：模型占用约 5.4 GB，别与其他 GPU 程序同时跑（12-14 曾因此系统卡死）。
+- 切回 GSV：`config.json` 改 `tts.backend=gsv`、`tts.endpoint=http://127.0.0.1:9880`。
+
+---
 ## 2026-12-08 深夜 · v1.2.0 正式发布
 
 **commit**：`5e0b9d4`（发版提交）+ 本轮文档
@@ -70,7 +280,7 @@ Bestdori 上仓田真白有 75 个 `026_` 资源：74 套服装 + 1 个共享 `g
 
 ### 下一步
 
-- 用户人工复核 v1.2.0（换装/表情/空态/设置/长对话）；私用层 PLAY 签收。
+- 用户人工复核 v1.2.0（换装/表情/空态/设置/长对话）。
 
 ---
 ## 2026-12-08 深夜 · 修启动器「填了 key 仍不能启动」+ 启动器配色对齐 + preview8

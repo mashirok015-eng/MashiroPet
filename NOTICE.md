@@ -13,7 +13,9 @@
 | BandoriPet 载体层与业务参考 | https://github.com/HELPMEEADICE/BANDORI-PET-REV （tag `v3.2.0`） | **GPL-3.0** | `pet/` 的渲染/窗口/动作执行器**移植自该项目**；`resources/characters/` 的角色档案文本也来自该项目 |
 | Live2D-v2-Lua | https://github.com/HELPMEEADICE/Live2D-v2-Lua | **LGPL-3.0** | `third_party/live2d-v2-lua/`，纯 LuaJIT 的 Live2D Cubism 2.1 / 3（MOC3）运行时 |
 | GPT-SoVITS | https://github.com/RVC-Boss/GPT-SoVITS | MIT | TTS 服务端（独立进程，通过 HTTP 调用；**不随本仓库分发**） |
+| Irodori-TTS（v4 / v5） | https://github.com/Aratako/Irodori-TTS-Server | MIT | 默认 TTS 服务端（OpenAI 兼容 HTTP 接口，独立进程运行；**本仓库与便携包不含服务端代码与模型权重**，需使用者自备；同人微调/音色权重仅限**个人同人用途**，请勿再分发、请勿商用） |
 | faster-whisper / CTranslate2 | https://github.com/SYSTRAN/faster-whisper | MIT | ASR |
+| SenseVoice（funasr-llamacpp） | FunASR `SenseVoiceSmall` GGUF + `llama.cpp`（`llama-funasr-sensevoice.exe`） | 上游协议（FunASR Model License / MIT） | 本地 ASR 后端（独立二进制子进程调用；**本仓库与便携包不含可执行文件与模型权重**，需使用者自备于 `resources/asr/`，模型权重受上游协议与个人非商用约定限制） |
 | sherpa-onnx / silero-vad | https://github.com/k2-fsa/sherpa-onnx · https://github.com/snakers4/silero-vad | Apache-2.0 / MIT | 唤醒词与 VAD |
 | PySide6 / Qt | https://www.qt.io/ | LGPL-3.0 / 商业 | GUI |
 

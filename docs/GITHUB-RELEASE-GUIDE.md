@@ -4,12 +4,12 @@
 > 挂到仓库的 Releases 页面，让其他人能下载。
 > 本文两条路：**A 网页/GitHub Desktop 手动**（不需要命令，第一次推荐）、**B 令牌 + 脚本自动**。
 
-> ⚠️ **2026-12-07 校正**：本文写于 v1.0.0 首次发布时期；仓库已建、`v1.1.0` 已发布，
-> 文中 `v1.0.0` 标签示例、`-CreateRepo` 建仓流程、以及 `release_preflight.py` 的默认 tag 都已过时。
+> ⚠️ **2026-12-16 校正**：本文最初写于 v1.0.0 首次建仓时期；仓库已建、`v1.2.0` 已发布，
+> 文中 `v1.0.0` 标签示例、`-CreateRepo` 建仓流程、以及路 B `_data/upload_release.ps1` 均已**过时/弃用**。
 > 现状与发新版的正确顺序以 `docs/HANDOFF-NEXT-SESSION.md` §6 为准：
-> 先 commit → 构建/stage → 更新 SHA256SUMS/RELEASE-NOTES → **先打 tag 再跑预检** → 推 main+tag → 上传。
-> `_data/upload_release.ps1` 默认 `-Tag v1.0.0`，还会自动 `git push` 并把 `dist\release` 下全部文件当资产上传，不要直接跑。
-> 本文保留作首次建仓/网页上传的流程参考。
+> 先 commit → 构建/stage → 更新 SHA256SUMS/RELEASE-NOTES → **先打 tag 再跑预检（`tools/release_preflight.py`）** → 推 main+tag → 网页上传。
+> **路 B `_data/upload_release.ps1` 已弃用（历史脚本硬编码 `-Tag v1.0.0`、会强制 `git push` 且把 `dist\release` 整个目录包括 `_archive/` 当资产上传），请勿直接运行**；统一走路 A（网页上传）。
+> 未来若包含 Irodori-TTS v5 模型/服务端，见文末 **§1.3「Irodori-TTS v5 模型与服务端分卷分发规范」**。
 
 ---
 
@@ -18,9 +18,10 @@
 | 内容 | 放哪 | 原因 |
 |---|---|---|
 | 代码 / `docs/` / `tools/` / `schemas/` / `tests/` / `LICENSE` / `NOTICE.md` | **仓库**（git） | 体积小，需要版本管理 |
-| `MashiroPet-1.1.0-win64-portable.zip`（便携版） | **Release 资产** | 几百 MB，不适合进 git |
-| `mashiro-models-1.0.0.modelpkg.zip`（69 MB） | **Release 资产** | 版权素材，不进仓库 |
-| `mashiro-voice-1.0.0.voicepkg.zip`（314 MB） | **Release 资产** | 版权 + 大文件 |
+| `MashiroPet-1.2.0-win64-portable.zip`（便携版） | **Release 资产** | 约 182 MB，不适合进 git |
+| `mashiro-models-1.1.0.modelpkg.zip`（74 套，约 86 MB） | **Release 资产** | 版权素材，不进仓库 |
+| `mashiro-voice-1.0.0.voicepkg.zip`（314 MB，可选 GSV 语音包） | **Release 资产** | 版权 + 大文件 |
+| `mashiro-irodori-v5-<ver>.7z.001` / `.002` / …（未来 v5 分卷） | **Release 资产** | 单体超 2 GB，需按 `<= 2 GB/卷` 分卷 |
 | `INSTALL-GUIDE.md` / `RELEASE-NOTES.md` / `SHA256SUMS.txt` / 两个 manifest / LICENSE / NOTICE | **Release 资产** | 下载者需要的说明与校验 |
 | `config.json` / `data/` / `_data/` / `.venv/` / `resources/models_patched/` / 权重 | **都不放** | 含密钥/本机数据/版权素材，`.gitignore` 已排除 |
 
@@ -71,9 +72,10 @@
 4. Description：把 `dist\release\RELEASE-NOTES.md` 的内容整段粘贴进去；
 5. **Attach binaries by dropping them here or selecting them**：
    把 `D:\MashiroPet\dist\release\` 里这些文件拖进去：
-   - `MashiroPet-1.1.0-win64-portable.zip`（便携版，构建后生成）
-   - `mashiro-models-1.0.0.modelpkg.zip` / `.modelpkg.zst`
-   - `mashiro-voice-1.0.0.voicepkg.zip`
+   - `MashiroPet-1.2.0-win64-portable.zip`（便携版，构建后生成）
+   - `mashiro-models-1.1.0.modelpkg.zip` / `.modelpkg.zst`
+   - `mashiro-voice-1.0.0.voicepkg.zip`（若本版沿用旧语音包，可在 Release Notes 说明从旧版下载）
+   - 若本版附带 Irodori-TTS v5 模型/服务端：上传全部 `mashiro-irodori-v5-<ver>.7z.001/.002/...` 分卷（见 §1.3）
    - `INSTALL-GUIDE.md`、`RELEASE-NOTES.md`、`SHA256SUMS.txt`
    - 两个 `*.manifest.json`、`LICENSE`、`NOTICE.md`
 6. 等上传完成（总共约 700 MB–1 GB，视网络；浏览器不要关页面，可分批拖）；
@@ -83,7 +85,9 @@
 
 ---
 
-## 路 B：令牌 + 一键脚本（一条命令完成）
+## 路 B：令牌 + 脚本（历史遗留 / 已弃用，不推荐使用）
+
+> ⚠️ **已弃用警告**：`_data\upload_release.ps1` 是 v1.0.0 建仓时期的一次性历史脚本，存在**硬编码 `-Tag v1.0.0`、自动执行 `git push`、把 `dist\release` 目录下所有文件（含残留旧目录/文件）全量上传**等已知问题，且本机不保存 GitHub Token。日常发版请一律使用 **路 A（网页手动上传）** + `tools\release_preflight.py`。下方仅作历史参考：
 
 本仓库已备好脚本 `_data\upload_release.ps1`（会做：建仓 → 推 main+标签 → 建 draft Release →
 用 curl 流式上传全部资产 → 正式发布）。**它会用到你的令牌，请按下面步骤申请并只在本机使用。**
@@ -145,9 +149,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\_data\upload_release.ps1 `
 3. **更新九维现状**：在 `docs/九维评测-现状与改进计划.md` §11 追加本版条目（分数/变化/证据），并在 `docs/CHANGELOG.md` 补条目；
 4. **解压一份到 `dist\eval\MashiroPet-<版本>`**（与 `MashiroPet-1.2.0-ui-preview5` 同级）并冒烟，确认包内 `models.active_costume` 不是已知崩溃的 `live_event_242_ur`；
 5. 打新标签（如 `v1.0.1`，**tag 递增**）→ 推送；
-6. 在 `dist\release` 跑 `python tools\release_preflight.py`，必须 exit 0 且 `release_receipt.json` 为 `"ok": true`；
-7. GitHub Releases → Draft a new release → 选新标签 → 上传新资产 → Publish；
+6. 在 `dist\release` 跑 `python tools\release_preflight.py --tag v<版本>`，必须 exit 0 且 `release_receipt.json` 为 `"ok": true`；
+7. GitHub Releases → Draft a new release → 选新标签 → 上传新资产（**注意只拖当期发布文件，不要把旧子目录误传**）→ Publish；
 8. **旧版保留**、**同版本不替换**，用户可回退（见 `docs/ROLLBACK.md`）。
+
+### 1.3 Irodori-TTS v5 模型与服务端分卷分发规范（已拍板）
+
+Irodori-TTS v5 已作为 MashiroPet 默认 TTS 后端（`irodori-v5`，端口 `8088`）。由于其运行时依赖体量远超单文件限制，公开 Release 附带 Irodori v5 资源时必须遵守以下分卷规范：
+
+1. **为什么必须分卷**：
+   - `mashiro_v5_lora1500/model.safetensors`（约 **4.75 GB**）+ 编解码器 `Semantic-DACVAE-Japanese-32dim/weights.pth`（约 **410 MB**）+ 服务端代码与依赖合计超过 GitHub Release **单资产 2 GB 硬上限**，无法单文件直传。
+2. **命名与分卷切分**：
+   - 严禁把模型/权重/服务端放入 git；
+   - 使用 **7-Zip 分卷压缩**（或等价标准分卷格式），**严格控制每卷 `<= 2 GB`**（建议 `-v1900m` 或 `-v1800m`，留出冗余余量）；
+   - 推荐命名：`mashiro-irodori-v5-<ver>.7z.001`、`mashiro-irodori-v5-<ver>.7z.002`、……（不得跳号，必须从 `.001` 连续编号）。
+3. **SHA256 校验与 Release 说明**：
+   - 必须把**每一个分卷**（`.7z.001`、`.7z.002`…）的 SHA256 逐一登记进 `SHA256SUMS.txt`；
+   - 运行 `tools\release_preflight.py` 会校验 `SHA256SUMS.txt` 与所有分卷连续性（无缺卷/错 hash）；
+   - 在 `RELEASE-NOTES.md` 中必须写明下载与合并放置步骤：
+     1. 下载全部分卷到同一目录，先按 `SHA256SUMS.txt` 逐卷校验 SHA256；
+     2. 用 7-Zip 打开 **`.7z.001`** 解压合并（其余分卷自动串联）；
+     3. 解压到独立服务目录（例如 `D:\Irodori-TTS-5`），确认 `model.safetensors`、分词器与 codec 路径就绪（参见 `docs/TTS-BACKENDS.md`）；
+     4. 启动服务端监听 `127.0.0.1:8088`，确认 `GET /health` 返回 `status=ok` 且 `runtime.loaded=true` 后再启动 MashiroPet。
+4. **授权与免责**：
+   - 随包须注明模型与参考音素材为 **`personal-fan-use-only`**（仅供个人同人使用，**请勿再分发、请勿商用**）。
 
 ## 2. 常见错误
 
