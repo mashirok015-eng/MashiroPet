@@ -118,8 +118,11 @@ foreach ($item in @("_data\logs", "data")) {
 Write-Host "staged resources skeleton"
 
 # 4) docs / license / config template
-#    Ship only the SHORT user guide (docs/PORTABLE-GUIDE.md -> 使用说明.md).
+#    Ship the short user guide (docs/PORTABLE-GUIDE.md -> 使用说明.md) and TTS backends guide (docs/TTS-BACKENDS.md -> TTS-BACKENDS.md).
 Copy-Item -LiteralPath (Join-Path $Root "docs\PORTABLE-GUIDE.md") -Destination (Join-Path $StageDir "使用说明.md") -Force
+if (Test-Path -LiteralPath (Join-Path $Root "docs\TTS-BACKENDS.md")) {
+    Copy-Item -LiteralPath (Join-Path $Root "docs\TTS-BACKENDS.md") -Destination (Join-Path $StageDir "TTS-BACKENDS.md") -Force
+}
 foreach ($doc in @("LICENSE", "NOTICE.md", "config.example.json")) {
     $src = Join-Path $Root $doc
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $StageDir -Force }
@@ -142,6 +145,9 @@ Set-Content -LiteralPath (Join-Path $StageDir "1-启动与设置.cmd") -Value $s
 
 if (Test-Path -LiteralPath (Join-Path $Root "start-tts.cmd")) {
     Copy-Item -LiteralPath (Join-Path $Root "start-tts.cmd") -Destination (Join-Path $StageDir "3-启动语音.cmd") -Force
+}
+if (Test-Path -LiteralPath (Join-Path $Root "start-irodori-v5.ps1")) {
+    Copy-Item -LiteralPath (Join-Path $Root "start-irodori-v5.ps1") -Destination (Join-Path $StageDir "start-irodori-v5.ps1") -Force
 }
 Write-Host "launchers written"
 

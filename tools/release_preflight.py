@@ -5,7 +5,7 @@
 对 ``dist/release`` 做发布前自检，不下载、不改包、不重打 zip：
 
 * ``SHA256SUMS.txt`` 与实际文件 hash 全对；
-* git tag（默认 `v<version>`，当前即 ``v1.0.0``）指向 HEAD；
+* git tag（默认 `v<version>`，当前即 ``v1.2.0``）指向 HEAD；
 * 便携 zip 黑名单：``.moc/.moc3/.mtn/.mp3/.wav/.ckpt/.pth`` 为 0，
   ``resources/models`` / ``resources/audio_reference`` 无文件，
   无 ``config.json`` / ``API-KEY.txt``；
@@ -40,8 +40,8 @@ from typing import Any, Iterable
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RELEASE_DIR = APP_ROOT / "dist" / "release"
-DEFAULT_TAG = "v1.0.1"
-DEFAULT_VERSION = "1.0.1"
+DEFAULT_TAG = "v1.2.0"
+DEFAULT_VERSION = "1.2.0"
 DEFAULT_MAX_ONNX_MB = 50.0
 RECEIPT_NAME = "release_receipt.json"
 
@@ -80,6 +80,9 @@ LEGACY_DOC_PATTERNS: tuple[str, ...] = (
     "3-start-tts.cmd",
     "1-首次配置.cmd",
     "2-启动桌宠.cmd",
+    "MashiroPet-1.1.0-win64-portable.zip",
+    "59 套",
+    "59套",
     "不提供 exe",
     "不提供exe",
     "177 MB",
@@ -93,6 +96,7 @@ _SHA_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
 _ZIP_NAME_RE = re.compile(r"^MashiroPet-(?P<version>.+)-win64-portable\.zip$")
 _MODEL_PKG_RE = re.compile(r"^mashiro-models-(?P<version>.+)\.modelpkg\.(?:zip|zst)$", re.I)
 _VOICE_PKG_RE = re.compile(r"^mashiro-voice-(?P<version>.+)\.voicepkg\.zip$", re.I)
+_SPLIT_VOLUME_RE = re.compile(r"^(?P<base>.+\.(?:7z|zip))\.(?P<part>\d{3})$", re.I)
 
 
 # --------------------------------------------------------------------------- #
@@ -605,6 +609,11 @@ def _check_assets(checks: list[dict[str, Any]], release_dir: Path) -> None:
     files = sorted(p for p in release_dir.iterdir() if p.is_file())
     model_pkgs = [p for p in files if _MODEL_PKG_RE.match(p.name)]
     voice_pkgs = [p for p in files if _VOICE_PKG_RE.match(p.name)]
+    split_groups: dict[str, list[tuple[int, Path]]] = {}
+    for p in files:
+        m = _SPLIT_VOLUME_RE.match(p.name)
+        if m:
+            split_groups.setdefault(m.group("base"), []).append((int(m.group("part")), p))
     items: list[str] = []
     if not model_pkgs:
         items.append("缺少 mashiro-models-<version>.modelpkg.zip / .zst")
@@ -632,13 +641,37 @@ def _check_assets(checks: list[dict[str, Any]], release_dir: Path) -> None:
                 f"{manifest.name}: license={license_name!r}，应为 'personal-fan-use-only'"
             )
 
+    for base_name, raw_parts in sorted(split_groups.items()):
+        ordered = sorted(raw_parts, key=lambda pair: pair[0])
+        part_nums = [num for num, _ in ordered]
+        expected_nums = list(range(1, len(ordered) + 1))
+        if part_nums != expected_nums:
+            items.append(
+                f"分卷包 {base_name} 编号不连续（期望 001..{len(ordered):03d}，实际 {[f'{n:03d}' for n in part_nums]}）"
+            )
+            continue
+        stem = re.sub(r"\.(?:7z|zip)$", "", base_name, flags=re.I)
+        manifest = release_dir / f"{stem}.manifest.json"
+        if manifest.is_file():
+            license_name, error = _manifest_license(manifest)
+            if error:
+                items.append(f"{manifest.name}: {error}")
+            elif license_name != "personal-fan-use-only":
+                items.append(
+                    f"{manifest.name}: license={license_name!r}，应为 'personal-fan-use-only'"
+                )
+            checked.append(f"{base_name}.001..{len(ordered):03d} -> {manifest.name}")
+        else:
+            checked.append(f"{base_name}.001..{len(ordered):03d}（{len(ordered)} 卷）")
+
+    split_suffix = f" / 分卷包 {len(split_groups)} 组" if split_groups else ""
     if items:
         _check(
             checks,
             "asset_packages",
             "资产包 license",
             "fail",
-            f"模型包 {len(model_pkgs)} 个 / 语音包 {len(voice_pkgs)} 个",
+            f"模型包 {len(model_pkgs)} 个 / 语音包 {len(voice_pkgs)} 个{split_suffix}",
             items,
         )
     else:
@@ -647,7 +680,7 @@ def _check_assets(checks: list[dict[str, Any]], release_dir: Path) -> None:
             "asset_packages",
             "资产包 license",
             "pass",
-            f"模型包 {len(model_pkgs)} 个 / 语音包 {len(voice_pkgs)} 个，manifest 均为 personal-fan-use-only",
+            f"模型包 {len(model_pkgs)} 个 / 语音包 {len(voice_pkgs)} 个{split_suffix}，校验通过（personal-fan-use-only）",
             checked,
         )
 
@@ -660,15 +693,27 @@ _DOC_REQUIRED: dict[str, tuple[str, ...]] = {
         "1-启动与设置.cmd",
         "3-启动语音.cmd",
         "4-换API.cmd",
+        "irodori-v5",
+        "TTS-BACKENDS.md",
         *RISK_TOKENS,
     ),
     "NOTICE.md": RISK_TOKENS,
+    "docs/PORTABLE-GUIDE.md": (
+        "1-启动与设置.cmd",
+        "3-启动语音.cmd",
+        "4-换API.cmd",
+        "irodori-v5",
+        "TTS-BACKENDS.md",
+        "74 套",
+    ),
     "docs/GITHUB-RELEASE-GUIDE.md": (
         "tag 递增",
         "同版本不替换",
         "旧版保留",
         "docs/ROLLBACK.md",
         "release_preflight.py",
+        "irodori-v5",
+        "分卷",
     ),
     "docs/ROLLBACK.md": (
         "SHA256",

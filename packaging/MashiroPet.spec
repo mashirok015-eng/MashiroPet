@@ -45,6 +45,11 @@ HIDDEN = [
     "tools.packaging.archive", "tools.packaging.jsonio",
     "tools.packaging.schema", "tools.packaging.report",
 ]
+HIDDEN_COMPANION = [
+    "host.companion", "host.companion.protocol", "host.companion.security",
+    "host.companion.audio_bpat", "host.companion.server", "host.ui.pairing",
+    "aiohttp", "cryptography", "zeroconf", "qrcode",
+]
 try:
     HIDDEN += collect_submodules("lupa")
 except Exception:
@@ -55,7 +60,7 @@ DATAS = datas
 
 a_host = Analysis(
     [str(ROOT / "host" / "main.py")],
-    pathex=PATCH, datas=DATAS, hiddenimports=HIDDEN, excludes=EXCLUDES,
+    pathex=PATCH, datas=DATAS, hiddenimports=HIDDEN + HIDDEN_COMPANION, excludes=EXCLUDES,
     noarchive=False,
 )
 a_pet = Analysis(

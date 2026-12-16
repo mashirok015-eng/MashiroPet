@@ -39,6 +39,26 @@ MIN_WINDOW_HEIGHT = 650
 #: 语音包缺失时的口径（第 3 步没做 = TTS 一定不出声，GSV 在线也没用）
 TTS_NEED_VOICEPACK = (
     "⚠ 语音包未导入 → TTS 无法工作（先完成第 3 步）；GSV 服务在线也没用")
+#: 第 4 步说明：复现公开包默认后端，避免老向导把“GSV 9880”误当成唯一方案。
+TTS_DEFAULT_HINT = (
+    "说明：公开包默认 TTS 引擎是 Irodori v5（127.0.0.1:8088）；本步是旧的可选 "
+    "GPT-SoVITS 方案。用 Irodori v5 时无需做本步，在设置窗「语音 → TTS 引擎」"
+    "选 irodori-v5（自备服务见包内 TTS-BACKENDS.md / docs/TTS-BACKENDS.md）。")
+
+_TTS_ALIASES = {
+    "gsv": "gsv",
+    "irodori": "irodori",
+    "irodori-tts": "irodori",
+    "irodori-tts-v4": "irodori",
+    "irodori-v5": "irodori-v5",
+    "irodori5": "irodori-v5",
+    "irodori-tts-v5": "irodori-v5",
+}
+_TTS_ENDPOINTS = {
+    "gsv": "http://127.0.0.1:9880",
+    "irodori": "http://127.0.0.1:9881",
+    "irodori-v5": "http://127.0.0.1:8088",
+}
 # GPT-SoVITS 整合包官方发布在 HuggingFace（GitHub Releases 里没有整合包）
 GSV_DOWNLOAD_URL = "https://huggingface.co/lj1995/GPT-SoVITS-windows-package"
 GSV_MIRROR_URL = "https://hf-mirror.com/lj1995/GPT-SoVITS-windows-package"
@@ -133,12 +153,87 @@ def count_costumes() -> int:
     return total
 
 
-def voice_status() -> tuple[bool, int, int]:
+def read_example_config() -> dict:
+    try:
+        data = json.loads((app_root() / "config.example.json").read_text(encoding="utf-8-sig"))
+    except Exception:                                      # noqa: BLE001
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def tts_backend_and_endpoint() -> tuple[str, str]:
+    """读 config.json（缺省回落 config.example.json）里的 tts.backend 与 endpoint。"""
+    cfg = read_config()
+    example = read_example_config()
+    tts = cfg.get("tts") if isinstance(cfg.get("tts"), dict) else {}
+    ex_tts = example.get("tts") if isinstance(example.get("tts"), dict) else {}
+    raw_backend = tts.get("backend") or ex_tts.get("backend") or "irodori-v5"
+    backend = _TTS_ALIASES.get(str(raw_backend).strip().lower(), "irodori-v5")
+    default_ep = _TTS_ENDPOINTS[backend]
+    raw_ep = str(tts.get("endpoint") or ex_tts.get("endpoint") or "").strip().rstrip("/")
+    if not raw_ep or (raw_ep in _TTS_ENDPOINTS.values() and raw_ep != default_ep):
+        return backend, default_ep
+    return backend, raw_ep
+
+
+def gsv_voicepack_status() -> tuple[bool, int, int]:
     paths = content_paths()
     ok = paths["voices"].is_file()
     weights = len(list(paths["weights"].glob("*"))) if paths["weights"].is_dir() else 0
-    audio = len(list((paths["resources"] / "audio_reference" / "mashiro").glob("*")))
+    audio_dir = paths["resources"] / "audio_reference" / "mashiro"
+    audio = len(list(audio_dir.glob("*"))) if audio_dir.is_dir() else 0
     return ok, weights, audio
+
+
+def voice_status() -> tuple[bool, int, int]:
+    """按当前 tts.backend 返回语音就绪状态（irodori-v5/irodori 不依赖 GSV voices.json）。"""
+    ok, weights, audio = gsv_voicepack_status()
+    backend, _ = tts_backend_and_endpoint()
+    if backend in ("irodori-v5", "irodori"):
+        return True, weights, audio
+    return ok, weights, audio
+
+
+def tts_health_probe(
+    backend: str | None = None,
+    endpoint: str | None = None,
+    timeout_s: float = 0.8,
+) -> tuple[bool, str]:
+    """轻量探活当前 TTS 服务（只做 GET /health 或 9880 探测，不加载模型、不弹窗）。"""
+    cur_backend, cur_endpoint = tts_backend_and_endpoint()
+    use_backend = _TTS_ALIASES.get(str(backend or cur_backend).strip().lower(), cur_backend)
+    use_endpoint = str(endpoint or cur_endpoint).strip().rstrip("/") or _TTS_ENDPOINTS[use_backend]
+    if use_backend == "gsv":
+        if gsv_online():
+            return True, f"GPT-SoVITS 在线（{use_endpoint}）"
+        return False, f"未检测到 GPT-SoVITS 服务（{use_endpoint}）"
+    url = f"{use_endpoint}/health"
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "MashiroPet-setup"})
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+            code = getattr(response, "status", 200)
+            raw = response.read(4096).decode("utf-8", errors="replace")
+    except Exception:                                      # noqa: BLE001
+        label = "Irodori v5" if use_backend == "irodori-v5" else "Irodori v4"
+        return False, f"未检测到 {label} 服务（{use_endpoint}）"
+    if code != 200:
+        return False, f"{use_backend} /health 返回 HTTP {code}（{use_endpoint}）"
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if use_backend == "irodori-v5":
+        if data.get("status") != "ok":
+            return False, f"Irodori v5 服务状态异常（{use_endpoint}）"
+        runtime = data.get("runtime") if isinstance(data.get("runtime"), dict) else {}
+        if not runtime.get("loaded"):
+            return False, f"Irodori v5 服务在，但模型尚未加载完成（{use_endpoint}）"
+        return True, f"Irodori v5 服务在线且模型已就绪（{use_endpoint}）"
+    if data.get("ok"):
+        return True, f"Irodori v4 服务在线（{use_endpoint}）"
+    return False, f"Irodori v4 服务未就绪（{use_endpoint}）"
 
 
 def asr_status() -> bool:
@@ -313,12 +408,19 @@ def compute_window_size(screen_width: int, screen_height: int) -> tuple[int, int
 
 
 def tts_status_text(voicepack_ready: bool, gsv_online_now: bool,
-                    gsv_dir: str, gsv_dir_valid: bool) -> str:
-    """第 4 步状态文案：语音包 + GSV 服务缺一不可。
-
-    语音包（``resources/tts/voices.json``）不存在时，即使 9880 在线也明确说
-    “TTS 无法工作”，避免用户以为已经能出声。
-    """
+                    gsv_dir: str, gsv_dir_valid: bool,
+                    *,
+                    backend: str = "gsv",
+                    endpoint: str = "",
+                    service_online: bool = False,
+                    service_detail: str = "") -> str:
+    """第 4 步状态文案：按 tts.backend 分流，GSV 需语音包 + 9880，irodori-v5/irodori 只探对应端点。"""
+    if backend in ("irodori-v5", "irodori"):
+        if service_online:
+            return f"✅ {service_detail or (backend + ' 服务在线')}"
+        label = "V5" if backend == "irodori-v5" else "V4"
+        detail = service_detail or f"未检测到 {backend} 服务（{endpoint or _TTS_ENDPOINTS[backend]}）"
+        return f"ℹ {detail}（文字模式仍可启动，要语音请先启动本机 {label} 服务）"
     if not voicepack_ready:
         return TTS_NEED_VOICEPACK
     if gsv_online_now:
@@ -518,6 +620,8 @@ class SetupApp:
         ttk.Label(box, text="TTS = GSV 服务 + 语音包，两者缺一不可：只启动 9880、没导入语音包，"
                             "她一样不会出声。",
                   foreground="#b26a00", wraplength=720, justify="left").pack(anchor="w")
+        ttk.Label(box, text=TTS_DEFAULT_HINT,
+                  foreground="#555", wraplength=720, justify="left").pack(anchor="w")
         ttk.Label(box, text="① 从官网下载安装 GPT-SoVITS（v2Pro 整合包）→ 解压到一个文件夹").pack(anchor="w")
         link_row = ttk.Frame(box)
         link_row.pack(fill="x", pady=3)
@@ -652,9 +756,19 @@ class SetupApp:
         model_count = count_costumes()
         self.model_state.set(f"✅ 已导入（{model_count} 套服装）" if model_count
                              else "尚未导入")
-        ok, weights, audio = voice_status()
-        self.voicepack_state.set(f"✅ 已导入（权重 {weights}、参考音频 {audio}）" if ok
-                                 else "尚未导入（没有语音也能用，只是不出声）")
+        backend, endpoint = tts_backend_and_endpoint()
+        gsv_ok, weights, audio = gsv_voicepack_status()
+        ok, _, _ = voice_status()
+        if backend in ("irodori-v5", "irodori"):
+            self.voicepack_state.set(
+                f"✅ 已导入（权重 {weights}、参考音频 {audio}；当前使用 {backend}）"
+                if gsv_ok else f"无需导入（当前默认 {backend}；仅切回 GPT-SoVITS 时需要）"
+            )
+        else:
+            self.voicepack_state.set(
+                f"✅ 已导入（权重 {weights}、参考音频 {audio}）"
+                if gsv_ok else "尚未导入（没有语音也能用，只是不出声）"
+            )
         gsv = saved_gsv_dir()
         if gsv and not gsv_dir_file().is_file():
             try:
@@ -663,10 +777,17 @@ class SetupApp:
             except OSError:
                 pass
         online = gsv_online()
-        self.gsv_state.set(tts_status_text(ok, online, gsv, gsv_dir_ok(gsv)))
-        backend = asr_backend()
+        svc_online = online
+        svc_detail = ""
+        if backend in ("irodori-v5", "irodori"):
+            svc_online, svc_detail = tts_health_probe(backend, endpoint)
+        self.gsv_state.set(tts_status_text(ok, online, gsv, gsv_dir_ok(gsv),
+                                           backend=backend, endpoint=endpoint,
+                                           service_online=svc_online,
+                                           service_detail=svc_detail))
+        asr_kind = asr_backend()
         if asr_enabled():
-            self.asr_choice.set(backend if backend in ("sensevoice", "faster-whisper")
+            self.asr_choice.set(asr_kind if asr_kind in ("sensevoice", "faster-whisper")
                                 else "sensevoice")
         else:
             self.asr_choice.set("none")
@@ -676,7 +797,15 @@ class SetupApp:
             self.asr_download_state.set("✅ 模型已下载" if faster_whisper_ready()
                                         else "未下载（点左边按钮，约 460MB）")
         ready = bool(key) and model_count > 0
-        if ready and ok:
+        if ready and backend in ("irodori-v5", "irodori"):
+            if svc_online:
+                self.finish_state.set("都准备好了，点下面绿色按钮启动（会自动关掉旧实例再启动）↓")
+            else:
+                label = "V5" if backend == "irodori-v5" else "V4"
+                self.finish_state.set(
+                    f"文字模式仍可启动，要语音请先启动本机 {label} 服务（{endpoint}）↓"
+                )
+        elif ready and gsv_ok:
             self.finish_state.set("都准备好了，点下面绿色按钮启动（会自动关掉旧实例再启动）↓")
         elif ready:
             self.finish_state.set("点下面绿色按钮即可启动（没有语音包则只有文字，可之后再导入）↓")
@@ -798,6 +927,18 @@ class SetupApp:
 
     def check_gsv(self) -> None:
         self.refresh()
+        backend, endpoint = tts_backend_and_endpoint()
+        if backend in ("irodori-v5", "irodori"):
+            svc_online, svc_detail = tts_health_probe(backend, endpoint)
+            if svc_online:
+                messagebox.showinfo(APP_TITLE, f"✅ {svc_detail}，可以直接启动桌宠了。")
+            else:
+                label = "V5" if backend == "irodori-v5" else "V4"
+                messagebox.showinfo(
+                    APP_TITLE,
+                    f"{svc_detail}。\n\n文字模式仍可启动，要语音请先启动本机 {label} 服务（{endpoint}）。",
+                )
+            return
         online = gsv_online()
         voicepack_ready = voice_status()[0]
         if online and not voicepack_ready:
@@ -979,6 +1120,15 @@ class SetupApp:
         if self._voicepack_hint_shown:
             return
         if voice_status()[0]:
+            backend, endpoint = tts_backend_and_endpoint()
+            if backend in ("irodori-v5", "irodori"):
+                svc_online, svc_detail = tts_health_probe(backend, endpoint)
+                if not svc_online:
+                    self._voicepack_hint_shown = True
+                    label = "V5" if backend == "irodori-v5" else "V4"
+                    self._log_line(
+                        f"ℹ {svc_detail}：文字模式仍可启动，要语音请先启动本机 {label} 服务"
+                    )
             return
         self._voicepack_hint_shown = True
         self._log_line("⚠ 语音包未导入：本次启动只有文字、不会出声（第 3 步导入后可出声）")

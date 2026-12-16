@@ -3,7 +3,7 @@
 
 为什么需要它
 ------------
-换装菜单能列 59 套，不代表这 59 套都「可显示、可动作、可换装」。本工具把每套的
+换装菜单能列全量服装，不代表这些服装都「可显示、可动作、可换装」。本工具把每套的
 **入口清单 / 主 MOC sha256+size / 贴图 / 物理 / 动作 & 表情计数 / 服装聚合 sha**
 落成机器可读清单：
 
@@ -443,7 +443,9 @@ def main(argv: list[str] | None = None) -> int:
             f"  服装：安装记录 {report['expected_costumes']} / 实际 {report['inventory_costumes']}"
         )
         if report["ok"]:
-            print("  [PASS] 59 套聚合 sha / 文件数 / 字节数 / 动作 / 表情全部一致")
+            print(
+                f"  [PASS] {report['inventory_costumes']} 套聚合 sha / 文件数 / 字节数 / 动作 / 表情全部一致"
+            )
         else:
             for slug in report["missing_in_inventory"]:
                 print(f"  [FAIL] 安装记录有、实际没有：{slug}")
