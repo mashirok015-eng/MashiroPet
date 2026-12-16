@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """v1.1.0 聊天窗 P0 验收（standalone，offscreen）。
 
 覆盖 design-ui-console §2.3 / §5 的聊天窗硬约束：
@@ -93,7 +93,7 @@ def test_window_structure_and_kept_entries() -> None:
               all(keyword in status_text for keyword in ("模型", "语音", "记忆")),
               status_text)
         check("chat_version_footer",
-              win.version_label.text() == "v1.1.0", win.version_label.text())
+              win.version_label.text() == "v1.2.0", win.version_label.text())
 
         check("chat_update_button_kept",
               win.update_button.text() == "检查更新"

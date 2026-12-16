@@ -39,9 +39,11 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Any
 
 from PySide6.QtCore import QEvent, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import (
+    QAction,
     QColor,
     QFont,
     QGuiApplication,
@@ -65,6 +67,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from host.ui.theme import current_palette, current_theme
 from host.ui.tokens import FONT_SIZES, LIGHT, SPACING
 
 __all__ = ["ChatComposer", "ChatWindow"]
@@ -99,36 +102,28 @@ STATES = (STATE_IDLE, STATE_SENDING, STATE_STREAMING)
 #: 正常回合首个 delta 通常远快于此；触发时只恢复 idle 并记日志，不伪造回复。
 SENDING_WATCHDOG_MS = 90_000
 
-#: D-006e：聊天窗**显式**浅底深字配色（不跟随系统深色主题）。
-#: 用户 Windows 深色模式（``AppsUseLightTheme=0``）时，样式表只写白底、不写 ``color``
-#: → 文字/光标沿用深色主题的浅色 = 白底白字看不见（真机 P0）。所以 QSS + QPalette
-#: 双管齐下；颜色来自 tokens（本文件不写裸 hex）。
+#: 兼容保留的默认浅色常量（运行期按当前生效主题动态取色，不再死绑 LIGHT）。
 TEXT_COLOR = QColor(LIGHT["foreground"])
 BASE_COLOR = QColor(LIGHT["card"])
 PLACEHOLDER_COLOR = QColor(LIGHT["muted-foreground"])
 HIGHLIGHT_COLOR = QColor(LIGHT["secondary"])
 HIGHLIGHTED_TEXT_COLOR = QColor(LIGHT["foreground"])
 
-#: 富文本/字符格式用的 token 色（变量引用，避免在本文件出现裸 ``#rrggbb``）。
-_FOREGROUND = LIGHT["foreground"]
-_ACCENT = LIGHT["accent"]
-_PRIMARY = LIGHT["primary"]
-_MUTED = LIGHT["muted-foreground"]
 
-
-def apply_explicit_text_palette(widget: QTextEdit) -> None:
-    """给文本控件设**显式** QPalette（D-006e）：深色模式下文字/光标/占位色不被系统主题覆盖。
+def apply_explicit_text_palette(widget: QTextEdit, *, theme: str | None = None) -> None:
+    """给文本控件设**显式** QPalette（D-006e）：防止系统深色主题覆盖文字/光标/占位色。
 
     至少落这 5 个角色：``Text``（正文 + 光标色）、``Base``（背景）、``PlaceholderText``、
-    ``Highlight``、``HighlightedText``。颜色来自 :mod:`host.ui.tokens`；全局 QSS 同样
-    用 token 写显式 ``color`` 作双保险。
+    ``Highlight``、``HighlightedText``。颜色按当前生效主题（``light`` / ``dark``）
+    动态取自 :mod:`host.ui.tokens`。
     """
+    pal = current_palette(theme)
     palette = widget.palette()
-    palette.setColor(QPalette.ColorRole.Text, TEXT_COLOR)
-    palette.setColor(QPalette.ColorRole.Base, BASE_COLOR)
-    palette.setColor(QPalette.ColorRole.PlaceholderText, PLACEHOLDER_COLOR)
-    palette.setColor(QPalette.ColorRole.Highlight, HIGHLIGHT_COLOR)
-    palette.setColor(QPalette.ColorRole.HighlightedText, HIGHLIGHTED_TEXT_COLOR)
+    palette.setColor(QPalette.ColorRole.Text, QColor(pal["foreground"]))
+    palette.setColor(QPalette.ColorRole.Base, QColor(pal["card"]))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(pal["muted-foreground"]))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(pal["secondary"]))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(pal["foreground"]))
     widget.setPalette(palette)
 
 
@@ -168,27 +163,33 @@ class _AvatarBadge(QWidget):
     def __init__(self, text: str = "真", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._text = str(text or "真")
+        self._theme: str | None = None
         self.setObjectName("ChatAvatar")
         self.setFixedSize(56, 56)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setToolTip("真白（角色头像）")
 
+    def set_theme(self, theme: str | None = None) -> None:
+        self._theme = theme
+        self.update()
+
     def text(self) -> str:
         return self._text
 
     def paintEvent(self, event) -> None:                       # noqa: N802 —— Qt 命名
+        pal = current_palette(self._theme)
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(LIGHT["accent"]))
+            painter.setBrush(QColor(pal["accent"]))
             painter.drawEllipse(rect)
             font = QFont(self.font())
             font.setPixelSize(int(FONT_SIZES["xl"]))
             font.setBold(True)
             painter.setFont(font)
-            painter.setPen(QColor(LIGHT["primary-foreground"]))
+            painter.setPen(QColor(pal["primary-foreground"]))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._text)
         finally:
             painter.end()
@@ -200,12 +201,17 @@ class _StatusPill(QWidget):
     def __init__(self, text: str = "在线", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._text = str(text or "在线")
+        self._theme: str | None = None
         self.setObjectName("ChatStatusPill")
         self.setFixedHeight(26)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         font = QFont(self.font())
         font.setPixelSize(int(FONT_SIZES["sm"]))
         self.setFont(font)
+
+    def set_theme(self, theme: str | None = None) -> None:
+        self._theme = theme
+        self.update()
 
     def text(self) -> str:
         return self._text
@@ -220,22 +226,23 @@ class _StatusPill(QWidget):
         return QSize(max(64, width), 26)
 
     def paintEvent(self, event) -> None:                       # noqa: N802 —— Qt 命名
+        pal = current_palette(self._theme)
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
             radius = rect.height() / 2.0
-            painter.setPen(QColor(LIGHT["success"]))
-            painter.setBrush(QColor(LIGHT["success-background"]))
+            painter.setPen(QColor(pal["success"]))
+            painter.setBrush(QColor(pal["success-background"]))
             painter.drawRoundedRect(rect, radius, radius)
 
             # 小圆点 + 文本，颜色 use token（success）
             dot = 6.0
             center_y = rect.center().y()
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(LIGHT["success"]))
+            painter.setBrush(QColor(pal["success"]))
             painter.drawEllipse(QRectF(rect.left() + 12.0, center_y - dot / 2.0, dot, dot))
-            painter.setPen(QColor(LIGHT["success"]))
+            painter.setPen(QColor(pal["success"]))
             painter.drawText(rect.adjusted(22.0, 0.0, -10.0, 0.0),
                              Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                              self._text)
@@ -426,6 +433,8 @@ class ChatWindow(QWidget):
     settings_requested = Signal()
     #: 左栏「控制台」（v1.1.0）：打开独立非模态控制台窗（预览当前模型包动作/表情）。
     console_requested = Signal()
+    #: 重播某条已发声助手消息的语音（payload: dict，含 text/cache_key/style_caption/speed）。
+    replay_requested = Signal(object)
 
     def __init__(self, display_name: str = "仓田真白", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -438,6 +447,7 @@ class ChatWindow(QWidget):
         #: 按可用高度裁过开头的副本，窗口变大时再从这里恢复（见 ``_fit_empty_notice``）。
         self._empty_notice_full = ""
         self._streaming = False
+        self._theme: str | None = None
         self._normal_fmt: QTextCharFormat | None = None
         #: task-20：当前流式正文的起点（文档字符位置，即「真白：」之后）——
         #: ``end_stream(final_text)`` 用它把流式正文**整段替换**成权威最终文本。
@@ -449,6 +459,13 @@ class ChatWindow(QWidget):
         self._sending_watchdog = QTimer(self)
         self._sending_watchdog.setSingleShot(True)
         self._sending_watchdog.timeout.connect(self._on_sending_timeout)
+        #: 重播语音条目与状态提示（2026-12-16）
+        self._replay_entries: dict[str, dict[str, Any]] = {}
+        self._replay_seq: int = 0
+        self._assistant_records: list[dict[str, Any]] = []
+        self._replay_status_timer = QTimer(self)
+        self._replay_status_timer.setSingleShot(True)
+        self._replay_status_timer.timeout.connect(self._clear_replay_status)
 
         self.setObjectName("ChatRoot")
         self.setProperty("role", "page")
@@ -554,11 +571,10 @@ class ChatWindow(QWidget):
                                        | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.dialogue_nav)
 
-        # 记忆库/设置：本轮只做视觉入口（点击给一条系统提示，不接 app.py / 后端）。
         self.memory_button = QPushButton("记忆库", side)
         self.memory_button.setObjectName("ChatMemoryNav")
         self.memory_button.setProperty("variant", "ghost")
-        self.memory_button.setToolTip("记忆库入口（本轮为视觉占位，后续版本接线）")
+        self.memory_button.setToolTip("打开记忆库（查看与管理长期记忆、关系状态与注入预览）")
         self.memory_button.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addWidget(self.memory_button, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -574,7 +590,7 @@ class ChatWindow(QWidget):
         self.settings_button = QPushButton("设置", side)
         self.settings_button.setObjectName("ChatSettingsNav")
         self.settings_button.setProperty("variant", "ghost")
-        self.settings_button.setToolTip("设置入口（本轮为视觉占位，后续版本接线）")
+        self.settings_button.setToolTip("打开设置窗（角色模型、LLM、语音、感知主动与显示设置）")
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -632,6 +648,10 @@ class ChatWindow(QWidget):
         self.history.setObjectName("ChatHistory")
         self.history.setReadOnly(True)
         self.history.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.history.viewport().setMouseTracking(True)
+        self.history.viewport().installEventFilter(self)
+        self.history.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.history.customContextMenuRequested.connect(self._on_history_context_menu)
         apply_explicit_text_palette(self.history)     # D-006e：深色模式下历史区同样深字浅底
         self.body_stack.addWidget(self.empty_state)
         self.body_stack.addWidget(self.history)
@@ -906,6 +926,19 @@ class ChatWindow(QWidget):
             fmt.setFontItalic(True)
         return fmt
 
+    def _palette(self) -> dict[str, str]:
+        return current_palette(self._theme)
+
+    def apply_theme(self, theme: str | None = None) -> None:
+        """按当前生效主题刷新聊天窗局部 QPalette 与绘制原子（浅/深色切换用）。"""
+        self._theme = theme if theme is not None else current_theme()
+        self._normal_fmt = None
+        apply_explicit_text_palette(self.input, theme=self._theme)
+        apply_explicit_text_palette(self.history, theme=self._theme)
+        self.avatar.set_theme(self._theme)
+        self.status_pill.set_theme(self._theme)
+        self.update()
+
     def _insert_plain(self, text: str) -> None:
         """用字符格式插入纯文本（不用未闭合 HTML，避免流式插入把标签吃掉）。
 
@@ -913,7 +946,7 @@ class ChatWindow(QWidget):
         系统字体替换/高 DPI 下可能渲染成异常字形（用户真机「回复字体缺失」的次要因素）。
         """
         if self._normal_fmt is None:
-            self._normal_fmt = self._fmt(_FOREGROUND)
+            self._normal_fmt = self._fmt(self._palette()["foreground"])
         cursor = self.history.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertText(text, self._normal_fmt)
@@ -924,10 +957,11 @@ class ChatWindow(QWidget):
     def append_user(self, text: str) -> None:
         """用户一行（蓝）→ 空态收起、进入 sending（语音路径也走这里）。"""
         text = str(text)
+        pal = self._palette()
         self._hide_empty_state()
         self._insert_rich(
-            f'<div style="margin:6px 0;"><span style="color:{_ACCENT};font-weight:bold;">你：</span>'
-            f'<span style="color:{_FOREGROUND};">{_escape(text)}</span></div>'
+            f'<div style="margin:6px 0;"><span style="color:{pal["accent"]};font-weight:bold;">你：</span>'
+            f'<span style="color:{pal["foreground"]};">{_escape(text)}</span></div>'
         )
         if not self._streaming:
             self._set_state(STATE_SENDING)
@@ -936,8 +970,9 @@ class ChatWindow(QWidget):
     def append_system(self, text: str) -> None:
         """系统提示一行（灰斜体）；空态下同时作为通知行显示，不打断空态。"""
         text = str(text)
+        pal = self._palette()
         self._insert_rich(
-            f'<div style="margin:2px 0;color:{_MUTED};font-style:italic;'
+            f'<div style="margin:2px 0;color:{pal["muted-foreground"]};font-style:italic;'
             f'font-size:{int(FONT_SIZES["sm"])}px;">{_escape(text)}</div>'
         )
         if not self._has_conversation:
@@ -951,7 +986,7 @@ class ChatWindow(QWidget):
             return
         self._streaming = True
         self._hide_empty_state()
-        name_fmt = self._fmt(_PRIMARY, bold=True)
+        name_fmt = self._fmt(self._palette()["primary"], bold=True)
         cursor = self.history.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertText(f"\n{self.display_name}：", name_fmt)
@@ -998,8 +1033,15 @@ class ChatWindow(QWidget):
         replaced = cursor.selectedText()
         cursor.removeSelectedText()
         if final_text:
-            cursor.insertText(final_text, self._normal_fmt or self._fmt(_FOREGROUND))
-        cursor.insertText("\n", self._normal_fmt or self._fmt(_FOREGROUND))
+            cursor.insertText(final_text, self._normal_fmt or self._fmt(self._palette()["foreground"]))
+        anchor_cursor = QTextCursor(cursor)
+        self._assistant_records.append({
+            "text": final_text,
+            "cursor": anchor_cursor,
+            "block_number": anchor_cursor.blockNumber(),
+            "entry_id": None,
+        })
+        cursor.insertText("\n", self._normal_fmt or self._fmt(self._palette()["foreground"]))
         self.history.setTextCursor(cursor)
         bar = self.history.verticalScrollBar()
         bar.setValue(bar.maximum())
@@ -1021,6 +1063,13 @@ class ChatWindow(QWidget):
                          len(str(final_text)))
                 self.begin_stream()
                 self._insert_plain(str(final_text))
+                anchor_cursor = self.history.textCursor()
+                self._assistant_records.append({
+                    "text": str(final_text),
+                    "cursor": anchor_cursor,
+                    "block_number": anchor_cursor.blockNumber(),
+                    "entry_id": None,
+                })
                 self._streaming = False
                 self._stream_start_pos = None
                 self._insert_plain("\n")
@@ -1050,6 +1099,9 @@ class ChatWindow(QWidget):
         self._streaming = False
         self._stream_start_pos = None
         self._has_conversation = False
+        self._replay_entries.clear()
+        self._assistant_records.clear()
+        self._replay_seq = 0
         self.history.clear()
         self._empty_notice_full = ""
         self.empty_notice.clear()
@@ -1138,6 +1190,155 @@ class ChatWindow(QWidget):
     def focus_input(self) -> None:
         """从「用户动作」路径（托盘点击/双击桌宠）打开后主动聚焦输入框。"""
         self.input.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def attach_replay_meta(
+        self,
+        text: str,
+        *,
+        cache_key: str = "",
+        style_caption: str = "",
+        speed: float = 1.0,
+        spoken: bool = True,
+    ) -> str | None:
+        """为最近一条匹配的助手消息挂上「▶」重播按钮与右键菜单元数据。"""
+        if not spoken:
+            return None
+        target_text = str(text or "")
+        rec: dict[str, Any] | None = None
+        for item in reversed(self._assistant_records):
+            if item.get("entry_id") is None and item.get("text") == target_text:
+                rec = item
+                break
+        if rec is None:
+            for item in reversed(self._assistant_records):
+                if item.get("entry_id") is None and item.get("text"):
+                    rec = item
+                    break
+        if rec is None:
+            return None
+
+        self._replay_seq += 1
+        entry_id = f"msg-{self._replay_seq}"
+        meta: dict[str, Any] = {
+            "entry_id": entry_id,
+            "text": target_text or str(rec.get("text") or ""),
+            "cache_key": str(cache_key or ""),
+            "style_caption": str(style_caption or ""),
+            "speed": float(speed or 1.0),
+        }
+        self._replay_entries[entry_id] = meta
+        rec["entry_id"] = entry_id
+
+        cursor = rec.get("cursor")
+        if isinstance(cursor, QTextCursor):
+            pal = self._palette()
+            rec["block_number"] = cursor.blockNumber()
+            cursor.insertHtml(
+                f' <a href="replay://{entry_id}" '
+                f'style="color:{pal["primary"]};text-decoration:none;font-weight:bold;">'
+                f'▶</a>'
+            )
+            if self._normal_fmt is not None:
+                cursor.setCharFormat(self._normal_fmt)
+        return entry_id
+
+    def append_assistant(
+        self,
+        text: str,
+        *,
+        cache_key: str = "",
+        style_caption: str = "",
+        speed: float = 1.0,
+        spoken: bool = False,
+    ) -> str | None:
+        """直接追加一条助手消息（供历史重载或测试使用），可选带重播按钮。"""
+        body = str(text or "")
+        if not body:
+            return None
+        self.begin_stream()
+        self.end_stream(body)
+        if spoken:
+            return self.attach_replay_meta(
+                body,
+                cache_key=cache_key,
+                style_caption=style_caption,
+                speed=speed,
+                spoken=True,
+            )
+        return None
+
+    def set_replay_status(self, text: str, *, ok: bool = True) -> None:
+        """非阻塞重播状态提示（成功/合成中用顶栏提示自动消隐；不可用时追加系统提示）。"""
+        msg = str(text or "").strip()
+        if not msg:
+            return
+        if not ok:
+            self.append_system(msg)
+            return
+        self.typing_label.setText(msg)
+        self.typing_label.setVisible(True)
+        self._replay_status_timer.start(3000)
+
+    def _clear_replay_status(self) -> None:
+        self.typing_label.setText("正在输入…")
+        if self._state != STATE_STREAMING:
+            self.typing_label.setVisible(False)
+
+    def replay_entry_count(self) -> int:
+        """已挂载重播按钮的助手消息数量（自测/诊断用）。"""
+        return len(self._replay_entries)
+
+    def trigger_replay(self, entry_id: str) -> bool:
+        """按 entry_id 触发重播信号（供点击 ▶ / 右键菜单 / 自测共用）。"""
+        meta = self._replay_entries.get(str(entry_id or ""))
+        if not meta:
+            return False
+        self.replay_requested.emit(dict(meta))
+        return True
+
+    def _entry_id_for_pos(self, pos) -> str:
+        anchor = self.history.anchorAt(pos)
+        if anchor.startswith("replay://"):
+            return anchor[len("replay://"):]
+        cursor = self.history.cursorForPosition(pos)
+        block_num = cursor.blockNumber()
+        for rec in reversed(self._assistant_records):
+            eid = rec.get("entry_id")
+            if eid and rec.get("block_number") == block_num:
+                return str(eid)
+        return ""
+
+    def _on_history_context_menu(self, pos) -> None:
+        menu = self.history.createStandardContextMenu(pos)
+        entry_id = self._entry_id_for_pos(pos)
+        if entry_id and entry_id in self._replay_entries:
+            replay_act = QAction("重播语音", menu)
+            replay_act.triggered.connect(lambda _checked=False, eid=entry_id: self.trigger_replay(eid))
+            actions = menu.actions()
+            if actions:
+                menu.insertAction(actions[0], replay_act)
+                menu.insertSeparator(actions[0])
+            else:
+                menu.addAction(replay_act)
+        menu.exec(self.history.viewport().mapToGlobal(pos))
+
+    def eventFilter(self, obj, event) -> bool:                    # noqa: N802 —— Qt 命名
+        if obj is self.history.viewport():
+            etype = event.type()
+            if etype == QEvent.Type.MouseMove:
+                anchor = self.history.anchorAt(event.pos())
+                cursor_shape = (
+                    Qt.CursorShape.PointingHandCursor
+                    if anchor.startswith("replay://")
+                    else Qt.CursorShape.IBeamCursor
+                )
+                self.history.viewport().setCursor(cursor_shape)
+            elif etype == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+                anchor = self.history.anchorAt(event.pos())
+                if anchor.startswith("replay://"):
+                    self.trigger_replay(anchor[len("replay://"):])
+                    return True
+        return super().eventFilter(obj, event)
 
     # ------------------------------------------------------------------ #
     # 关主窗 = 最小化到托盘
