@@ -40,7 +40,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any
+from typing import Any, Mapping
 
 from shared import contracts
 from shared.contracts import Envelope
@@ -211,6 +211,7 @@ class GsvSpeakBackend:
                      "null sink：口型照发、不写音频设备")
 
         self._listeners: list[EventListener] = []
+        self._wav_listeners: list[Callable[[bytes, str, SpeakRequest], Any]] = []
         self._generation = 0
         self._speak_lock: asyncio.Lock | None = None
         self._pending_synth: set[asyncio.Future[Any]] = set()
@@ -254,6 +255,17 @@ class GsvSpeakBackend:
     def subscribe(self, on_event: EventListener) -> None:
         """注册事件回调（可多次注册）。"""
         self._listeners.append(on_event)
+
+    def subscribe_wav(self, on_wav: Callable[[bytes, str, SpeakRequest], Any]) -> None:
+        """注册合成 WAV 回调（如 S8 双端音频转发）。"""
+        self._wav_listeners.append(on_wav)
+
+    def _emit_wav(self, wav: bytes, text: str, req: SpeakRequest) -> None:
+        for listener in list(self._wav_listeners):
+            try:
+                listener(wav, text, req)
+            except Exception:                                # noqa: BLE001 —— 回调问题不拖垮播放
+                log.exception("[speak] WAV 回调失败（忽略）")
 
     def _emit(self, event: Any) -> None:
         for listener in list(self._listeners):
@@ -612,6 +624,8 @@ class GsvSpeakBackend:
         ) -> None:
             nonlocal stream, appended, first_text
             first_text = ready_items[0][1]
+            for req_item, jp_item, wav_item in ready_items:
+                self._emit_wav(wav_item, jp_item, req_item)
             stream = self._player.start_stream(
                 ready_items[0][2], ready_items[0][1],
                 language=_lip_language(ready_items[0][1]),
@@ -695,7 +709,8 @@ class GsvSpeakBackend:
                 if item is None:
                     continue
                 gaps_logged = self._log_hybrid_gaps(stream, gaps_logged)
-                _req, japanese, wav = item
+                req_item, japanese, wav = item
+                self._emit_wav(wav, japanese, req_item)
                 stream.append(wav, japanese, language=_lip_language(japanese))
                 appended += 1
                 log.info("[speak] hybrid 追加第 %d 段（已播 %.2fs，累计 %d 段）",
@@ -758,6 +773,8 @@ class GsvSpeakBackend:
     ) -> int:
         """全部就绪后按序连续播放（一次 ``player.play_sequence``；Start/End 各一条）。"""
         first_req = segments[0][0]
+        for req_item, japanese, wav in segments:
+            self._emit_wav(wav, japanese, req_item)
         items = [
             player_mod.SequenceItem(wav=wav, text=japanese, language=_lip_language(japanese))
             for _, japanese, wav in segments
@@ -818,8 +835,12 @@ class GsvSpeakBackend:
         """在 to_thread 里合成；**每 20 ms 检查一次 generation**，打断即提前返回。"""
         self.stats["synth_attempts"] += 1
         started = time.perf_counter()
+        synth_kwargs: dict[str, Any] = {"speed": req.speed}
+        caption = str(getattr(req, "style_caption", "") or "").strip()
+        if caption:
+            synth_kwargs["style_caption"] = caption
         future = asyncio.ensure_future(
-            asyncio.to_thread(self._client.tts, japanese, speed=req.speed)
+            asyncio.to_thread(self._client.tts, japanese, **synth_kwargs)
         )
         self._pending_synth.add(future)
         future.add_done_callback(self._pending_synth.discard)
@@ -867,6 +888,7 @@ class GsvSpeakBackend:
             self._emit(LipFrame(level=level, form=form, at=at, seq=seq))
 
         try:
+            self._emit_wav(wav, text, req)
             result = await asyncio.to_thread(
                 self._player.play, wav, text,
                 language=_lip_language(text),
@@ -975,6 +997,17 @@ def _consume_future(future: asyncio.Future[Any]) -> None:
 def _cfg_get(cfg: Any, dotted: str, default: Any = None) -> Any:
     if cfg is None:
         return default
+    if isinstance(cfg, Mapping):
+        if dotted in cfg:
+            return cfg[dotted]
+        if "." in dotted:
+            cur: Any = cfg
+            for part in dotted.split("."):
+                if not isinstance(cur, Mapping) or part not in cur:
+                    return default
+                cur = cur[part]
+            return cur
+        return default
     try:
         return cfg.get(dotted, default)
     except Exception:                                        # noqa: BLE001
@@ -1010,9 +1043,63 @@ def _default_config() -> Any:
         return None
 
 
+#: 各 TTS 后端的规范名（别名 → 规范名）。默认后端与 ``shared/config.py`` 的 ``tts.backend`` 一致。
+_TTS_BACKEND_ALIASES = {
+    "gsv": "gsv",
+    "irodori": "irodori", "irodori-tts": "irodori", "irodori-tts-v4": "irodori",
+    "irodori-v5": "irodori-v5", "irodori5": "irodori-v5", "irodori-tts-v5": "irodori-v5",
+}
+TTS_BACKEND_DEFAULT_ENDPOINTS = {
+    "gsv": "http://127.0.0.1:9880",
+    "irodori": "http://127.0.0.1:9881",
+    "irodori-v5": "http://127.0.0.1:8088",
+}
+
+
+def canonical_tts_backend(value: Any) -> str:
+    """把 ``tts.backend`` 的别名规整成 ``gsv`` / ``irodori`` / ``irodori-v5``（未知值落回默认）。"""
+    raw = str(value or "").strip().lower()
+    return _TTS_BACKEND_ALIASES.get(raw, "irodori-v5")
+
+
+def resolve_tts_endpoint(backend: str, endpoint: Any) -> str:
+    """按后端纠偏 endpoint（只用于本次构造，不写 config）。
+
+    * 空 → 该后端默认地址；
+    * 仍是**别的后端**的默认地址（例如 irodori-v5 却配了 9880）→ 换成该后端默认地址并记 WARNING；
+    * 其它自定义地址原样保留。
+    """
+    name = canonical_tts_backend(backend)
+    want = TTS_BACKEND_DEFAULT_ENDPOINTS[name]
+    text = str(endpoint or "").strip().rstrip("/")
+    if not text:
+        return want
+    known = set(TTS_BACKEND_DEFAULT_ENDPOINTS.values())
+    if text in known and text != want:
+        log.warning("[voice] TTS 后端 %s 与 endpoint %s 不匹配 → 本次改用该后端默认地址 %s（未改 config 文件）",
+                    name, text, want)
+        return want
+    return text
+
+
 def create_tts_backend(cfg: Any = None, **kwargs: Any) -> GsvSpeakBackend:
     """S6 接线用的构造入口：``tts = create_tts_backend(cfg)``；``await tts.prepare()``。
 
-    签名就是冻结的 ``TtsBackend``；额外 kwargs 只给自证/单测注入假实现用。
+    ``tts.backend`` 选择实现：``"gsv"``（GPT-SoVITS）/ ``"irodori"``（Irodori-TTS v4）/
+    ``"irodori-v5"``（Irodori-TTS v5，默认）。签名就是冻结的 ``TtsBackend``；
+    额外 kwargs 只给自证/单测注入假实现用。
     """
+    backend = canonical_tts_backend(_cfg_get(cfg, "tts.backend", "irodori-v5") or "irodori-v5")
+    endpoint = kwargs.get("endpoint")
+    if not endpoint:
+        endpoint = _cfg_get(cfg, "tts.endpoint", "") or ""
+    kwargs["endpoint"] = resolve_tts_endpoint(backend, endpoint)
+    if backend == "irodori-v5":
+        from .irodori import IrodoriV5SpeakBackend
+
+        return IrodoriV5SpeakBackend(cfg, **kwargs)  # type: ignore[return-value]
+    if backend == "irodori":
+        from .irodori import IrodoriSpeakBackend
+
+        return IrodoriSpeakBackend(cfg, **kwargs)  # type: ignore[return-value]
     return GsvSpeakBackend(cfg, **kwargs)

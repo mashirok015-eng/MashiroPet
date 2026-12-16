@@ -385,6 +385,7 @@ class GsvClient:
         speed: float = 1.0,
         timeout_s: float | None = None,
         media_type: str | None = None,
+        style_caption: str | None = None,  # 仅 irodori-v5 用；GSV 忽略
     ) -> bytes:
         """合成一句日语，返回 wav 字节（阻塞；超时默认 120 s）。
 

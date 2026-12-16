@@ -335,7 +335,8 @@ def test_tts_retry_recovers_on_second_retry() -> None:
         # 就绪后：本轮直接走语音路径（不再按需 prepare）
         calls: list = []
 
-        async def fake_speak_reply(text: str, *, speed: float, trace: str, turn_no: int) -> int:
+        async def fake_speak_reply(text: str, *, speed: float, trace: str, turn_no: int,
+                                   style_caption: str = "") -> int:
             calls.append((text, speed, trace, turn_no))
             return 1
 
@@ -362,7 +363,8 @@ def test_tts_on_demand_attempt_is_throttled_and_can_wake() -> None:
         tts = _ScriptedPrepareTts([["ConnectTimeout: 连不上 9880"]])
         inst._make_tts_backend = lambda: tts
 
-        async def fake_speak_reply(text: str, *, speed: float, trace: str, turn_no: int) -> int:
+        async def fake_speak_reply(text: str, *, speed: float, trace: str, turn_no: int,
+                                   style_caption: str = "") -> int:
             return 1
 
         inst._speak_reply = fake_speak_reply
@@ -413,7 +415,8 @@ def test_speak_end_idles_after_tail_delay() -> None:
         idle = _actions(inst, "idle01")
         assert len(idle) == 1, f"SpeakEnd 后应恰好 1 条 idle01，实际 {len(idle)}"
         gap = _time_of(inst, idle[0]) - t0
-        assert gap >= 0.40, f"idle01 应在 400ms 末帧余量后才发，实际 {gap * 1000:.0f}ms"
+        # Windows 15.6ms 时钟粒度下 asyncio.sleep(0.4) 常见在 ~390ms 唤醒，留 25ms 计时容差（P1-14）
+        assert gap >= 0.375, f"idle01 应在 400ms 末帧余量后才发，实际 {gap * 1000:.0f}ms"
         assert idle[0].payload.get("source") == "system", idle[0].payload
         assert _log_has("SpeakEnd 回 idle（0.4s 后）"), "缺带实际延迟的 idle 日志"
         # 有附加表情 → ⑤「保持」：不发 pet.expression

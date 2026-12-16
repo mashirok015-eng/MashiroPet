@@ -14,6 +14,7 @@ GSV 20 参数与探针缓存与三种错 / 翻译清洗 / 播放口型时基与�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import io
 import json
@@ -2184,6 +2185,410 @@ def test_hybrid_prefetch_config_defaults_and_clamp() -> None:
                 clamped._translate_concurrency) == (4, 0, 1)
         clamped._shutdown()
     print("  [D-006o] 配置：缺省 2/1500/2；覆盖 3/800/3 生效；坏值钳到 4/0/1")
+
+
+# --------------------------------------------------------------------------- #
+# 2026-12-15：不分句（V5 整段同一个 style_caption）
+# --------------------------------------------------------------------------- #
+class _FakeV5Handler(BaseHTTPRequestHandler):
+    """Irodori v5 OpenAI 兼容端点的最小假服务（/health + /v1/audio/speech）。"""
+
+    protocol_version = "HTTP/1.1"
+
+    @property
+    def fake(self) -> "_FakeV5Server":
+        return self.server  # type: ignore[return-value]
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        logging.getLogger("test.fake-v5").debug("[fake-v5] " + fmt, *args)
+
+    def _send(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+        self.wfile.flush()
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = self.path.split("?", 1)[0]
+        if path != "/health":
+            self._send(404, b'{"error":"not found"}', "application/json")
+            return
+        body = json.dumps({
+            "status": "ok",
+            "runtime": {"loaded": True, "checkpoint": "fake-v5"},
+        }).encode("utf-8")
+        self._send(200, body, "application/json; charset=utf-8")
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = self.path.split("?", 1)[0]
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        if path != "/v1/audio/speech":
+            self._send(404, b'{"error":"not found"}', "application/json")
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8", "replace"))
+        except json.JSONDecodeError:
+            payload = {"_raw": raw[:200].decode("utf-8", "replace")}
+        fake = self.fake
+        with fake.lock:
+            fake.requests.append(payload)
+        self._send(200, fake.wav_bytes, "audio/wav")
+
+
+class _FakeV5Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _FakeV5Handler)
+        self.lock = threading.Lock()
+        self.requests: list[dict] = []
+        self.wav_bytes = make_wav([("tone", 0.25)])
+        self._thread: threading.Thread | None = None
+
+    @property
+    def base_url(self) -> str:
+        host, port = self.server_address[0], self.server_address[1]
+        return f"http://{host}:{port}"
+
+    def start(self) -> "_FakeV5Server":
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(
+                target=self.serve_forever, name="fake-v5-server", daemon=True,
+            )
+            self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        with contextlib.suppress(Exception):
+            self.shutdown()
+        with contextlib.suppress(Exception):
+            self.server_close()
+        if self._thread is not None:
+            self._thread.join(1.0)
+            self._thread = None
+
+    def __enter__(self) -> "_FakeV5Server":
+        return self.start()
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.stop()
+
+
+def test_integrate_no_split_config_and_gsv_split_default() -> None:
+    """gsv 默认仍按句；``voice.split_max_chars<=0`` 或 ``tts.backend=irodori-v5`` → 整段 1 次。"""
+    from host.integrate import Integration                    # noqa: PLC0415
+
+    text = "今日はいい天気ですね。明日も元気でいきましょう。"
+    expected = splitter.split_sentences(text, max_chars=30)
+    assert len(expected) >= 2, expected
+
+    async def scenario() -> dict:
+        out: dict[str, dict] = {}
+        cases = (
+            ("gsv_default_split",
+             {"voice": {"continuous_playback": True, "split_max_chars": 30}}),
+            ("gsv_config_off",
+             {"voice": {"continuous_playback": True, "split_max_chars": 0}}),
+            ("v5_config_off",
+             {"voice": {"continuous_playback": True, "split_max_chars": 30},
+              "tts": {"backend": "irodori-v5"}}),
+        )
+        for label, extra in cases:
+            with FakeGsvServer(mode="ok", pattern=(("tone", 0.25),)) as fake:
+                recorder = _RecordingPlayer(make_player(realtime=False), fake.tts_count)
+                backend = make_fake_backend(fake, player=recorder)
+                listener = RecordingListener()
+                backend.subscribe(listener)
+                cfg: dict = {"models": {"active_character": "mashiro"},
+                             "tts": {"min_chars": 4}}
+                for key, value in extra.items():
+                    cfg[key] = {**cfg.get(key, {}), **value}
+                integration = Integration(FakeCfg(cfg))
+                integration.tts = backend
+                integration._tts_enabled = True
+                integration._tts_ready = True
+                capture = _LogCapture()
+                integr_log = logging.getLogger("host.integrate")
+                old_level = integr_log.level
+                integr_log.setLevel(logging.INFO)
+                integr_log.addHandler(capture)
+                try:
+                    spoke = await integration._speak_reply(
+                        text, speed=1.0, trace=label, turn_no=1,
+                    )
+                finally:
+                    integr_log.removeHandler(capture)
+                    integr_log.setLevel(old_level)
+                payloads = [dict(p) for p in fake.tts_payloads]
+                out[label] = {
+                    "spoke": spoke,
+                    "requests": len(payloads),
+                    "texts": [p.get("text") for p in payloads],
+                    "starts": len(listener.of(SpeakStart)),
+                    "ends": len(listener.of(SpeakEnd)),
+                    "frames": len(listener.of(LipFrame)),
+                    "logs": capture.messages(),
+                }
+                backend._shutdown()
+        return out
+
+    out = run(scenario())
+    default = out["gsv_default_split"]
+    assert default["requests"] == len(expected), default
+    assert default["texts"] == expected, default
+    assert default["spoke"] == len(expected), default
+    assert "不分句：整段一次合成" not in default["logs"], default["logs"]
+
+    for label in ("gsv_config_off", "v5_config_off"):
+        case = out[label]
+        assert case["requests"] == 1, (label, case)
+        assert case["texts"] == [text], (label, case)
+        assert case["spoke"] == 1, (label, case)
+        assert case["starts"] == 1 and case["ends"] == 1, (label, case)
+        assert case["frames"] > 0, (label, case)
+        assert "不分句：整段一次合成" in case["logs"], (label, case["logs"])
+    print("  [no-split] gsv 默认仍按句；split_max_chars=0 / tts.backend=irodori-v5 "
+          "→ 1 次合成、整段文本、1 对 Start/End、口型帧照发")
+
+
+def test_integrate_irodori_v5_backend_sends_whole_text_once() -> None:
+    """真正的 V5 后端：不配 split_max_chars=0 也默认整段；一次 POST、整个 input、同一 style。"""
+    from host.integrate import Integration                    # noqa: PLC0415
+    from host.voice import irodori                           # noqa: PLC0415
+
+    text = "今日はいい天気ですね。明日も元気でいきましょう。"
+
+    async def scenario() -> dict:
+        with _FakeV5Server() as server:
+            listener = RecordingListener()
+            backend = irodori.IrodoriV5SpeakBackend(
+                FakeCfg({
+                    "models": {"active_character": "mashiro"},
+                    "tts": {"min_chars": 4, "voice_id": "mashiro",
+                            "style_caption": "テスト用スタイル"},
+                    "voice": {"continuous_playback": True, "split_max_chars": 30},
+                }),
+                endpoint=server.base_url,
+                translator=FakeTranslator(),
+                player=make_player(realtime=False),
+                warmup=False,
+            )
+            backend.subscribe(listener)
+            # Integration 的 cfg 故意不写 tts.backend：走「后端 name」识别 V5 默认不分句。
+            integration = Integration(FakeCfg({
+                "models": {"active_character": "mashiro"},
+                "tts": {"min_chars": 4},
+                "voice": {"continuous_playback": True, "split_max_chars": 30},
+            }))
+            integration.tts = backend
+            integration._tts_enabled = True
+            integration._tts_ready = True
+            spoke = await integration._speak_reply(
+                text, speed=1.2, trace="v5-whole", turn_no=1,
+            )
+            starts = listener.of(SpeakStart)
+            ends = listener.of(SpeakEnd)
+            frames = listener.of(LipFrame)
+            outcome = {
+                "requests": len(server.requests),
+                "payloads": [dict(p) for p in server.requests],
+                "spoke": spoke,
+                "starts": len(starts),
+                "start_texts": [s.text for s in starts],
+                "ends": len(ends),
+                "frames": len(frames),
+                "ats": [f.at for f in frames],
+            }
+            backend._shutdown()
+            return outcome
+
+    out = run(scenario())
+    assert out["requests"] == 1, out
+    payload = out["payloads"][0]
+    assert payload["input"] == text, payload
+    assert payload["irodori"]["style_caption"] == "テスト用スタイル", payload
+    assert payload["speed"] == 1.2, payload
+    assert out["spoke"] == 1 and out["starts"] == 1 and out["ends"] == 1, out
+    assert out["start_texts"] == [text], out
+    assert out["frames"] > 0, out
+    assert all(b > a for a, b in zip(out["ats"], out["ats"][1:])), out["ats"]
+    print(f"  [no-split] irodori-v5 默认整段：POST×{out['requests']} "
+          f"input={payload['input']!r} frames={out['frames']}")
+
+
+def test_integrate_emotion_maps_to_v5_style_caption() -> None:
+    """brain 情绪 → V5 style_caption：happy 用映射；未知/空情绪回落到 tts.style_caption。"""
+    from host.integrate import Integration                    # noqa: PLC0415
+    from host.voice import irodori                           # noqa: PLC0415
+    from host.voice.style_caption import V5_STYLE_BY_EMOTION  # noqa: PLC0415
+
+    async def scenario() -> dict:
+        with _FakeV5Server() as server:
+            backend = irodori.IrodoriV5SpeakBackend(
+                FakeCfg({
+                    "models": {"active_character": "mashiro"},
+                    "tts": {"min_chars": 4, "voice_id": "mashiro",
+                            "style_caption": "FALLBACK-STYLE"},
+                    "voice": {"continuous_playback": True, "split_max_chars": 30},
+                }),
+                endpoint=server.base_url,
+                translator=FakeTranslator(),
+                player=make_player(realtime=False),
+                warmup=False,
+            )
+            integration = Integration(FakeCfg({
+                "models": {"active_character": "mashiro"},
+                "tts": {"style_caption": "FALLBACK-STYLE"},
+                "voice": {"continuous_playback": True, "split_max_chars": 30},
+            }))
+            integration.tts = backend
+            integration._tts_enabled = True
+            integration._tts_ready = True
+            cases = (
+                ("happy", "今日はいい天気ですね。", {"emotion": "happy", "tts_rate": 1.12}),
+                ("unknown", "今日はいい天気ですね。", {"emotion": "nope", "tts_rate": 1.0}),
+                ("missing", "今日はいい天気ですね。", {}),
+                ("happy_q", "これでいいの？", {"emotion": "happy", "tts_rate": 1.12}),
+                ("happy_stutter", "えっと、あの……", {"emotion": "happy", "tts_rate": 1.12}),
+            )
+            captions: dict[str, str] = {}
+            speeds: dict[str, float] = {}
+            for label, text, emotion in cases:
+                await integration._speak_or_skip(
+                    text, {"emotion": emotion}, trace=label, turn_no=1,
+                )
+                payload = server.requests[-1]
+                captions[label] = payload["irodori"]["style_caption"]
+                speeds[label] = float(payload.get("speed", -1))
+            backend._shutdown()
+            return {"captions": captions, "speeds": speeds}
+
+    out = run(scenario())
+    caps = out["captions"]
+    assert caps["happy"] == V5_STYLE_BY_EMOTION["happy"], caps
+    assert caps["unknown"] == "FALLBACK-STYLE", caps
+    assert caps["missing"] == "FALLBACK-STYLE", caps
+    assert caps["happy_q"] == V5_STYLE_BY_EMOTION["happy"] + "、語尾を上げて", caps
+    assert "口ごもりがちな" in caps["happy_stutter"], caps
+    # v5：语速交给 caption，speed 固定 1.0（不叠乘）
+    assert all(abs(v - 1.0) < 1e-9 for v in out["speeds"].values()), out["speeds"]
+    print(f"  [style] happy→{caps['happy']!r}；疑问→{caps['happy_q']!r}；"
+          f"未知/缺失→回落 {caps['unknown']!r}；speed=1.0")
+
+
+def test_integrate_no_split_boundaries_do_not_synthesize() -> None:
+    """整段路径的边界：空/纯空白/过短/固定短句 不被误发合成，正常整段仍能播。"""
+    from host.integrate import Integration                    # noqa: PLC0415
+
+    async def scenario() -> dict:
+        with FakeGsvServer(mode="ok", pattern=(("tone", 0.25),)) as fake:
+            backend = make_fake_backend(fake, player=make_player(realtime=False))
+            listener = RecordingListener()
+            backend.subscribe(listener)
+            integration = Integration(FakeCfg({
+                "models": {"active_character": "mashiro"},
+                "tts": {"min_chars": 4},
+                "voice": {"continuous_playback": True, "split_max_chars": 0},
+            }))
+            integration.tts = backend
+            integration._tts_enabled = True
+            integration._tts_ready = True
+            out: dict[str, dict] = {}
+            samples = (
+                ("empty", ""),
+                ("spaces", "   \n\t "),
+                ("too_short", "好的。"),           # 2 字 < tts.min_chars=4
+                ("fixed_short", "嗯。"),            # policy check1 固定短句
+                ("normal", "今日はいい天気ですね。明日も元気でいきましょう。"),
+            )
+            for label, txt in samples:
+                requests0 = fake.tts_count()
+                starts0 = len(listener.of(SpeakStart))
+                ends0 = len(listener.of(SpeakEnd))
+                frames0 = len(listener.of(LipFrame))
+                spoke = await integration._speak_reply(
+                    txt, speed=1.0, trace=label, turn_no=1,
+                )
+                out[label] = {
+                    "spoke": spoke,
+                    "requests": fake.tts_count() - requests0,
+                    "starts": len(listener.of(SpeakStart)) - starts0,
+                    "ends": len(listener.of(SpeakEnd)) - ends0,
+                    "frames": len(listener.of(LipFrame)) - frames0,
+                }
+            backend._shutdown()
+            return out
+
+    out = run(scenario())
+    for label in ("empty", "spaces", "too_short", "fixed_short"):
+        case = out[label]
+        assert case["spoke"] == 0, (label, case)
+        assert case["requests"] == 0, (label, case)
+        assert case["starts"] == 0 and case["ends"] == 0 and case["frames"] == 0, \
+            (label, case)
+    normal = out["normal"]
+    assert normal["spoke"] == 1 and normal["requests"] == 1, normal
+    assert normal["starts"] == 1 and normal["ends"] == 1 and normal["frames"] > 0, normal
+    print("  [no-split] 边界：空/纯空白/过短/固定短句 → 0 合成 0 口型；正常整段 → 1 次合成+口型")
+
+
+def test_integrate_no_split_single_long_request_abort() -> None:
+    """不分句的单个长请求仍可被 abort 快速打断（close_active 生效、不补发事件）。"""
+    from host.integrate import Integration                    # noqa: PLC0415
+
+    async def scenario() -> dict:
+        with FakeGsvServer(
+            mode="slow", pattern=(("tone", 10.0),), chunk_delay_s=0.05,
+        ) as fake:
+            backend = make_fake_backend(fake, translator=FakeTranslator())
+            listener = RecordingListener()
+            backend.subscribe(listener)
+            integration = Integration(FakeCfg({
+                "models": {"active_character": "mashiro"},
+                "tts": {"min_chars": 4},
+                "voice": {"continuous_playback": True, "split_max_chars": 0},
+            }))
+            integration.tts = backend
+            integration._tts_enabled = True
+            integration._tts_ready = True
+            task = asyncio.create_task(integration._speak_reply(
+                "あ" * 30, speed=1.0, trace="nosplit-abort", turn_no=1,
+            ))
+            got = await asyncio.get_running_loop().run_in_executor(
+                None, fake.first_chunk_sent.wait, 5.0,
+            )
+            aborted_at = time.perf_counter()
+            await backend.abort(reason="test-nosplit-abort")
+            spoke = await asyncio.wait_for(task, timeout=2.0)
+            return_ms = (time.perf_counter() - aborted_at) * 1000.0
+            await asyncio.sleep(0.1)
+            outcome = {
+                "got_chunk": bool(got),
+                "spoke": spoke,
+                "return_ms": return_ms,
+                "closed_early": fake.closed_early,
+                "starts": len(listener.of(SpeakStart)),
+                "ends": len(listener.of(SpeakEnd)),
+                "frames": len(listener.of(LipFrame)),
+                "requests": fake.tts_count(),
+            }
+            backend._shutdown()
+            return outcome
+
+    out = run(scenario())
+    assert out["got_chunk"], "假服务还没开始慢流就 abort 了"
+    assert out["requests"] == 1, out
+    assert out["spoke"] == 0, out
+    assert out["return_ms"] < 300.0, out
+    assert out["closed_early"] is True, out
+    assert out["starts"] == 0 and out["ends"] == 0 and out["frames"] == 0, out
+    print(f"  [no-split] 单请求长合成中 abort：返回={out['return_ms']:.0f}ms "
+          f"closed_early={out['closed_early']} Start/End/帧=0")
 
 
 # --------------------------------------------------------------------------- #

@@ -140,6 +140,9 @@ class SpeakRequest:
     lang: str = "ja"
     speed: float = 1.0
     utterance_id: str = field(default_factory=new_utterance_id)
+    #: Irodori v5 的朗读风格（「情緒、速さ、音量、抑揚」的日文串）。空 = 用后端配置的默认值；
+    #: 由 brain 的情绪映射而来（见 host/voice/style_caption.py）。其它后端忽略。
+    style_caption: str = ""
 
 
 @dataclass(frozen=True, slots=True)
