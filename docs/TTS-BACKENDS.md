@@ -51,11 +51,13 @@ MashiroPet 的「说」支持三种 TTS 后端，配置在 `config.json` 的 `tt
 - **精度/显存**：服务端用 **bf16**（`IRODORI_MODEL_PRECISION=bf16`、`IRODORI_CODEC_PRECISION=bf16`），
   8 GB 显存约占用 2.7 GB；不要用 fp32，别同时跑其它 GPU 任务。首次加载模型约 30–70 秒。
 - **语言**：v5 **只支持日语**；`style_caption` 用日文关键词串（训练口径见 USAGE §5）。
-- **模型分发（统一分卷包）**：模型文件很大，**不进 git、不放进本仓库**；通过 GitHub Release 分卷压缩包（单卷 `<= 2 GB`）统一打包 `mashiro_v5_lora1500/`（含分词器）、`Semantic-DACVAE-Japanese-32dim/weights.pth` 与 `voices/`（`mashiro.wav` + `voices.json`）。下载全部 `.7z.001/.002/...` 校验 `SHA256SUMS.txt` 后，用 7-Zip 解压到便携包内 `resources\tts\irodori-v5\`（或任意目录）。
-- **一键自动配套启动（推荐）**：直接双击便携包根目录 **`3-启动语音.cmd`**（源码目录为 `start-tts.cmd`，底层调用 `start-irodori-v5.ps1`）：
-  - 自动探测本机 Irodori-TTS / `Irodori-TTS-Server` 引擎与解压后的 Mashiro v5 统一模型包（支持合并目录与独立安装两种布局）；
-  - 首次未自动扫到时，把对应文件夹直接拖入窗口回车即可，路径自动写入本机 `irodori-v5-paths.json`（已 gitignore，下次双击免再填；传 `--reconfigure` 可重选）；
-  - 自动配置 `bf16` / `cuda` / `IRODORI_CHECKPOINT` / `IRODORI_CODEC_REPO` / `IRODORI_VOICES_DIR` / `PYTHONPATH`，对齐 `config.json` 的 `tts.backend=irodori-v5`，防 `8088` 重复双开，然后拉起 `127.0.0.1:8088`。
+- **模型分发（统一分卷包）**：模型文件很大，**不进 git、不放进本仓库**；通过 GitHub Release 分卷压缩包（单卷 `<= 2 GB`）统一打包 `mashiro_v5_lora1500/`（含 `tokenizer/`）、`Semantic-DACVAE-Japanese-32dim/weights.pth` 与 `voices/`（`mashiro.wav` + `voices.json`）。下载全部 `.7z.001/.002/...` 校验 `SHA256SUMS.txt` 后，可在 `1-启动与设置.cmd` 向导第 3 步一键调用 7-Zip 解压导入，或手动用 7-Zip 解压到 `resources\tts\irodori-v5\`。
+- **⚠ 严禁误下旧版 `Release v4`**：上游 `Aratako/Irodori-TTS` 仓库 Releases 页面挂的 `v4` 是旧架构源码归档（不含 v5 代码、不含 `8088` HTTP 服务端、也不含 `.venv` 虚拟环境），**无法加载真白 v5 模型**。若误拖入旧版 v4 目录或未装 `.venv` 的纯源码目录，脚本与向导均会精准拦截并提示：`检测到旧版 v4 / 未安装虚拟环境，v5 模型需要 Irodori-TTS-Server`。
+- **一键全自动安装服务端 + 自动配套启动（强烈推荐，零命令行）**：
+  在启动向导第 4 步点击 **「🚀 一键安装 / 启动语音服务」**，或直接双击根目录 **`3-启动语音.cmd`**（源码目录为 `start-tts.cmd`，底层调用 `start-irodori-v5.ps1`）：
+  - **免预装 Python / Git 全自动代装**：当本机未检测到可用的 `Irodori-TTS-Server` 时，直接按 **回车** 确认即可由脚本自动从国内镜像下载便携版 `uv.exe` 与 `MinGit`，自动拉取官方 `Aratako/Irodori-TTS-Server`（自动附带最新版 v5 `Irodori-TTS`），自动根据显卡安装 `--extra cu128`（NVIDIA GPU，`bf16`）或 `--extra cpu` 独立虚拟环境；
+  - **中国大陆网络优化（国内镜像 + 代理自动识别）**：PyTorch（约 2.8 GB）、Python 3.12 与 PyPI 依赖默认直连**南京大学镜像（`mirror.nju.edu.cn`）与清华 Tuna 镜像**（高速且不消耗代理流量，异常时自动回退官方源）；拉取 GitHub 服务端源码（约 15 MB）时自动识别 Windows 系统代理及常见本机代理端口（`7890` / `7897` / `10808` / `10809`），也支持手填代理地址或在无代理下自动尝试 GitHub 国内加速镜像（全程仅用进程级临时环境变量，不改动用户的全局 `.gitconfig`）；
+  - **自动配对与记忆路径**：若已有现成服务端或模型目录，支持自动扫描或拖拽文件夹记住到 `irodori-v5-paths.json`（传 `--reconfigure` 可重新配置或重装）；启动前自动对齐 `config.json` 并探测 `8088/health` 防重复双开。
   - 也可继续使用 `D:\Irodori-TTS-5\启动TTS服务.bat` 手动启动；旧版 GPT-SoVITS 脚本保留为 `start-tts-gsv.cmd`。
 - **请求示例**（最小）：
   ```python

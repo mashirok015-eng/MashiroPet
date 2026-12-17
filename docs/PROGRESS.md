@@ -1,3 +1,17 @@
+## 2026-12-17 中午 · 语音服务防误下 v4 诊断 + 免预装一键自动部署 + 启动向导优化（`1.3.1-preview1`）
+
+- **精准拦截误拖目录与一键全自动代装服务端（`start-irodori-v5.ps1` / `start-tts.cmd`）**：
+  - 精准识别用户误拖目录（上游 `Aratako/Irodori-TTS` 的旧版 `Release v4` 源码包、未创建 `.venv` 的纯源码目录、`Irodori TTS Desktop` 桌面版、或把真白模型包误拖入第 1 步），明确输出中文提示「检测到旧版 v4 / 未安装虚拟环境，v5 模型需要 Irodori-TTS-Server」。
+  - 本机未安装服务端时支持**按一次回车全自动部署官方 `Aratako/Irodori-TTS-Server`（v5 + CUDA `cu128` / CPU）**：无需用户预先安装 Python 或 Git，脚本自动从国内镜像拉取便携版 `uv.exe`（清华 Tuna / 阿里）与便携版 `MinGit`（NPMMirror），自动安装 Python 3.12 与 PyTorch 2.8 GB CUDA 环境（优先走南京大学 + 清华国内镜像高速直连，不消耗代理流量，异常自动回退官方源），拉取 GitHub 源码时自动探测系统代理及 `7890`/`7897`/`10808`/`10809` 端口或尝试国内 GitHub 加速镜像（全程使用进程级环境变量，不改动全局 `.gitconfig`）。
+  - 支持自动发现 `Downloads` / 同级目录下的 `mashiro-irodori-v5-*.7z.001` 并调用 7-Zip 一键解压到 `resources\tts\irodori-v5\`。
+- **启动向导优化（`tools/portable_setup.py` / `MashiroPetSetup.exe`）**：
+  - 第 3 步升级为真白 V5 语音模型包向导（支持「解压导入 V5 分卷包 (.7z.001)…」与「选择已解压的 V5 模型文件夹…」并实时显示状态）；
+  - 第 4 步升级为默认 Irodori-TTS v5 专属面板（醒目提示勿下 `Release v4`、注明国内网络镜像与代理策略、提供「🚀 一键安装 / 启动语音服务」「选择已装好的服务端目录…」「重新配置 / 重装…」「🔄 检测语音服务状态」及后台状态轮询），旧版 GPT-SoVITS 9880 收纳进默认折叠的备选面板。
+- **验证与预览包**：
+  - `tests/test_start_irodori_v5_script.py`（7/7 PASS）、`tests/test_portable_setup.py`（20/20 PASS）、`tests/test_settings_tts_s6.py`（62/62 PASS）、`tools/release_preflight.py --docs`（OK）；重打新预览包 `dist\eval\MashiroPet-1.3.1-preview1\MashiroPet-portable`。
+
+---
+
 ## 2026-12-16 深夜 · v1.3.0 正式发版（便携包 + Irodori v5 统一分卷包 + Release 预检）
 
 - 更新 `README.md`、`docs/CHANGELOG.md`（`v1.3.0`）、`docs/九维评测-现状与改进计划.md`（§11.14）、`docs/HANDOFF-NEXT-SESSION.md`；整理未推送提交历史确保公开仓库无内部冗余记录。

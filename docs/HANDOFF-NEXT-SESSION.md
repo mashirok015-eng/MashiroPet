@@ -9,14 +9,14 @@
 ## 0. 一句话现状
 
 MashiroPet 是 **PySide6 host + Qt/Live2D pet 双进程**桌面伴侣；最新 GitHub Release 为 **v1.3.0**
-（2026-12-16，含 `MashiroPet-1.3.0-win64-portable.zip`、74 套模型包、Irodori v5 统一分卷语音模型包 `mashiro-irodori-v5-1.0.0.7z.001..` 及可选旧版 GSV 语音包）。本地 `main` 与 `origin/main` 同步于 `v1.3.0`：
+（2026-12-16，含 `MashiroPet-1.3.0-win64-portable.zip`、74 套模型包、Irodori v5 统一分卷语音模型包 `mashiro-irodori-v5-1.0.0.7z.001..` 及可选旧版 GSV 语音包）。本地 `main` 比 `origin/main` **领先 1 个 commit（未 push，`1.3.1-preview1` 语音一键部署与向导优化）**：
 
-- 近期代码与九维收口：D1–D9/S6/S8 全量批准项、TTS 磁盘缓存与聊天框重播、Irodori v5 自动配套启动脚本（`3-启动语音.cmd` / `start-irodori-v5.ps1`）、九维评测 §11.13–§11.14。
+- 近期代码与九维收口：D1–D9/S6/S8 全量批准项、TTS 磁盘缓存与聊天框重播、**`3-启动语音.cmd` 精准防误下 v4 诊断 + 免 Git/Python 一键部署 `Irodori-TTS-Server`（含国内镜像与代理识别）+ `MashiroPetSetup.exe` 启动向导优化**、九维评测 §11.13–§11.15。
 - 本轮 TTS 主线：接入 **Irodori-TTS v5**（OpenAI 兼容服务端 8088，模型 `mashiro_v5_lora1500`）为默认 TTS；
   不分句整段合成；设置窗 TTS 引擎选择/测试连接；情绪→`style_caption` 映射（含按台词的语气/语流）；
-  **`data/tts_cache/` 本地缓存 + 7 天过期清理 + 聊天框 `▶` 重播（已真机验收）**；**`3-启动语音.cmd` 自动配套统一分卷模型包与本机 Irodori 引擎**；GSV / Irodori v4 可回滚。
+  **`data/tts_cache/` 本地缓存 + 7 天过期清理 + 聊天框 `▶` 重播（已真机验收）**；**`3-启动语音.cmd` 与启动向导支持一键自动下载部署 v5 服务端并配对统一分卷模型包**；GSV / Irodori v4 可回滚。
 - 私有本地构建流程见本机 `_data/private-notes`（不入库）。
-- 本地干净验收包（含 74 套 + 用户数据）：**`dist\eval\MashiroPet-1.2.0-ui-preview15\MashiroPet-portable`** 与 **`dist\eval\MashiroPet-1.3.0`**。
+- 本地干净预览验收包（含 74 套 + 用户数据）：**`dist\eval\MashiroPet-1.3.1-preview1\MashiroPet-portable`**。
 - 磁盘：**V5 发布走分卷（单卷 ≤2 GB，统一打包模型/codec/voices），保留 `dist\release\_archive\` 与 `dist\release\MashiroPet-portable\`**。
 - 测试：最新全量 **79/79 PASS**（2026-12-16 14:21，`_data/handoff-regression.md`）；语音缓存/重播与启动脚本上线后跑定向验证（`test_voice_cache_replay` 26/26、`test_start_irodori_v5_script` 3/3 全绿）及 `release_preflight.py --tag v1.3.0` 全绿。
 
@@ -28,7 +28,7 @@ MashiroPet 是 **PySide6 host + Qt/Live2D pet 双进程**桌面伴侣；最新 G
 cd D:\MashiroPet
 git status --short            # 应只有 ?? friend_research_20261129_v2.zip
 git log --oneline -12
-git rev-list --count origin/main..main   # 0（发版后已同步；平时不 push，除非用户明确要求）
+git rev-list --count origin/main..main   # 1（1.3.1-preview1 待验收；不 push，除非用户明确要求）
 git remote -v                 # origin = https://github.com/mashirok015-eng/MashiroPet.git
 .\.venv\Scripts\python.exe -X utf8 tools\run_all_tests.py --md _data\handoff-regression.md
 ```
