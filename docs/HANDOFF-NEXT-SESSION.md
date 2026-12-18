@@ -1,4 +1,4 @@
-# HANDOFF · 下一任首脑交接（2026-12-16 更新）
+# HANDOFF · 下一任首脑交接（2026-12-18 更新）
 
 > 接手人先读这一份，再读文末「开工阅读顺序」。本文件写在 `D:\MashiroPet` 仓库内，与
 > `docs/PROGRESS.md`、`docs/CHANGELOG.md`、`docs/九维评测-现状与改进计划.md` 一起构成事实源。
@@ -8,8 +8,8 @@
 
 ## 0. 一句话现状
 
-MashiroPet 是 **PySide6 host + Qt/Live2D pet 双进程**桌面伴侣；最新 GitHub Release 为 **v1.3.0**
-（2026-12-16，含 `MashiroPet-1.3.0-win64-portable.zip`、74 套模型包、Irodori v5 统一分卷语音模型包 `mashiro-irodori-v5-1.0.0.7z.001..` 及可选旧版 GSV 语音包）。本地 `main` 比 `origin/main` **领先 1 个 commit（未 push，`1.3.1-preview1` 语音一键部署与向导优化）**：
+MashiroPet 是 **PySide6 host + Qt/Live2D pet 双进程**桌面伴侣；最新 GitHub Release 为 **v1.3.1**
+（2026-12-18，含新版 `MashiroPet-1.3.1-win64-portable.zip`、74 套模型包及沿用 `v1.3.0` 的 Irodori v5 统一分卷语音模型包 `mashiro-irodori-v5-1.0.0.7z.001..003`）。本地 `main` 与 `origin/main` 同步于 `v1.3.1`：
 
 - 近期代码与九维收口：D1–D9/S6/S8 全量批准项、TTS 磁盘缓存与聊天框重播、**`3-启动语音.cmd` 精准防误下 v4 诊断 + 免 Git/Python 一键部署 `Irodori-TTS-Server`（含国内镜像与代理识别）+ `MashiroPetSetup.exe` 启动向导优化**、九维评测 §11.13–§11.15。
 - 本轮 TTS 主线：接入 **Irodori-TTS v5**（OpenAI 兼容服务端 8088，模型 `mashiro_v5_lora1500`）为默认 TTS；
@@ -28,14 +28,14 @@ MashiroPet 是 **PySide6 host + Qt/Live2D pet 双进程**桌面伴侣；最新 G
 cd D:\MashiroPet
 git status --short            # 应只有 ?? friend_research_20261129_v2.zip
 git log --oneline -12
-git rev-list --count origin/main..main   # 1（1.3.1-preview1 待验收；不 push，除非用户明确要求）
+git rev-list --count origin/main..main   # 0（v1.3.1 发版后已同步；平时不 push，除非用户明确要求）
 git remote -v                 # origin = https://github.com/mashirok015-eng/MashiroPet.git
 .\.venv\Scripts\python.exe -X utf8 tools\run_all_tests.py --md _data\handoff-regression.md
 ```
 
 - 环境：Windows；项目 venv `D:\MashiroPet\.venv\Scripts\python.exe`（3.12）；**不要用 DSH 共享解释器**
   （缺 PySide6/lupa），不要让 agent 写 git；**不要改 `D:\mashiro dsh`**。
-- 最新 GitHub Release：**v1.3.0**（<https://github.com/mashirok015-eng/MashiroPet/releases/tag/v1.3.0>），包含 TTS v5 全套、语音缓存重播、v5 自动配套启动脚本与统一分卷语音模型包。
+- 最新 GitHub Release：**v1.3.1**（<https://github.com/mashirok015-eng/MashiroPet/releases/tag/v1.3.1>），包含语音服务一键部署（国内镜像 + 代理识别）、防误下 v4 引导、升级版启动向导、TTS v5 全套与语音缓存重播（Irodori v5 分卷语音模型包在 `v1.3.0` Release，无需重复上传）。
 - 令牌：此前旧令牌已失效/被撤销（上次 push 返回未授权）；本机不存 token，不要复用它。
 
 ---

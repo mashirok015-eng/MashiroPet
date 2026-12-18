@@ -1,9 +1,20 @@
 # 版本日志（CHANGELOG）
 
 本文件是**仓库内**的版本历史；`dist/release/RELEASE-NOTES.md` 是随 Release 上传的发布说明（不进 git）。
-版本号与 git tag 对应：`v1.0.0` → `v1.3.0`。
+版本号与 git tag 对应：`v1.0.0` → `v1.3.1`。
 
 > 每轮开发进展与下一步统一记在 [`docs/PROGRESS.md`](PROGRESS.md)；本文件只写“已发版”的版本历史。
+
+---
+
+## v1.3.1（2026-12-18）
+
+**语音服务一键全自动部署（国内镜像 + 代理识别）+ 防误下 v4 精准引导 + 启动向导优化（正式发版）**
+
+- **精准拦截误下旧版 v4 / 纯源码目录**：`3-启动语音.cmd`（`start-irodori-v5.ps1`）与启动向导新增目录结构诊断；当用户误拖入 `Aratako/Irodori-TTS` 的 `Release v4` 旧版源码包、未创建 `.venv` 的纯源码目录、`Irodori TTS Desktop` 客户端或误把模型包拖入服务端步骤时，均输出明确中文原因并引导一键自动部署（模型包误拖入还会自动记忆模型路径）。
+- **免预装 Python / Git 一键全自动部署 `Irodori-TTS-Server`（v5 + CUDA/CPU）**：本机未安装服务端时按一次回车即可从国内镜像自动下载便携版 `uv.exe` 与 `MinGit`、拉取官方 `Aratako/Irodori-TTS-Server` 并根据显卡自动安装 `cu128`（`bf16`）或 `cpu` 环境；支持自动发现 `.7z.001` 分卷并调用 7-Zip 解压到 `resources\tts\irodori-v5\`。
+- **中国大陆网络友好策略**：Python 3.12、PyPI 依赖与 PyTorch 2.8 GB CUDA 大包默认走南京大学 + 清华 Tuna 国内镜像直连（不消耗代理流量，异常自动回退官方源）；拉取 GitHub 约 15 MB 源码时自动识别系统代理及 Clash `7890`/`7897`、v2ray `10808`/`10809` 端口，无代理时自动尝试加速镜像（仅用进程级临时环境变量，不修改全局 `.gitconfig`）。
+- **`1-启动与设置.cmd` 启动向导优化与更新迁移**：第 3 步升级为真白 V5 分卷包一键 7-Zip 解压/目录关联；第 4 步升级为默认 Irodori-TTS v5 一键安装/启动面板并后台自动轮询 `8088` 就绪状态（旧版 GPT-SoVITS 收纳进默认折叠的备选面板）；`检查更新` 新增自动迁移 `irodori-v5-paths.json`；全套使用文档同步更新具体操作流程。
 
 ---
 

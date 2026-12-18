@@ -44,6 +44,7 @@ MIGRATION_ITEMS: tuple[tuple[str, str], ...] = (
     ("API-KEY.txt", "file"),
     ("asr-enabled.txt", "file"),
     ("gsv-dir.txt", "file"),
+    ("irodori-v5-paths.json", "file"),
     ("data", "dir"),
     ("_data", "dir"),
     ("resources/tts/voices.json", "file"),

@@ -123,56 +123,36 @@ run.cmd --ui --spawn-pet     # 应出现桌宠；右键 → 服装 能看到 74 
 
 ---
 
-## 4. 配置 TTS（GPT-SoVITS 语音输出）
+## 4. 配置 TTS（语音输出：默认 Irodori-TTS v5 / 备选 GPT-SoVITS）
 
-语音包里的权重需要在**独立安装的 GPT-SoVITS** 里加载；本项目只连它的 HTTP 服务（默认 `127.0.0.1:9880`）。
+MashiroPet 默认语音后端为 **`irodori-v5`（Irodori-TTS v5，`http://127.0.0.1:8088`）**；未启动语音服务时应用会自动降级为**纯文字聊天**，不阻塞、不报错刷屏。
 
-### 4.1 安装 GPT-SoVITS
+### 4.1 推荐方案：默认 Irodori-TTS v5（一键自动部署 + 配对）
 
-1. 按官方说明安装 [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) v2/v2Pro（含 `runtime\python.exe`、`api_v2.py`）。
-2. 指向你的安装目录（二选一）：
-   - 编辑 `start-tts.cmd` 里的 `GSV_DIR`；或
-   - 设置环境变量：`setx MASHIRO_GSV_DIR "D:\你的路径\GPT-SoVITS-v2pro"`（重开终端生效）。
+> **⚠ 重要避坑**：**切勿下载 `Aratako/Irodori-TTS` 仓库里的 `Release v4` 源码包**（那是旧版 v4 归档，架构与真白 v5 模型不兼容，也不含 `8088` HTTP 服务端与 `.venv` 虚拟环境）。若误拖入旧版目录，脚本会自动识别并提示。
 
-### 4.2 导入语音包（权重 + 参考音频 + voices.json）
+1. **解压真白 v5 语音模型分卷**：
+   - 从 GitHub Release 下载 `mashiro-irodori-v5-1.0.0.7z.001`、`.002`、`.003` 三个分卷到同一文件夹（校验 `SHA256SUMS.txt`）；
+   - 用 **7-Zip** 打开 `.7z.001` 解压到 `resources\tts\irodori-v5\`（便携版用户也可直接在 `1-启动与设置.cmd` 向导第 3 步点「解压导入 V5 分卷包 (.7z.001)…」，自动调用 7-Zip 解压）。
+2. **一键自动安装服务端并启动 `8088`**：
+   - 双击根目录 **`start-tts.cmd`**（便携版为 **`3-启动语音.cmd`**，或在启动向导第 4 步点 **「🚀 一键安装 / 启动语音服务」**）；
+   - 若本机尚未安装 `Irodori-TTS-Server`，在弹出的终端窗口里**直接按一次回车**：
+     - 无需预先安装 Python 或 Git，脚本自动从国内镜像下载便携版 `uv.exe`（清华 Tuna）与 `MinGit`（NPMMirror）；
+     - 自动检测 NVIDIA 显卡并拉取官方 `Aratako/Irodori-TTS-Server`（含最新版 v5 `Irodori-TTS`），安装 `--extra cu128`（`bf16`）或 `--extra cpu` 独立虚拟环境；
+     - **国内网络说明**：PyTorch（约 2.8 GB）与常规依赖默认走**南京大学 + 清华 Tuna 国内镜像**直连（不消耗代理流量，异常自动回退官方源）；拉取 GitHub 源码（约 15 MB）时自动识别系统代理及 Clash `7890`/`7897`、v2ray `10808`/`10809` 端口，也可手填代理或使用内置加速镜像；
+   - 装完后脚本自动将路径记入 `irodori-v5-paths.json`、对齐 `config.json`，并拉起 `http://127.0.0.1:8088`（首次加载模型约 30–70 秒，看到 `Uvicorn running on http://127.0.0.1:8088` 即可，使用语音期间保持该窗口开启；需要重新选择路径或重装时执行 `start-tts.cmd --reconfigure`）。
 
-```powershell
-.venv\Scripts\python.exe tools\pack.py voice verify mashiro-voice-1.0.0.voicepkg.zip
-.venv\Scripts\python.exe tools\pack.py voice install mashiro-voice-1.0.0.voicepkg.zip --set-default
-```
+### 4.2 备选方案：旧版 GPT-SoVITS（`127.0.0.1:9880`）
 
-安装结果：
+仅在设置窗「语音 → TTS 引擎」手动切换回 `gsv` 时使用：
 
-```
-resources\tts\models\mashiro\モニカ_倉田真白_v2pp.ckpt   ← GPT 权重
-resources\tts\models\mashiro\モニカ_倉田真白_v2pp.pth    ← SoVITS 权重
-resources\audio_reference\mashiro\*.mp3                  ← 参考音频（1 主 + 7 候选）
-resources\tts\voices.json                                ← 音色注册表（自动合并；写前备份到 _data\backups\）
-```
-
-验证：
-
-```powershell
-.venv\Scripts\python.exe tools\pack.py voice audit --voice-id mashiro
-# 期望：OK；若提示权重为空，说明你用的是不含权重的语音包，需要手动把 ckpt/pth 放进
-# resources\tts\models\mashiro\ 并把 resources\tts\voices.json 的 gpt_weights/sovits_weights 改成相对路径
-```
-
-### 4.3 启动并验证 TTS
-
-```powershell
-start-tts.cmd
-# 等日志出现 TTS api server listening on 127.0.0.1:9880（首次加载约 20–60s）
-```
-
-验证"服务 + 权重 + 参考音频真的能出声"：
-
-```powershell
-.venv\Scripts\python.exe -c "import sys; sys.path.insert(0,'.'); from host.voice.gsv import GsvClient; c=GsvClient(voice_id='mashiro'); print(c.set_weights()); print(len(c.tts('こんにちは、倉田真白です。')))"
-# 期望打印 set_weights 两条 success 和一个正数字节数
-```
-
-> 9880 没起时应用会自动退化成**只发文字**，不会卡住/报错刷屏（`VOICE-POLICY` 语义）。
+1. 安装 [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) v2/v2Pro 整合包（含 `runtime\python.exe`、`api_v2.py`），设置环境变量 `MASHIRO_GSV_DIR` 或编辑 `start-tts-gsv.cmd` 中的 `GSV_DIR`。
+2. 导入旧版语音包（`mashiro-voice-1.0.0.voicepkg.zip`）：
+   ```powershell
+   .venv\Scripts\python.exe tools\pack.py voice verify mashiro-voice-1.0.0.voicepkg.zip
+   .venv\Scripts\python.exe tools\pack.py voice install mashiro-voice-1.0.0.voicepkg.zip --set-default
+   ```
+3. 运行 `start-tts-gsv.cmd` 启动 `127.0.0.1:9880` 服务。
 
 ---
 

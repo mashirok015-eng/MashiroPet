@@ -1,3 +1,11 @@
+## 2026-12-18 中午 · v1.3.1 正式发版（一键部署语音服务 + 启动向导优化 + 完整使用流程同步）
+
+- 同步更新 `README.md`、`docs/CHANGELOG.md`（`v1.3.1`）、`docs/USER-GUIDE.md`（§4 Irodori-TTS v5 一键自动部署与国内网络流程）、`docs/PORTABLE-GUIDE.md`、`docs/九维评测-现状与改进计划.md`（§11.15）、`docs/HANDOFF-NEXT-SESSION.md` 与 `dist/release/{RELEASE-NOTES,INSTALL-GUIDE}.md`。
+- `host/update.py`：`检查更新` 迁移白名单补充 `irodori-v5-paths.json`，升级新版后自动保留已关联的服务端与模型路径。
+- 构建 `MashiroPet-1.3.1-win64-portable.zip`，打标签 `v1.3.1`，通过 `tools/release_preflight.py --tag v1.3.1` 预检并发布 GitHub Release `v1.3.1`（语音模型分卷与 74 套模型包未变更，Release 说明提供一键下载指引与校验和）。
+
+---
+
 ## 2026-12-17 中午 · 语音服务防误下 v4 诊断 + 免预装一键自动部署 + 启动向导优化（`1.3.1-preview1`）
 
 - **精准拦截误拖目录与一键全自动代装服务端（`start-irodori-v5.ps1` / `start-tts.cmd`）**：

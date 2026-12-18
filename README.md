@@ -1,10 +1,10 @@
 # MashiroPet · 桌面 Live2D 电子伴侣
 
-> 当前版本：**v1.3.0**（2026-12-16）
+> 当前版本：**v1.3.1**（2026-12-18）
 
-> **v1.3.0 更新**：默认接入 **Irodori-TTS v5**（`mashiro_v5_lora1500`，整段合成 + 13 情绪与台词语气映射 + 解耦 GSV `voices.json`）·
-> **TTS 磁盘缓存 + 聊天框 `▶` 语音重播**（默认 7 天自动清理 + 设置窗一键清理）· **`3-启动语音.cmd` 自动配套分卷模型包与本机 Irodori 引擎** ·
-> 设置窗补齐全部页面与浅色/深色/跟随系统主题切换 · 主动消息补齐情绪语气 · 历史上下文预算放宽与记忆库并发写锁审计 · S8 双端伴游服务与联调工具。
+> **v1.3.1 更新**：**`3-启动语音.cmd` 与启动向导全面升级** —— 精准拦截误下 `Aratako/Irodori-TTS` 旧版 `Release v4` / 纯源码目录并给出中文引导 ·
+> **免预装 Python / Git 一键全自动下载部署官方 `Irodori-TTS-Server`（v5 + CUDA/CPU）**（内置清华 Tuna / 南京大学 PyTorch 国内镜像 + 本机 Clash/v2ray 代理自动识别）·
+> **`1-启动与设置.cmd` 向导升级**：第 3 步支持一键调用 7-Zip 解压 V5 语音分卷包（`.7z.001`），第 4 步支持一键安装/启动语音服务并实时轮询 `8088` 状态（旧版 GPT-SoVITS 收纳为折叠备选）· 检查更新自动迁移 `irodori-v5-paths.json`。
 
 一个跑在 Windows 桌面上的 **Live2D 电子伴侣**：透明置顶、可拖可点、会说话、有记忆、能感知你在做什么，并主动开口。
 
@@ -12,7 +12,7 @@
 > 角色设计 / Live2D 模型 / 贴图 / 动作 / 语音版权归 Bushiroad / Craft Egg / BanG Dream! Project 等原权利方所有，**本仓库与便携包不含任何角色模型与音频素材**，需使用者自备；公共 Release 另附**个人同人用途**的模型包/语音包（`personal-fan-use-only`），**请勿再分发、请勿商用**（见 [素材准备](#素材准备重要)、`docs/SETUP.md` 与 `NOTICE.md`）。
 > 本项目与任何官方实体无关联、无授权、无背书。
 
-> 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.3.0）。
+> 版本历史：[docs/CHANGELOG.md](docs/CHANGELOG.md)（v1.0.0 → v1.3.1）。
 > 每轮进展与下一步：[docs/PROGRESS.md](docs/PROGRESS.md)（含来源/commit/验证/后续方向）。
 > 新会话交接：[docs/HANDOFF-NEXT-SESSION.md](docs/HANDOFF-NEXT-SESSION.md)（九工作流/排查/派活/GitHub 发布）。
 > Live2D 下载器：[docs/LIVE2D-DOWNLOADER-GUIDE.md](docs/LIVE2D-DOWNLOADER-GUIDE.md)（74 套/路径/超时重试）。
@@ -70,11 +70,16 @@
 ## 快速开始
 
 > **从 GitHub 下载的用户**：有两种用法
-> 1. **便携版（推荐，免装 Python）**：下载 `MashiroPet-1.3.0-win64-portable.zip`，
->    解压 → 双击 **`1-启动与设置.cmd`**（向导按步骤配置 API key、导入模型包，可选 ASR；默认 TTS 为 `irodori-v5` 8088）→
->    需要语音时先双击 **`3-启动语音.cmd`**（自动配套统一分卷模型包与本机 Irodori 引擎），再双击 **`1-启动与设置.cmd`** 点绿色按钮启动桌宠；
->    只换 key 双击 **`4-换API.cmd`**。
->    详见包内 **`使用说明.md`**（或仓库 [`docs/PORTABLE-GUIDE.md`](docs/PORTABLE-GUIDE.md)）及 [`docs/TTS-BACKENDS.md`](docs/TTS-BACKENDS.md)。
+> 1. **便携版（推荐，免装 Python / Git，全程图形向导 + 一键脚本）**：
+>    - **① 下载文件**：下载本版 `MashiroPet-1.3.1-win64-portable.zip` 与 `mashiro-models-1.1.0.modelpkg.zip`；若需要真白语音，再下载 `mashiro-irodori-v5-1.0.0.7z.001`、`.002`、`.003` 三个分卷放在同一文件夹（**⚠ 切勿去下载 `Aratako/Irodori-TTS` 的 `Release v4` 旧版源码包，架构不兼容**）。
+>    - **② 首次配置（双击 `1-启动与设置.cmd`）**：
+>      1. **第 1 步**：填入你的 LLM API Key（如 DeepSeek `sk-...`）→ 点「保存并测试」；
+>      2. **第 2 步**：点「选择模型包并导入…」选 `mashiro-models-1.1.0.modelpkg.zip`（74 套服装）；
+>      3. **第 3 步（语音模型，可选）**：点「解压导入 V5 分卷包 (.7z.001)…」选中 `.7z.001`（自动调用 7-Zip 解压到 `resources\tts\irodori-v5\`），或选择已解压的模型目录；
+>      4. **第 4 步（语音服务端，可选）**：点 **「🚀 一键安装 / 启动语音服务 (3-启动语音.cmd)」** → 在弹出的黑框里**按一次回车**，脚本会自动从国内镜像下载便携版 `uv` 与 `MinGit`、拉取官方 `Aratako/Irodori-TTS-Server` (v5) 并安装 CUDA (`cu128`) 或 CPU 环境（PyTorch 2.8 GB 大包走南大/清华国内镜像直连免耗代理流量；拉取 GitHub 15 MB 源码自动识别本机 `7890`/`7897`/`10808`/`10809` 代理或尝试加速镜像），装完自动配对真白模型并拉起 `http://127.0.0.1:8088`；
+>      5. **第 5 步（语音输入，可选）**：按需下载 `faster-whisper` 或选「暂时不用」，最后点底部 **「✅ 启动桌宠」**。
+>    - **③ 日常每次使用**：要用语音先双击 **`3-启动语音.cmd`**（保持窗口开启，等 `8088` 就绪），再双击 **`1-启动与设置.cmd`** 点底部「✅ 启动桌宠」（不开语音也可直接启动纯文字聊天；只换 Key 双击 **`4-换API.cmd`**）。聊天框每条已发声消息末尾点 **`▶`**（或右键「重播语音」）即可重播，缓存默认保留 7 天。
+>    - 详见包内 **`使用说明.md`**（[`docs/PORTABLE-GUIDE.md`](docs/PORTABLE-GUIDE.md)）及 [`docs/TTS-BACKENDS.md`](docs/TTS-BACKENDS.md)。
 > 2. **源码版**：按下面步骤安装，或看 **[`docs/USER-GUIDE.md`](docs/USER-GUIDE.md)**。
 >
 > 发布者上传流程见 [`docs/GITHUB-RELEASE-GUIDE.md`](docs/GITHUB-RELEASE-GUIDE.md)。
@@ -154,7 +159,7 @@ run.cmd --ui --spawn-pet --voice
 2. 有新版 → 显示版本号/更新说明 → 确认后下载便携 zip；
 3. 下载后按 `SHA256SUMS.txt` 校验，再解压到**旧目录旁边的新目录**
    （`MashiroPet-<版本>-win64-portable/`，旧目录保留可回滚）；
-4. 自动迁移旧数据：`config.json`、`API-KEY.txt`、`data/`（聊天/关系库）、
+4. 自动迁移旧数据：`config.json`、`API-KEY.txt`、`irodori-v5-paths.json`、`data/`（聊天/关系库/TTS 缓存）、
    `_data/`（日志/缓存，排除 update staging）、语音包（`voices.json`/`models`/`audio_reference`）、
    ASR（SenseVoice / faster-whisper / silero-vad）、`asr-enabled.txt`、`gsv-dir.txt`；
 5. **不迁移** `resources/models_patched/`：旧版少素材的模型包不带走，新版模型包请按第 3 步重新导入；
